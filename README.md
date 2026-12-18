@@ -43,8 +43,15 @@ Les variables d'environnement `MEDMON_<CLE>` surchargent aussi la configuration 
 | `web` | `HttpsServer` du JDK, flux SSE `/events`, API JSON, page du tableau de bord |
 | `app` | `Application` : assemble le tout |
 
-## Limites du MVP
+## Choix techniques et mesures
+
+Chaque choix est justifié par une mesure dans le [tableau de décision](docs/decisions.md) :
+5000 appareils tenus à 1 mesure/s (latence p99 appareil → écran de 7 ms, 9 % du CPU).
+Bancs d'essai : paquet `com.medmon.banc`, scripts `scripts/banc-charge.sh` et `scripts/campagne-charge.sh`,
+résultats bruts dans `docs/bancs/`. État du programme en marche : `https://localhost:8443/api/sante`.
+
+## Limites actuelles
 
 - Un seul paramètre vital : la fréquence cardiaque.
 - Seuils dans le fichier de configuration, pas encore modifiables depuis l'interface.
-- PostgreSQL uniquement (SQLite et le banc de performance viendront ensuite).
+- Une alerte ouverte pendant une panne de base est affichée mais pas enregistrée.

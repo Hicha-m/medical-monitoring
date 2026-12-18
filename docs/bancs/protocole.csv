@@ -1,0 +1,7 @@
+mode,patients,secondes_simulees,mesures,messages_par_s_1000_patients,octets_par_s_1000_patients,cpu_pct_d_un_coeur_1000_patients
+ligne,1000,900,2032000,2258,155495,0.67
+groupe,1000,900,2032000,1000,99643,0.59
+ligne,1000,900,2032000,2258,155495,0.62
+groupe,1000,900,2032000,1000,99643,0.55
+ligne,1000,900,2032000,2258,155495,0.59
+groupe,1000,900,2032000,1000,99643,0.56

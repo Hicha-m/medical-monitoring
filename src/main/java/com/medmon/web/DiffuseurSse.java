@@ -144,6 +144,7 @@ public final class DiffuseurSse implements DiffuseurEvenements, AutoCloseable {
         private final BlockingQueue<byte[]> file;
         private final DiffuseurSse diffuseur;
         private final Thread ecrivain;
+        private final java.util.concurrent.atomic.AtomicBoolean tropLent = new java.util.concurrent.atomic.AtomicBoolean();
 
         private Client(OutputStream sortie, int capacite, DiffuseurSse diffuseur) {
             this.sortie = sortie;
@@ -157,8 +158,10 @@ public final class DiffuseurSse implements DiffuseurEvenements, AutoCloseable {
             if (fin.getCount() == 0) return false;
             if (file == null) return ecrire(octets);
             if (file.offer(octets)) return true;
-            diffuseur.clientsTropLents.incrementAndGet();
-            LOG.warning("client SSE trop lent (" + file.size() + " événements en attente) : déconnecté");
+            if (tropLent.compareAndSet(false, true)) {   // compté une seule fois, même si plusieurs threads publient
+                diffuseur.clientsTropLents.incrementAndGet();
+                LOG.warning("client SSE trop lent (" + file.size() + " événements en attente) : déconnecté");
+            }
             return false;
         }
 

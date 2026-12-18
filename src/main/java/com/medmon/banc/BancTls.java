@@ -17,7 +17,7 @@ import java.time.Instant;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * D-08 : connexion TLS persistante (une poignée de main, puis une ligne par mesure) contre une connexion
+ * D-11 : connexion TLS persistante (une poignée de main, puis une ligne par mesure) contre une connexion
  * TLS neuve pour chaque mesure (ce que ferait un appareil qui envoie un POST HTTPS par mesure, sans keep-alive).
  * Mesure le débit d'un appareil et le temps CPU consommé par mesure (client et serveur, même processus).
  * <p>Usage : {@code java -cp ... com.medmon.banc.BancTls [config.properties]}
