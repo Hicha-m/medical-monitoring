@@ -32,9 +32,15 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class Authentification {
     static final int ECHECS_MAX = 5;
     static final Duration BLOCAGE = Duration.ofMinutes(1);
+    /** Échecs tolérés depuis une même adresse IP (tous identifiants confondus) avant blocage : contre la pulvérisation. */
+    static final int ECHECS_MAX_PAR_ADRESSE = 20;
+    /** Vérifications PBKDF2 simultanées (~100 ms de CPU chacune) : un flot de tentatives ne peut pas saturer le CPU
+     *  qui reçoit les mesures des patients. Au-delà, la tentative est refusée comme « bloquée ». */
+    static final int VERIFICATIONS_SIMULTANEES = 4;
+    /** Taille maximale de la table des échecs : bornée pour qu'un flot d'identifiants inventés n'épuise pas la mémoire. */
+    static final int ECHECS_SUIVIS_MAX = 10_000;
+    private final java.util.concurrent.Semaphore verifications = new java.util.concurrent.Semaphore(VERIFICATIONS_SIMULTANEES);
     private static final SecureRandom HASARD = new SecureRandom();
-    /** Empreinte factice : vérifiée quand l'identifiant est inconnu, pour ne pas le révéler par le temps de réponse. */
-    private static final String EMPREINTE_FACTICE = MotsDePasse.hacher("factice".toCharArray());
 
     private record Session(String identifiant, Instant expiration) {}
 
@@ -55,6 +61,21 @@ public final class Authentification {
         this.comptes = Map.copyOf(comptes);
         this.dureeSession = dureeSession;
         this.horloge = horloge;
+        this.empreinteFactice = MotsDePasse.hacher("factice".toCharArray(), iterations(this.comptes.values().iterator().next()));
+    }
+
+    /**
+     * Empreinte factice : vérifiée quand l'identifiant est inconnu, pour ne pas le révéler par le temps de réponse.
+     * Même nombre d'itérations que les vrais comptes, sinon la différence de temps trahirait l'identifiant.
+     */
+    private final String empreinteFactice;
+
+    private static int iterations(String empreinte) {
+        try {
+            return Integer.parseInt(empreinte.split("\\$")[1]);
+        } catch (RuntimeException e) {
+            return MotsDePasse.ITERATIONS;
+        }
     }
 
     /** Charge les comptes depuis le fichier (identifiant=empreinte). */
@@ -110,19 +131,35 @@ public final class Authentification {
     }
 
     public Resultat connecter(String identifiant, char[] motDePasse) {
+        return connecter(identifiant, motDePasse, null);
+    }
+
+    /**
+     * @param adresse adresse IP du poste (null si inconnue) : au-delà de {@value #ECHECS_MAX_PAR_ADRESSE} échecs,
+     *                elle est bloquée {@link #BLOCAGE}, quel que soit l'identifiant essayé.
+     */
+    public Resultat connecter(String identifiant, char[] motDePasse, String adresse) {
         Instant maintenant = horloge.instant();
         String cle = identifiant == null ? "" : identifiant;
-        Echecs e = echecs.get(cle);
-        if (e != null && e.blocageJusqua() != null && maintenant.isBefore(e.blocageJusqua())) {
-            return new Resultat.Bloquee(Duration.between(maintenant, e.blocageJusqua()));
+        String cleAdresse = adresse == null ? null : "ip:" + adresse;
+        for (String k : new String[] {cle, cleAdresse}) {
+            Echecs e = k == null ? null : echecs.get(k);
+            if (e != null && e.blocageJusqua() != null && maintenant.isBefore(e.blocageJusqua())) {
+                return new Resultat.Bloquee(Duration.between(maintenant, e.blocageJusqua()));
+            }
         }
-        String empreinte = comptes.get(cle);
-        boolean ok = MotsDePasse.verifier(motDePasse, empreinte == null ? EMPREINTE_FACTICE : empreinte) && empreinte != null;
+        if (!verifications.tryAcquire()) return new Resultat.Bloquee(Duration.ofSeconds(1));
+        boolean ok;
+        try {
+            String empreinte = comptes.get(cle);
+            ok = MotsDePasse.verifier(motDePasse, empreinte == null ? empreinteFactice : empreinte) && empreinte != null;
+        } finally {
+            verifications.release();
+        }
         if (!ok) {
-            echecs.compute(cle, (k, ancien) -> {
-                int n = (ancien == null || ancien.blocageJusqua() != null ? 0 : ancien.nombre()) + 1;
-                return n >= ECHECS_MAX ? new Echecs(0, maintenant.plus(BLOCAGE)) : new Echecs(n, null);
-            });
+            borner(maintenant);
+            noterEchec(cle, ECHECS_MAX, maintenant);
+            if (cleAdresse != null) noterEchec(cleAdresse, ECHECS_MAX_PAR_ADRESSE, maintenant);
             return new Resultat.Refusee();
         }
         echecs.remove(cle);
@@ -130,6 +167,20 @@ public final class Authentification {
         String jeton = nouveauJeton();
         sessions.put(jeton, new Session(cle, maintenant.plus(dureeSession)));
         return new Resultat.Reussie(jeton);
+    }
+
+    private void noterEchec(String cle, int max, Instant maintenant) {
+        echecs.compute(cle, (k, ancien) -> {
+            int n = (ancien == null || ancien.blocageJusqua() != null ? 0 : ancien.nombre()) + 1;
+            return n >= max ? new Echecs(0, maintenant.plus(BLOCAGE)) : new Echecs(n, null);
+        });
+    }
+
+    /** Oublie les blocages expirés, puis tout si la table reste trop grande (identifiants inventés en masse). */
+    private void borner(Instant maintenant) {
+        if (echecs.size() < ECHECS_SUIVIS_MAX) return;
+        echecs.values().removeIf(e -> e.blocageJusqua() != null && !maintenant.isBefore(e.blocageJusqua()));
+        if (echecs.size() >= ECHECS_SUIVIS_MAX) echecs.entrySet().removeIf(en -> en.getValue().blocageJusqua() == null);
     }
 
     /** Identifiant du soignant connecté avec ce jeton, si la session est valide. */

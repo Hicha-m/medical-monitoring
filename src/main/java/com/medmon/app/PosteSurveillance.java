@@ -82,6 +82,7 @@ public final class PosteSurveillance implements AutoCloseable {
         if (tlsMutuel) reception.exigerCertificatClient(config.booleen("reception.verifierIdentiteAppareil", true));
         if (config.texte("web.connexion").equals("obligatoire")) web.exigerConnexion(authentification(config));
         web.definirEtatSante(this::etatJson);
+        web.definirTraces(repositories.traces());
     }
 
     private static java.util.Set<String> listeTexte(String valeur) {

@@ -78,7 +78,10 @@ public final class MemoireFabrique implements FabriqueRepositories {
         }
     };
 
+    private final MemoireTraces traces = new MemoireTraces(repoAlertes);
+
     @Override public void initialiserSchema() { }
+    @Override public com.medmon.persistance.TraceRepository traces() { return traces; }
     @Override public MesureRepository mesures() { return mesures; }
     @Override public AlerteRepository alertes() { return repoAlertes; }
     @Override public void close() { }
