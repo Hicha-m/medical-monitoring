@@ -29,7 +29,7 @@ final class JdbcAlerteRepository implements AlerteRepository {
             ORDER BY debut, id""";
 
     private static final String RECENTES = """
-            SELECT id, patient_id, chambre, type, niveau, valeur_declenchement, debut, fin
+            SELECT id, patient_id, chambre, type, niveau, gravite, valeur_declenchement, debut, fin
             FROM alerte
             WHERE debut >= ? OR fin IS NULL
             ORDER BY debut DESC, id DESC
@@ -131,6 +131,7 @@ final class JdbcAlerteRepository implements AlerteRepository {
                 rs.getString("chambre"),
                 TypeParametre.valueOf(rs.getString("type")),
                 NiveauAlerte.valueOf(rs.getString("niveau")),
+                Gravite.valueOf(rs.getString("gravite")),   // sans elle, une alerte critique revenait « avertissement » à l'écran
                 rs.getDouble("valeur_declenchement"),
                 dialecte.lireInstant(rs, "debut"),
                 dialecte.lireInstant(rs, "fin"));

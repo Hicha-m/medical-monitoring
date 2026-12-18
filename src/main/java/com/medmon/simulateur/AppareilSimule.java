@@ -106,6 +106,7 @@ public final class AppareilSimule implements Runnable {
     private SSLSocket connecter() throws IOException {
         SSLSocket s = (SSLSocket) fabriqueSockets.createSocket(hote, port);
         try {
+            s.setTcpNoDelay(true);   // une mesure = un petit paquet, envoyé tout de suite (pas d'algorithme de Nagle)
             SSLParameters parametres = s.getSSLParameters();
             parametres.setEndpointIdentificationAlgorithm("HTTPS"); // vérifie que le certificat correspond à l'hôte
             parametres.setProtocols(com.medmon.reception.ContexteTls.PROTOCOLES);

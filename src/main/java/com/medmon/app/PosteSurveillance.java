@@ -54,6 +54,12 @@ public final class PosteSurveillance implements AutoCloseable {
                         Path.of(config.texte("tls.truststore")), config.texte("tls.truststore.motdepasse").toCharArray())
                 : ContexteTls.serveur(Path.of(config.texte("tls.keystore")), config.texte("tls.keystore.motdepasse").toCharArray());
 
+        // Flux SSE : beaucoup de petits événements sur une même connexion. Avec l'algorithme de Nagle, un événement
+        // attend l'accusé de réception du précédent, que le navigateur retarde jusqu'à 40 ms (ACK différé) :
+        // c'était la latence maximale mesurée (≈ 45 ms). Lu par le serveur HTTP du JDK à sa première création.
+        if (System.getProperty("sun.net.httpserver.nodelay") == null) {
+            System.setProperty("sun.net.httpserver.nodelay", Boolean.toString(config.booleen("web.tcpNoDelay", true)));
+        }
         diffuseur = new DiffuseurSse(config.entier("sse.capaciteFileClient", 0, 1_000_000),
                 config.entier("sse.pingSecondes", 1, 3600), config.entier("sse.clientsMax", 1, 10_000));
         web = new ServeurWeb(config.entier("web.port", 0, 65535), tls,
