@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Surveillance des patients · Tableau de bord</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="evitement" href="#grille">Aller aux chambres</a>
+
+  <header class="barre">
+    <div class="marque">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="1" y="1" width="30" height="30" rx="8" />
+        <polyline points="5,17 11,17 13.5,11 17,23 19.5,14 21,17 27,17" />
+      </svg>
+      <div>
+        <h1>Surveillance des patients</h1>
+        <p class="sous-titre">Poste de soins · temps réel</p>
+      </div>
+    </div>
+    <dl class="indicateurs">
+      <div class="indicateur">
+        <dt>Chambres</dt>
+        <dd id="nb-chambres">0</dd>
+      </div>
+      <div class="indicateur">
+        <dt>Alertes</dt>
+        <dd id="nb-alertes">0</dd>
+      </div>
+      <div class="indicateur horloge">
+        <dt>Heure</dt>
+        <dd><time id="horloge">--:--:--</time></dd>
+      </div>
+    </dl>
+    <div id="connexion" class="connexion attente" role="status">
+      <span class="pastille" aria-hidden="true"></span>
+      <span class="texte">Connexion…</span>
+    </div>
+  </header>
+
+  <section id="bandeau" class="bandeau calme" aria-labelledby="bandeau-titre">
+    <h2 id="bandeau-titre" class="bandeau-titre">Aucune alerte active</h2>
+    <ul id="liste-alertes" class="liste-alertes"></ul>
+  </section>
+
+  <!-- Annonces pour les lecteurs d'écran (ouverture et fin d'alerte). -->
+  <div id="annonce-alerte" class="lecteur-seul" aria-live="assertive" aria-atomic="true"></div>
+  <div id="annonce-info" class="lecteur-seul" aria-live="polite" aria-atomic="true"></div>
+
+  <main>
+    <h2 class="lecteur-seul">Chambres surveillées</h2>
+    <div id="grille" class="grille" tabindex="-1">
+      <p id="vide" class="vide">En attente des premières mesures des appareils…</p>
+    </div>
+  </main>
+
+  <template id="modele-carte">
+    <article class="carte">
+      <header class="carte-entete">
+        <h3 class="chambre"><span class="chambre-libelle">Chambre</span> <span class="chambre-numero"></span></h3>
+        <span class="etat">En attente</span>
+      </header>
+      <p class="identites"><span class="patient"></span><span class="separateur" aria-hidden="true">·</span><span class="appareil"></span></p>
+      <div class="parametres"></div>
+      <footer class="carte-pied">
+        <span>Dernière mesure <time class="derniere">—</time></span>
+        <span class="silence" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 15 14H1z" /><path d="M8 6v3.5M8 11.5v.5" /></svg>
+          Appareil silencieux
+        </span>
+      </footer>
+    </article>
+  </template>
+
+  <template id="modele-parametre">
+    <section class="parametre">
+      <div class="parametre-entete">
+        <h4 class="libelle"></h4>
+        <span class="fenetre">2 min</span>
+      </div>
+      <p class="lecture"><span class="valeur">—</span><span class="unite"></span></p>
+      <canvas class="courbe" role="img"></canvas>
+    </section>
+  </template>
+
+  <script src="app.js"></script>
+</body>
+</html>
