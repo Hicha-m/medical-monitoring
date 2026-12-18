@@ -108,6 +108,7 @@ public final class AppareilSimule implements Runnable {
         try {
             SSLParameters parametres = s.getSSLParameters();
             parametres.setEndpointIdentificationAlgorithm("HTTPS"); // vérifie que le certificat correspond à l'hôte
+            parametres.setProtocols(com.medmon.reception.ContexteTls.PROTOCOLES);
             s.setSSLParameters(parametres);
             s.startHandshake();
             return s;

@@ -10,7 +10,7 @@ Java 21, Maven, sans framework. Seule dépendance d'exécution : le pilote JDBC 
 ## Lancer le MVP
 
 ```bash
-./scripts/generer-certificat.sh          # certificat TLS de développement (certs/serveur.p12)
+./scripts/generer-certificat.sh          # autorité, certificat du serveur et des 6 appareils (certs/)
 docker compose up -d postgres            # base PostgreSQL (medmon / medmon)
 mvn package                              # compile et lance les tests
 
@@ -21,7 +21,15 @@ java -cp "target/medical-monitoring.jar:target/lib/*" com.medmon.app.Application
 java -cp "target/medical-monitoring.jar:target/lib/*" com.medmon.simulateur.Simulateur
 ```
 
-Ouvrir https://localhost:8443/ (accepter le certificat auto-signé).
+Ouvrir https://localhost:8443/ (le navigateur ne connaît pas l'autorité de développement : accepter
+l'avertissement, ou importer `certs/autorite.crt`). Au premier lancement, le compte `infirmier` est créé
+et son mot de passe affiché dans la console. Autres comptes :
+`java -cp "target/medical-monitoring.jar:target/lib/*" com.medmon.securite.OutilCompte <identifiant>`.
+
+Sécurité : TLS 1.3/1.2 seulement, TLS mutuel entre appareils et serveur (chaque appareil a son certificat,
+dont le nom doit correspondre à l'identifiant des mesures), connexion des soignants (mots de passe PBKDF2,
+session de 12 h, blocage après 5 échecs). `securite.mode=production` refuse de démarrer avec les mots de
+passe par défaut.
 
 Pour voir le tableau de bord seul, sans base ni simulateur :
 `java -cp "target/medical-monitoring.jar:target/lib/*" com.medmon.web.DemoWeb`

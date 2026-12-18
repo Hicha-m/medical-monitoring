@@ -152,4 +152,81 @@ class ServeurWebTest {
         assertEquals("", lignes.next());
         r.body().close();
     }
+
+    // ------------------------------------------------------------ connexion des soignants
+
+    private void exigerConnexion() {
+        serveur.exigerConnexion(new com.medmon.securite.Authentification(
+                java.util.Map.of("infirmier", com.medmon.securite.MotsDePasse.hacher("bon-mot-de-passe".toCharArray())),
+                Duration.ofHours(12)));
+    }
+
+    private HttpResponse<String> poster(String chemin, String formulaire) throws Exception {
+        return client.send(HttpRequest.newBuilder(uri(chemin)).timeout(Duration.ofSeconds(10))
+                        .header("Content-Type", "application/x-www-form-urlencoded")
+                        .POST(HttpRequest.BodyPublishers.ofString(formulaire)).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> getAvecCookie(String chemin, String cookie) throws Exception {
+        return client.send(HttpRequest.newBuilder(uri(chemin)).timeout(Duration.ofSeconds(10))
+                .header("Cookie", cookie).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void sansConnexionLeTableauDeBordEtLesDonneesSontRefuses() throws Exception {
+        exigerConnexion();
+        HttpResponse<String> page = get("/");
+        assertEquals(303, page.statusCode());
+        assertEquals("/connexion.html", page.headers().firstValue("Location").orElseThrow());
+        assertEquals(401, get("/api/alertes/actives").statusCode());
+        assertEquals(401, get("/api/historique?patient=PAT-001").statusCode());
+        assertEquals(401, get("/events").statusCode());
+        assertEquals(200, get("/connexion.html").statusCode(), "la page de connexion reste accessible");
+        assertEquals(200, get("/api/sante").statusCode(), "les compteurs ne contiennent aucune donnée patient");
+    }
+
+    @Test
+    void connexionPuisAccesAuxDonnees() throws Exception {
+        exigerConnexion();
+        HttpResponse<String> refus = poster("/api/connexion", "identifiant=infirmier&motdepasse=faux");
+        assertEquals(303, refus.statusCode());
+        assertEquals("/connexion.html?erreur=identifiants", refus.headers().firstValue("Location").orElseThrow());
+        assertTrue(refus.headers().firstValue("Set-Cookie").isEmpty());
+
+        HttpResponse<String> ok = poster("/api/connexion", "identifiant=infirmier&motdepasse=bon-mot-de-passe");
+        assertEquals(303, ok.statusCode());
+        assertEquals("/", ok.headers().firstValue("Location").orElseThrow());
+        String setCookie = ok.headers().firstValue("Set-Cookie").orElseThrow();
+        assertTrue(setCookie.contains("HttpOnly") && setCookie.contains("Secure") && setCookie.contains("SameSite=Strict"),
+                setCookie);
+        String cookie = setCookie.substring(0, setCookie.indexOf(';'));
+
+        assertEquals(200, getAvecCookie("/api/alertes/actives", cookie).statusCode());
+        assertEquals(200, getAvecCookie("/", cookie).statusCode());
+        assertTrue(getAvecCookie("/api/session", cookie).body().contains("\"infirmier\""));
+
+        HttpResponse<String> sortie = client.send(HttpRequest.newBuilder(uri("/api/deconnexion")).header("Cookie", cookie)
+                .POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(303, sortie.statusCode());
+        assertEquals(401, getAvecCookie("/api/alertes/actives", cookie).statusCode(), "session fermée");
+    }
+
+    @Test
+    void formulairePosteDepuisUnAutreSiteRefuse() throws Exception {
+        exigerConnexion();
+        HttpResponse<String> r = client.send(HttpRequest.newBuilder(uri("/api/connexion"))
+                .header("Content-Type", "application/x-www-form-urlencoded").header("Origin", "https://pirate.example")
+                .POST(HttpRequest.BodyPublishers.ofString("identifiant=infirmier&motdepasse=bon-mot-de-passe")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, r.statusCode());
+    }
+
+    @Test
+    void enTetesDeSecurite() throws Exception {
+        var h = get("/").headers();
+        assertTrue(h.firstValue("Strict-Transport-Security").isPresent());
+        assertEquals("DENY", h.firstValue("X-Frame-Options").orElseThrow());
+        assertTrue(h.firstValue("Content-Security-Policy").orElseThrow().contains("frame-ancestors 'none'"));
+    }
 }
