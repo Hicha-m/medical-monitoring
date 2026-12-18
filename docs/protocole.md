@@ -14,7 +14,7 @@ MESURE|v1|<appareilId>|<patientId>|<chambre>|<TYPE>|<valeur>|<horodatageEpochMil
 | appareilId | `APP-101` | non vide, sans `\|` |
 | patientId | `PAT-001` | non vide, sans `\|` |
 | chambre | `101` | non vide, sans `\|` |
-| TYPE | `FREQUENCE_CARDIAQUE` | une constante de `TypeParametre` |
+| TYPE | `FREQUENCE_CARDIAQUE` | une constante de `TypeParametre` : FREQUENCE_CARDIAQUE, SATURATION_OXYGENE, PRESSION_SYSTOLIQUE, PRESSION_DIASTOLIQUE, FREQUENCE_RESPIRATOIRE, TEMPERATURE. Valeur refusée hors de la plage plausible du type (ADR 0012) |
 | valeur | `72.00` | décimal, point comme séparateur |
 | horodatage | `1766080000000` | millisecondes depuis 1970 (UTC), heure de l'appareil |
 

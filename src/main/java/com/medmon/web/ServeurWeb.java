@@ -73,6 +73,7 @@ public final class ServeurWeb implements AutoCloseable {
     private volatile Authentification authentification;
     /** Acquittements et journal d'audit (null : acquittement serveur indisponible, ex. tests). */
     private volatile com.medmon.persistance.TraceRepository traces;
+    private volatile java.util.function.Supplier<java.util.List<com.medmon.modele.Mesure>> dernieres = java.util.List::of;
 
     /**
      * Préfixe {@code __Host-} : le navigateur n'accepte ce cookie que s'il est Secure, posé par ce même hôte,
@@ -122,6 +123,7 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/alertes/acquitter", protege(this::acquitter));
         serveur.createContext("/api/acquittements", protege(this::acquittements));
         serveur.createContext("/api/audit", protege(this::journalAudit));
+        serveur.createContext("/api/dernieres", protege(this::dernieres));
         serveur.createContext("/", protege(this::statique));
     }
 
@@ -146,6 +148,11 @@ public final class ServeurWeb implements AutoCloseable {
     /** Branche les acquittements partagés et le journal d'audit (à appeler avant {@link #demarrer()}). */
     public void definirTraces(com.medmon.persistance.TraceRepository traces) {
         this.traces = Objects.requireNonNull(traces, "traces");
+    }
+
+    /** Source des dernières mesures de chaque patient et paramètre (ex. {@code pipeline::dernieresMesures}). */
+    public void definirDernieres(java.util.function.Supplier<java.util.List<com.medmon.modele.Mesure>> source) {
+        this.dernieres = Objects.requireNonNull(source, "source");
     }
 
     /** Diffuseur SSE à brancher sur le pipeline de traitement. */
@@ -345,6 +352,12 @@ public final class ServeurWeb implements AutoCloseable {
         var t = traces;
         repondreJson(ex, 200, t == null ? "[]"
                 : Json.tableau(java.util.List.copyOf(t.acquittementsActifs().values()), Json::acquittement));
+    }
+
+    /** GET /api/dernieres : dernière mesure de chaque patient et paramètre (mémoire, aucune requête en base). */
+    private void dernieres(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        repondreJson(ex, 200, Json.mesures(dernieres.get()));
     }
 
     private void journalAudit(HttpExchange ex) throws IOException {

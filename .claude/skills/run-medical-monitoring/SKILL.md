@@ -29,6 +29,7 @@ su postgres -c "psql -c \"CREATE USER medmon PASSWORD 'medmon';\" -c 'CREATE DAT
 D=.claude/skills/run-medical-monitoring/driver.mjs
 node $D up                      # certificat + mvn package si absents, app + 6 appareils simulés en arrière-plan
 node $D inject 199 160 6        # appareil de test APP-199 (certificat créé au besoin) : 160 bpm → alerte HAUTE critique après 3 s
+node $D inject 198 86 8 SATURATION_OXYGENE   # autre paramètre : SATURATION_OXYGENE, PRESSION_SYSTOLIQUE, TEMPERATURE...
 node $D ack 199                 # acquitte les alertes de la chambre (enregistré, audité, diffusé)
 node $D audit                   # journal d'audit
 node $D alerts                  # GET /api/alertes/actives

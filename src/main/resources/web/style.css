@@ -398,3 +398,25 @@ main { padding: 22px 28px 40px; outline: none; }
 .session-nom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texte); }
 .session-sortir { background: none; border: 1px solid var(--filet); color: var(--texte-3); border-radius: 6px; padding: 4px 8px; font: inherit; cursor: pointer; }
 .session-sortir:hover, .session-sortir:focus-visible { color: var(--texte); border-color: var(--texte-3); }
+
+/* ---------- Paramètres ponctuels (tension, respiration, température) : cases chiffrées sous les courbes */
+.secondaires { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; margin-top: 8px; }
+.parametre.compact { display: block; background: #050706; border: 1px solid #161b19; border-radius: var(--rayon-petit); padding: 8px 10px; }
+.parametre.compact .trace { display: none; }
+.parametre.compact .lecture { align-items: flex-start; padding-right: 0; }
+.parametre.compact .valeur { font-size: 24px; line-height: 1.15; }
+.parametre.compact .plage { font-size: 10px; }
+.parametre.compact.HAUTE, .parametre.compact.BASSE { border-color: currentColor; }
+.parametre.compact.HAUTE { color: var(--haute); }
+.parametre.compact.BASSE { color: var(--basse); }
+.parametre.compact.HAUTE .lecture-entete, .parametre.compact.BASSE .lecture-entete { color: inherit; }
+
+/* Cases de la vue détail : chacune choisit la courbe affichée */
+button.tuile { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+button.tuile:hover { border-color: var(--filet-fort); }
+button.tuile[aria-pressed="true"] { border-color: var(--texte-3); box-shadow: inset 0 0 0 1px var(--texte-3); }
+.tuile.SIGNAL_PERDU .valeur { color: var(--silence); }
+.detail-valeurs .tuile .valeur { font-size: 40px; }
+.parametres { display: grid; gap: 8px; }
+.parametre .valeur { color: var(--couleur-param, var(--vital)); }
+.lecture-entete .libelle { text-transform: none; }

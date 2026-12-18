@@ -65,8 +65,12 @@ public final class SondeCharge {
         Thread.sleep(1000);
 
         // 3) Les appareils.
-        List<AppareilSimule> appareils = Simulateur.creerAppareils(tls, hote, config.entier("reception.port"), nombre, 1,
-                Duration.ofMillis(periodeMs), Duration.ofMillis(500), 0.02, new Random(1));
+        // Moniteurs multiparamètres, comme le simulateur (simulateur.parametres et leurs périodes) ;
+        // periodeMs règle les paramètres sans période propre (FC, SpO2). simulateur.parametres=FREQUENCE_CARDIAQUE
+        // redonne le banc d'origine, un seul paramètre.
+        var periodes = Simulateur.periodes(config, Duration.ofMillis(periodeMs));
+        List<AppareilSimule> appareils = Simulateur.creerAppareils(id -> tls, hote, config.entier("reception.port"), nombre, 1,
+                periodes, Duration.ofMillis(500), 0.02, new Random(1));
         for (AppareilSimule a : appareils) Thread.ofVirtual().start(a);
 
         Thread.sleep(chauffeS * 1000L);

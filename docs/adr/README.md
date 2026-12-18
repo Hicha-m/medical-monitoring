@@ -18,5 +18,6 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0010](0010-ecriture-par-lots.md) | Écriture des mesures par lots | Acceptée |
 | [0011](0011-appareils-simules.md) | Appareils 100 % simulés | Acceptée (imposée) |
 | [0012](0012-durcissement.md) | Durcissement : contrôles des mesures, acquittement tracé, alertes rejouées après panne | Acceptée |
+| [0013](0013-parametres-vitaux.md) | Six paramètres vitaux, chacun à sa fréquence | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).
