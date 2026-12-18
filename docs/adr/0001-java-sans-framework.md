@@ -22,3 +22,6 @@ JDK 21 seul. Seules dépendances : le pilote JDBC de chaque base, JUnit pour les
 - On écrit nous-mêmes un petit pool de connexions, la sérialisation JSON et le routage HTTP : c'est du code à tester,
   mais chaque mécanisme peut être expliqué en soutenance.
 - Java 21 apporte les threads virtuels ([ADR 0009](0009-concurrence.md)) et les records.
+
+## Mesures
+Voir le [tableau de décision](../decisions.md), D-13 : démarrage 0,64 s, 105 Mo de RAM au repos, 1,5 Mo de dépendances.

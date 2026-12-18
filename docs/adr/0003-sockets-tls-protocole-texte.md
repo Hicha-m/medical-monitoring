@@ -24,4 +24,9 @@ deuxième champ. Détail : [protocole.md](../protocole.md).
 - Une ligne invalide ou trop longue est rejetée et comptée, sans fermer la connexion.
 - Le serveur ne répond pas : une mesure perdue pendant une reconnexion est invisible. Un numéro de séquence
   (protocole v2) est envisagé.
-- L'envoi groupé de plusieurs paramètres d'un patient dans un seul message est comparé dans les bancs.
+
+## Mesures
+Voir le [tableau de décision](../decisions.md) :
+- D-11 : une connexion TLS par mesure coûte environ 600 fois plus de CPU qu'une connexion persistante.
+- D-12 : un message groupé par patient économise des messages, mais le gain en CPU est négligeable. On garde donc une ligne par mesure, qui suit naturellement la fréquence propre à chaque paramètre.
+- D-09 : limites de la réception (connexions, longueur de ligne).

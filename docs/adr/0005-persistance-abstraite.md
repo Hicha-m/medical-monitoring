@@ -22,3 +22,6 @@ les mesures du [tableau de décision](../decisions.md).
 ## Conséquences
 - Changer de base = une ligne de configuration ; les deux schémas SQL restent équivalents.
 - Les tests du moteur et du pipeline utilisent des faux en mémoire, sans base.
+
+## Mesures
+Voir le [tableau de décision](../decisions.md), D-01 : les deux bases tiennent plus de 15 fois la charge visée.
