@@ -30,6 +30,29 @@ Chaque commande accepte en argument un fichier `.properties` qui surcharge
 `src/main/resources/config.properties` (ports, seuils, nombre d'appareils, probabilité d'anomalie...).
 Les variables d'environnement `MEDMON_<CLE>` surchargent aussi la configuration (ex. `MEDMON_DB_URL`).
 
+## Parcours de test de A à Z
+
+`e2e/parcours.js` lance l'application et le simulateur, pilote un vrai navigateur (Playwright)
+et vérifie en 19 étapes l'interface **et** la base : connexion des appareils, ligne invalide rejetée,
+alerte haute puis basse provoquées par un appareil de test, vue détail, acquittement, journal,
+rechargement de la page, appareil muet, arrêt du simulateur, panne et redémarrage du serveur, affichage mobile.
+
+```bash
+mvn package && ./scripts/generer-certificat.sh   # PostgreSQL doit tourner
+npm install --no-save playwright                 # une fois
+node e2e/parcours.js target/parcours             # rapport.md, captures et vidéo dans target/parcours
+```
+
+## Interface
+
+- **Vue d'ensemble** : indicateurs du service, bandeau des alertes en cours, une carte par chambre
+  (courbe de la dernière minute, valeur en grand, plage normale), filtres « En alerte » et « Silencieuses ».
+- **Détail patient** (clic sur une carte, une alerte ou une ligne du journal) : tendance sur 10 min à 6 h
+  avec plage normale et périodes en alerte, statistiques, alertes des 24 h, bouton « Acquitter ».
+- **Journal des alertes** : toutes les alertes des dernières 24 h.
+
+L'acquittement est pour l'instant conservé dans le navigateur (localStorage), pas sur le serveur.
+
 ## Architecture
 
 | Package | Rôle |

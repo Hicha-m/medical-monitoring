@@ -27,6 +27,13 @@ final class PostgresAlerteRepository implements AlerteRepository {
             WHERE fin IS NULL
             ORDER BY debut, id""";
 
+    private static final String RECENTES = """
+            SELECT id, patient_id, chambre, type, niveau, valeur_declenchement, debut, fin
+            FROM alerte
+            WHERE debut >= ? OR fin IS NULL
+            ORDER BY debut DESC, id DESC
+            LIMIT 500""";
+
     private final PoolConnexions pool;
 
     PostgresAlerteRepository(PoolConnexions pool) { this.pool = pool; }
@@ -93,5 +100,32 @@ final class PostgresAlerteRepository implements AlerteRepository {
                 return resultat;
             }
         });
+    }
+
+    @Override
+    public List<Alerte> recentes(java.time.Instant depuis) {
+        Objects.requireNonNull(depuis, "depuis");
+        return pool.avecConnexion("lire les alertes récentes", c -> {
+            try (PreparedStatement ps = c.prepareStatement(RECENTES)) {
+                Horodatages.ecrire(ps, 1, depuis);
+                try (ResultSet rs = ps.executeQuery()) {
+                    List<Alerte> resultat = new ArrayList<>();
+                    while (rs.next()) resultat.add(lire(rs));
+                    return resultat;
+                }
+            }
+        });
+    }
+
+    private static Alerte lire(ResultSet rs) throws java.sql.SQLException {
+        return new Alerte(
+                rs.getLong("id"),
+                rs.getString("patient_id"),
+                rs.getString("chambre"),
+                TypeParametre.valueOf(rs.getString("type")),
+                NiveauAlerte.valueOf(rs.getString("niveau")),
+                rs.getDouble("valeur_declenchement"),
+                Horodatages.lire(rs, "debut"),
+                Horodatages.lire(rs, "fin"));
     }
 }

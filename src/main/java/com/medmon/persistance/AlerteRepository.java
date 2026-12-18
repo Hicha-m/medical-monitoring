@@ -12,4 +12,12 @@ public interface AlerteRepository {
     void fermer(Alerte alerte);
 
     List<Alerte> actives();
+
+    /**
+     * Alertes ouvertes depuis l'instant donné, plus celles encore actives, les plus récentes d'abord.
+     * Sert au journal des alertes du tableau de bord.
+     */
+    default List<Alerte> recentes(java.time.Instant depuis) {
+        return actives();
+    }
 }
