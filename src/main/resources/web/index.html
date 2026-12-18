@@ -42,6 +42,10 @@
       <div class="lateral-pied">
         <p class="menu-titre">Poste</p>
         <p class="service">Service de cardiologie<span>Poste de surveillance 1</span></p>
+        <form id="session" class="session" method="post" action="/api/deconnexion" hidden>
+          <span class="session-nom"><span class="lecteur-seul">Connecté : </span><span id="session-nom"></span></span>
+          <button type="submit" class="session-sortir">Se déconnecter</button>
+        </form>
         <div id="connexion" class="connexion attente" role="status">
           <span class="pastille" aria-hidden="true"></span>
           <span class="texte">Connexion…</span>
