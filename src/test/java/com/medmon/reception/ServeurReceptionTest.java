@@ -173,4 +173,50 @@ class ServeurReceptionTest {
         assertFalse(l.derniereTropLongue());
         assertNull(l.lire());
     }
+
+    @Test
+    void appareilMuetEstDeconnecteApresLeDelaiDInactivite() throws Exception {
+        serveur = new ServeurReception(0, contexteServeur, m -> {},
+                new ServeurReception.Reglages(1024, 100, 300, true));
+        serveur.demarrer();
+        try (SSLSocket s = connecter()) {
+            attendre(() -> serveur.connexionsActives() == 1, "connexion non comptée");
+            attendre(() -> serveur.deconnexionsInactivite() == 1, "appareil muet non déconnecté");
+            attendre(() -> serveur.connexionsActives() == 0, "connexion toujours comptée");
+        }
+    }
+
+    @Test
+    void refuseAuDelaDuNombreMaximalDeConnexions() throws Exception {
+        serveur = new ServeurReception(0, contexteServeur, m -> {},
+                new ServeurReception.Reglages(1024, 2, 0, true));
+        serveur.demarrer();
+        try (SSLSocket a = connecter(); SSLSocket b = connecter()) {
+            attendre(() -> serveur.connexionsActives() == 2, "connexions non comptées");
+            try (SSLSocket c = (SSLSocket) contexteClient.getSocketFactory().createSocket("localhost", serveur.port())) {
+                try {
+                    c.startHandshake();
+                    assertEquals(-1, c.getInputStream().read());
+                } catch (IOException refusee) {
+                    // attendu : le serveur a fermé la socket
+                }
+            }
+            attendre(() -> serveur.connexionsRefusees() == 1, "connexion non refusée");
+            assertEquals(2, serveur.connexionsActives());
+        }
+    }
+
+    @Test
+    void fonctionneAussiAvecDesThreadsSysteme() throws Exception {
+        Queue<Mesure> recues = new ConcurrentLinkedQueue<>();
+        serveur = new ServeurReception(0, contexteServeur, recues::add,
+                new ServeurReception.Reglages(1024, 100, 0, false));
+        serveur.demarrer();
+        try (SSLSocket s = connecter()) {
+            Writer w = new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8);
+            w.write(ligne("APP-1", 1) + "\n");
+            w.flush();
+            attendre(() -> recues.size() == 1, "mesure non reçue");
+        }
+    }
 }

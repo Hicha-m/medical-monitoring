@@ -43,14 +43,15 @@ public final class SqliteFabrique extends FabriqueJdbc {
     };
 
     public SqliteFabrique(String url, int taillePool, long attenteMaxMs) {
-        super(new PoolConnexions(verifierUrl(url), null, null, taillePool, attenteMaxMs, SqliteFabrique::preparer),
-                DIALECTE);
+        super(new PoolConnexions(verifierUrl(url), null, null, taillePool, attenteMaxMs,
+                c -> preparer(c, url.contains("synchronous=FULL") ? "FULL" : "NORMAL")), DIALECTE);
     }
 
-    private static void preparer(java.sql.Connection c) throws SQLException {
+    /** {@code synchronous} vaut NORMAL, ou FULL si l'URL contient {@code synchronous=FULL} (durabilité comparable à PostgreSQL). */
+    private static void preparer(java.sql.Connection c, String synchronous) throws SQLException {
         try (Statement st = c.createStatement()) {
             st.execute("PRAGMA journal_mode=WAL");
-            st.execute("PRAGMA synchronous=NORMAL");
+            st.execute("PRAGMA synchronous=" + synchronous);
             st.execute("PRAGMA busy_timeout=10000");
         }
     }
