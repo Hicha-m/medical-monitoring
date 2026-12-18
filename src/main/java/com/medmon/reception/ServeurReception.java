@@ -1,0 +1,216 @@
+package com.medmon.reception;
+
+import com.medmon.modele.Mesure;
+import com.medmon.protocole.CodecMessage;
+import com.medmon.protocole.FormatInvalideException;
+import com.medmon.traitement.ConsommateurMesures;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLServerSocket;
+import javax.net.ssl.SSLSocket;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.Reader;
+import java.net.Socket;
+import java.net.SocketAddress;
+import java.net.SocketException;
+import java.nio.charset.StandardCharsets;
+import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Serveur de réception des mesures : socket TLS, une connexion persistante par appareil
+ * (protocole décrit dans docs/protocole.md).
+ * <p>
+ * Chaque connexion est traitée par un thread virtuel : plusieurs appareils peuvent envoyer
+ * en même temps sans bloquer les autres, et sans coût d'un thread système par appareil.
+ * Une ligne invalide (format incorrect ou plus de {@value #TAILLE_MAX_LIGNE} caractères)
+ * est journalisée puis ignorée ; la connexion reste ouverte.
+ */
+public final class ServeurReception implements AutoCloseable {
+    /** Longueur maximale d'une ligne (sans le '\n') ; au-delà, la ligne est rejetée. */
+    public static final int TAILLE_MAX_LIGNE = 1024;
+
+    private static final System.Logger JOURNAL = System.getLogger(ServeurReception.class.getName());
+
+    private final int portDemande;
+    private final SSLContext contexteTls;
+    private final ConsommateurMesures consommateur;
+
+    private final ExecutorService executeur = Executors.newVirtualThreadPerTaskExecutor();
+    private final Set<Socket> connexions = ConcurrentHashMap.newKeySet();
+
+    private final AtomicLong mesuresRecues = new AtomicLong();
+    private final AtomicLong lignesRejetees = new AtomicLong();
+    private final AtomicLong connexionsActives = new AtomicLong();
+
+    private volatile SSLServerSocket socketServeur;
+    private volatile boolean arrete;
+
+    public ServeurReception(int port, SSLContext contexteTls, ConsommateurMesures consommateur) {
+        this.portDemande = port;
+        this.contexteTls = Objects.requireNonNull(contexteTls, "contexteTls");
+        this.consommateur = Objects.requireNonNull(consommateur, "consommateur");
+    }
+
+    /** Ouvre la socket d'écoute puis lance l'acceptation des connexions dans son propre thread (non bloquant). */
+    public synchronized void demarrer() throws IOException {
+        if (socketServeur != null) throw new IllegalStateException("serveur déjà démarré");
+        if (arrete) throw new IllegalStateException("serveur arrêté");
+        socketServeur = (SSLServerSocket) contexteTls.getServerSocketFactory().createServerSocket(portDemande);
+        Thread accepteur = new Thread(this::boucleAcceptation, "reception-acceptation");
+        accepteur.setDaemon(true);
+        accepteur.start();
+        JOURNAL.log(System.Logger.Level.INFO, "Réception des mesures en écoute sur le port " + port());
+    }
+
+    /** Port réel d'écoute (utile quand le port demandé vaut 0). */
+    public int port() {
+        SSLServerSocket s = socketServeur;
+        if (s == null) throw new IllegalStateException("serveur non démarré");
+        return s.getLocalPort();
+    }
+
+    public long mesuresRecues() { return mesuresRecues.get(); }
+
+    public long lignesRejetees() { return lignesRejetees.get(); }
+
+    public long connexionsActives() { return connexionsActives.get(); }
+
+    private void boucleAcceptation() {
+        while (!arrete) {
+            try {
+                Socket socket = socketServeur.accept();
+                executeur.execute(() -> traiterConnexion((SSLSocket) socket));
+            } catch (IOException e) {
+                if (!arrete) JOURNAL.log(System.Logger.Level.WARNING, "Erreur d'acceptation : " + e.getMessage());
+            } catch (java.util.concurrent.RejectedExecutionException e) {
+                // close() en cours : l'exécuteur n'accepte plus de tâches
+                return;
+            }
+        }
+    }
+
+    private void traiterConnexion(SSLSocket socket) {
+        SocketAddress distante = socket.getRemoteSocketAddress();
+        connexions.add(socket);
+        connexionsActives.incrementAndGet();
+        JOURNAL.log(System.Logger.Level.INFO, "Appareil connecté : {0}", distante);
+        try (socket; Reader lecteur = new BufferedReader(
+                new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+            LecteurLignes lignes = new LecteurLignes(lecteur, TAILLE_MAX_LIGNE);
+            String ligne;
+            while ((ligne = lignes.lire()) != null) {
+                traiterLigne(ligne, lignes.derniereTropLongue(), distante);
+            }
+        } catch (SocketException e) {
+            if (!arrete) JOURNAL.log(System.Logger.Level.INFO, "Connexion interrompue ({0}) : {1}", distante, e.getMessage());
+        } catch (IOException e) {
+            if (!arrete) JOURNAL.log(System.Logger.Level.WARNING, "Erreur sur la connexion " + distante + " : " + e.getMessage());
+        } finally {
+            connexions.remove(socket);
+            connexionsActives.decrementAndGet();
+            JOURNAL.log(System.Logger.Level.INFO, "Appareil déconnecté : {0}", distante);
+        }
+    }
+
+    private void traiterLigne(String ligne, boolean tropLongue, SocketAddress distante) {
+        if (tropLongue) {
+            lignesRejetees.incrementAndGet();
+            JOURNAL.log(System.Logger.Level.WARNING,
+                    "Ligne rejetée de " + distante + " : plus de " + TAILLE_MAX_LIGNE + " caractères");
+            return;
+        }
+        if (ligne.isEmpty()) return; // ligne vide (ex. keep-alive) : ignorée sans compter de rejet
+        Mesure mesure;
+        try {
+            mesure = CodecMessage.decoder(ligne);
+        } catch (FormatInvalideException e) {
+            lignesRejetees.incrementAndGet();
+            JOURNAL.log(System.Logger.Level.WARNING, "Ligne rejetée de " + distante + " : " + e.getMessage());
+            return;
+        }
+        mesuresRecues.incrementAndGet();
+        try {
+            consommateur.consommer(mesure);
+        } catch (RuntimeException e) {
+            JOURNAL.log(System.Logger.Level.ERROR, "Erreur du consommateur pour une mesure de " + distante, e);
+        }
+    }
+
+    /** Arrête l'acceptation, ferme toutes les connexions et attend la fin des threads de connexion. */
+    @Override
+    public void close() {
+        synchronized (this) {
+            if (arrete) return;
+            arrete = true;
+        }
+        SSLServerSocket s = socketServeur;
+        if (s != null) {
+            try { s.close(); } catch (IOException ignoree) { /* fermeture best-effort */ }
+        }
+        for (Socket c : connexions) {
+            // SSLSocket.close() attendrait le close_notify de l'appareil tant qu'un thread lit la socket :
+            // on coupe d'abord l'entrée pour débloquer ce thread, puis on ferme.
+            try { c.shutdownInput(); } catch (IOException ignoree) { /* fermeture best-effort */ }
+            try { c.close(); } catch (IOException ignoree) { /* fermeture best-effort */ }
+        }
+        executeur.shutdown();
+        try {
+            if (!executeur.awaitTermination(5, TimeUnit.SECONDS)) executeur.shutdownNow();
+        } catch (InterruptedException e) {
+            executeur.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+        JOURNAL.log(System.Logger.Level.INFO, "Réception des mesures arrêtée");
+    }
+
+    /**
+     * Lit des lignes terminées par '\n' (un '\r' final est retiré) en bornant la mémoire :
+     * au-delà de la taille maximale, le reste de la ligne est lu et jeté, et la ligne est signalée trop longue.
+     */
+    static final class LecteurLignes {
+        private final Reader lecteur;
+        private final int tailleMax;
+        private final StringBuilder tampon = new StringBuilder();
+        private boolean derniereTropLongue;
+
+        LecteurLignes(Reader lecteur, int tailleMax) {
+            this.lecteur = lecteur;
+            this.tailleMax = tailleMax;
+        }
+
+        /** Ligne suivante (tronquée si trop longue), ou null en fin de flux. */
+        String lire() throws IOException {
+            tampon.setLength(0);
+            derniereTropLongue = false;
+            boolean luQuelqueChose = false;
+            int c;
+            while ((c = lecteur.read()) != -1) {
+                luQuelqueChose = true;
+                if (c == '\n') return terminer();
+                if (tampon.length() <= tailleMax) {
+                    tampon.append((char) c);
+                } else {
+                    derniereTropLongue = true;
+                }
+            }
+            return luQuelqueChose ? terminer() : null;
+        }
+
+        private String terminer() {
+            int n = tampon.length();
+            if (n > 0 && tampon.charAt(n - 1) == '\r') tampon.setLength(--n);
+            if (n > tailleMax) derniereTropLongue = true;
+            return tampon.toString();
+        }
+
+        boolean derniereTropLongue() { return derniereTropLongue; }
+    }
+}
