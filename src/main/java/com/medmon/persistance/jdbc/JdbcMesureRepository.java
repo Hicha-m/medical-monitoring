@@ -1,4 +1,4 @@
-package com.medmon.persistance.postgres;
+package com.medmon.persistance.jdbc;
 
 import com.medmon.modele.Mesure;
 import com.medmon.modele.TypeParametre;
@@ -11,8 +11,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/** Mesures stockées dans la table {@code mesure}. Thread-safe. */
-final class PostgresMesureRepository implements MesureRepository {
+/** Mesures stockées dans la table {@code mesure}, en JDBC pur, quel que soit le SGBD. Thread-safe. */
+final class JdbcMesureRepository implements MesureRepository {
     private static final String INSERER = """
             INSERT INTO mesure (appareil_id, patient_id, chambre, type, valeur, horodatage)
             VALUES (?, ?, ?, ?, ?, ?)""";
@@ -25,8 +25,12 @@ final class PostgresMesureRepository implements MesureRepository {
             ORDER BY horodatage, id""";
 
     private final PoolConnexions pool;
+    private final Dialecte dialecte;
 
-    PostgresMesureRepository(PoolConnexions pool) { this.pool = pool; }
+    JdbcMesureRepository(PoolConnexions pool, Dialecte dialecte) {
+        this.pool = pool;
+        this.dialecte = dialecte;
+    }
 
     @Override
     public void enregistrer(Mesure m) {
@@ -38,8 +42,41 @@ final class PostgresMesureRepository implements MesureRepository {
                 ps.setString(3, m.chambre());
                 ps.setString(4, m.type().name());
                 ps.setDouble(5, m.valeur());
-                Horodatages.ecrire(ps, 6, m.horodatage());
+                dialecte.ecrireInstant(ps, 6, m.horodatage());
                 ps.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    /**
+     * Un seul aller-retour pour tout le lot (batch JDBC), dans une transaction : tout ou rien.
+     * Avec {@code reWriteBatchedInserts=true} dans l'URL, le pilote réécrit le lot en
+     * INSERT multi-lignes (voir docs/decisions.md, D-06).
+     */
+    @Override
+    public void enregistrerLot(List<Mesure> lot) {
+        Objects.requireNonNull(lot, "lot");
+        if (lot.isEmpty()) return;
+        pool.avecConnexion("enregistrer un lot de " + lot.size() + " mesures", c -> {
+            c.setAutoCommit(false);
+            try (PreparedStatement ps = c.prepareStatement(INSERER)) {
+                for (Mesure m : lot) {
+                    ps.setString(1, m.appareilId());
+                    ps.setString(2, m.patientId());
+                    ps.setString(3, m.chambre());
+                    ps.setString(4, m.type().name());
+                    ps.setDouble(5, m.valeur());
+                    dialecte.ecrireInstant(ps, 6, m.horodatage());
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+                c.commit();
+            } catch (java.sql.SQLException | RuntimeException e) {
+                try { c.rollback(); } catch (java.sql.SQLException ignoree) { /* connexion sans doute cassée */ }
+                throw e;
+            } finally {
+                try { c.setAutoCommit(true); } catch (java.sql.SQLException ignoree) { /* vérifiée au retour au pool */ }
             }
             return null;
         });
@@ -55,8 +92,8 @@ final class PostgresMesureRepository implements MesureRepository {
             try (PreparedStatement ps = c.prepareStatement(HISTORIQUE)) {
                 ps.setString(1, patientId);
                 ps.setString(2, type.name());
-                Horodatages.ecrire(ps, 3, depuis);
-                Horodatages.ecrire(ps, 4, jusqua);
+                dialecte.ecrireInstant(ps, 3, depuis);
+                dialecte.ecrireInstant(ps, 4, jusqua);
                 List<Mesure> resultat = new ArrayList<>();
                 try (ResultSet rs = ps.executeQuery()) {
                     while (rs.next()) {
@@ -66,7 +103,7 @@ final class PostgresMesureRepository implements MesureRepository {
                                 rs.getString("chambre"),
                                 TypeParametre.valueOf(rs.getString("type")),
                                 rs.getDouble("valeur"),
-                                Horodatages.lire(rs, "horodatage")));
+                                dialecte.lireInstant(rs, "horodatage")));
                     }
                 }
                 return resultat;

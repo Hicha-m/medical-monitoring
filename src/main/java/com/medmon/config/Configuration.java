@@ -5,17 +5,29 @@ import com.medmon.modele.TypeParametre;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 
 /**
- * Lit config.properties : d'abord celui du classpath (valeurs par défaut), puis un fichier
- * externe éventuel qui les surcharge, puis les variables d'environnement (MEDMON_DB_URL pour db.url).
+ * Configuration du programme, lue en trois couches (la suivante surcharge la précédente) :
+ * <ol>
+ *   <li>{@code config.properties} du classpath : toutes les clés, avec leurs valeurs par défaut et leur justification ;</li>
+ *   <li>un fichier externe éventuel, passé en argument ({@code java ... Application mon-service.properties}) ;</li>
+ *   <li>les variables d'environnement {@code MEDMON_<CLE>} ({@code MEDMON_DB_URL} pour {@code db.url}).</li>
+ * </ol>
+ * Les lectures typées vérifient les bornes : une valeur absurde (port 0, pool de 0 connexion, seuil min &gt; max)
+ * arrête le programme au démarrage avec un message clair, plutôt que de provoquer une panne plus tard.
+ * {@link #valider()} vérifie d'un coup toutes les clés connues et liste toutes les erreurs.
  */
 public final class Configuration {
     private final Properties props;
@@ -25,29 +37,45 @@ public final class Configuration {
     public static Configuration charger(Path fichierExterne) {
         Properties p = new Properties();
         try (InputStream in = Configuration.class.getResourceAsStream("/config.properties")) {
-            if (in != null) p.load(new java.io.InputStreamReader(in, StandardCharsets.UTF_8));
+            if (in != null) p.load(new InputStreamReader(in, StandardCharsets.UTF_8));
         } catch (IOException e) {
-            throw new IllegalStateException("config.properties illisible", e);
+            throw new ConfigurationInvalideException("config.properties illisible : " + e.getMessage());
         }
-        if (fichierExterne != null && Files.exists(fichierExterne)) {
+        if (fichierExterne != null) {
+            if (!Files.exists(fichierExterne)) {
+                throw new ConfigurationInvalideException("fichier de configuration introuvable : " + fichierExterne);
+            }
             try (Reader r = Files.newBufferedReader(fichierExterne, StandardCharsets.UTF_8)) {
                 p.load(r);
             } catch (IOException e) {
-                throw new IllegalStateException("fichier de configuration illisible : " + fichierExterne, e);
+                throw new ConfigurationInvalideException("fichier de configuration illisible : " + fichierExterne);
             }
         }
         for (String cle : p.stringPropertyNames()) {
-            String env = System.getenv("MEDMON_" + cle.toUpperCase().replace('.', '_'));
+            String env = System.getenv(variableEnvironnement(cle));
             if (env != null) p.setProperty(cle, env);
         }
         return new Configuration(p);
     }
 
+    static String variableEnvironnement(String cle) {
+        return "MEDMON_" + cle.toUpperCase(Locale.ROOT).replace('.', '_');
+    }
+
     public static Configuration depuis(Properties p) { return new Configuration(p); }
+
+    /** Copie modifiable des propriétés (pour dériver une configuration, par exemple dans les bancs d'essai). */
+    public Properties proprietes() {
+        Properties copie = new Properties();
+        copie.putAll(props);
+        return copie;
+    }
+
+    // ------------------------------------------------------------------ lectures typées
 
     public String texte(String cle) {
         String v = props.getProperty(cle);
-        if (v == null) throw new IllegalStateException("clé de configuration manquante : " + cle);
+        if (v == null || v.isBlank()) throw new ConfigurationInvalideException("clé de configuration manquante : " + cle);
         return v.strip();
     }
 
@@ -56,20 +84,135 @@ public final class Configuration {
         return v == null ? defaut : v.strip();
     }
 
-    public int entier(String cle) { return Integer.parseInt(texte(cle)); }
+    public int entier(String cle) {
+        String v = texte(cle);
+        try {
+            return Integer.parseInt(v);
+        } catch (NumberFormatException e) {
+            throw new ConfigurationInvalideException(cle + " : entier attendu, reçu « " + v + " »");
+        }
+    }
 
-    public double decimal(String cle) { return Double.parseDouble(texte(cle)); }
+    /** Entier obligatoire compris entre min et max inclus. */
+    public int entier(String cle, int min, int max) {
+        int v = entier(cle);
+        if (v < min || v > max) {
+            throw new ConfigurationInvalideException(cle + " = " + v + " : valeur attendue entre " + min + " et " + max);
+        }
+        return v;
+    }
 
-    /** Seuils lus sous les clés seuil.&lt;TYPE&gt;.min et seuil.&lt;TYPE&gt;.max. */
+    /** Entier facultatif : la valeur par défaut s'applique si la clé est absente. */
+    public int entier(String cle, int defaut, int min, int max) {
+        return props.getProperty(cle) == null ? defaut : entier(cle, min, max);
+    }
+
+    public double decimal(String cle) {
+        String v = texte(cle);
+        try {
+            return Double.parseDouble(v);
+        } catch (NumberFormatException e) {
+            throw new ConfigurationInvalideException(cle + " : nombre attendu, reçu « " + v + " »");
+        }
+    }
+
+    public double decimal(String cle, double min, double max) {
+        double v = decimal(cle);
+        if (!(v >= min && v <= max)) {
+            throw new ConfigurationInvalideException(cle + " = " + v + " : valeur attendue entre " + min + " et " + max);
+        }
+        return v;
+    }
+
+    public boolean booleen(String cle, boolean defaut) {
+        String v = props.getProperty(cle);
+        if (v == null) return defaut;
+        return switch (v.strip().toLowerCase(Locale.ROOT)) {
+            case "true", "oui", "1" -> true;
+            case "false", "non", "0" -> false;
+            default -> throw new ConfigurationInvalideException(cle + " : true ou false attendu, reçu « " + v + " »");
+        };
+    }
+
+    /** Valeur obligatoire parmi une liste fermée (comparaison sans casse), renvoyée en minuscules. */
+    public String choix(String cle, String... valeurs) {
+        String v = texte(cle).toLowerCase(Locale.ROOT);
+        for (String possible : valeurs) if (possible.equals(v)) return v;
+        throw new ConfigurationInvalideException(cle + " = « " + v + " » : valeurs possibles " + Arrays.toString(valeurs));
+    }
+
+    /** Seuils lus sous les clés seuil.&lt;TYPE&gt;.min et seuil.&lt;TYPE&gt;.max ; min doit être &lt; max. */
     public Map<TypeParametre, Seuil> seuils() {
         Map<TypeParametre, Seuil> s = new EnumMap<>(TypeParametre.class);
         for (TypeParametre t : TypeParametre.values()) {
-            String min = props.getProperty("seuil." + t.name() + ".min");
-            String max = props.getProperty("seuil." + t.name() + ".max");
-            if (min != null && max != null) {
-                s.put(t, new Seuil(t, Double.parseDouble(min.strip()), Double.parseDouble(max.strip())));
+            String cleMin = "seuil." + t.name() + ".min";
+            String cleMax = "seuil." + t.name() + ".max";
+            boolean aMin = props.getProperty(cleMin) != null;
+            boolean aMax = props.getProperty(cleMax) != null;
+            if (aMin != aMax) {
+                throw new ConfigurationInvalideException("seuil incomplet pour " + t.name() + " : il faut "
+                        + cleMin + " et " + cleMax);
             }
+            if (!aMin) continue;
+            double min = decimal(cleMin);
+            double max = decimal(cleMax);
+            if (!(min < max)) {
+                throw new ConfigurationInvalideException("seuil " + t.name() + " : min (" + min + ") doit être < max (" + max + ")");
+            }
+            s.put(t, new Seuil(t, min, max));
         }
         return s;
+    }
+
+    // ------------------------------------------------------------------ validation globale
+
+    /**
+     * Vérifie toutes les clés lues par le programme du poste de surveillance et renvoie
+     * la liste des erreurs (vide si tout va bien). Appelée au démarrage : on corrige tout d'un coup.
+     */
+    public List<String> valider() {
+        List<String> erreurs = new ArrayList<>();
+        verifier(erreurs, () -> entier("reception.port", 0, 65535));
+        verifier(erreurs, () -> entier("web.port", 0, 65535));
+        verifier(erreurs, () -> texte("tls.keystore"));
+        verifier(erreurs, () -> entier("reception.connexionsMax", 1, 1_000_000));
+        verifier(erreurs, () -> entier("reception.tailleMaxLigne", 64, 1_000_000));
+        verifier(erreurs, () -> entier("reception.delaiInactiviteMs", 0, 3_600_000));
+        verifier(erreurs, () -> choix("reception.threads", "virtuels", "systeme"));
+        verifier(erreurs, () -> choix("db.type", "postgresql", "sqlite", "memoire"));
+        verifier(erreurs, () -> texte("db.url"));
+        verifier(erreurs, () -> entier("db.pool.taille", 1, 1000));
+        verifier(erreurs, () -> entier("db.pool.attenteMaxMs", 1, 600_000));
+        verifier(erreurs, () -> choix("db.ecriture.mode", "directe", "lots"));
+        verifier(erreurs, () -> entier("db.lots.taille", 1, 100_000));
+        verifier(erreurs, () -> entier("db.lots.delaiMaxMs", 1, 60_000));
+        verifier(erreurs, () -> entier("db.lots.capaciteFile", 1, 10_000_000));
+        verifier(erreurs, () -> entier("sse.capaciteFileClient", 1, 1_000_000));
+        verifier(erreurs, () -> entier("sse.pingSecondes", 1, 3600));
+        verifier(erreurs, () -> entier("sse.clientsMax", 1, 10_000));
+        verifier(erreurs, this::seuils);
+        try {
+            if (entier("db.lots.capaciteFile") < entier("db.lots.taille")) {
+                erreurs.add("db.lots.capaciteFile doit être ≥ db.lots.taille");
+            }
+        } catch (RuntimeException ignoree) { /* déjà signalé plus haut */ }
+        return erreurs;
+    }
+
+    /** Lève une exception listant toutes les erreurs de {@link #valider()}, s'il y en a. */
+    public Configuration verifiee() {
+        List<String> erreurs = valider();
+        if (!erreurs.isEmpty()) {
+            throw new ConfigurationInvalideException("configuration invalide :\n  - " + String.join("\n  - ", erreurs));
+        }
+        return this;
+    }
+
+    private static void verifier(List<String> erreurs, java.util.function.Supplier<?> lecture) {
+        try {
+            lecture.get();
+        } catch (ConfigurationInvalideException e) {
+            erreurs.add(e.getMessage());
+        }
     }
 }

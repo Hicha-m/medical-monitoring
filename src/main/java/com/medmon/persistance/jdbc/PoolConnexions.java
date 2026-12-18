@@ -1,4 +1,4 @@
-package com.medmon.persistance.postgres;
+package com.medmon.persistance.jdbc;
 
 import com.medmon.persistance.PersistanceException;
 
@@ -23,11 +23,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  *       une seule requête, aucune transaction ne reste ouverte entre deux emprunts.</li>
  * </ul>
  */
-final class PoolConnexions implements AutoCloseable {
+public final class PoolConnexions implements AutoCloseable {
 
     /** Une opération JDBC exécutée avec une connexion empruntée. */
     @FunctionalInterface
-    interface TravailSql<T> {
+    public interface TravailSql<T> {
         T executer(Connection connexion) throws SQLException;
     }
 
@@ -40,8 +40,22 @@ final class PoolConnexions implements AutoCloseable {
     private final AtomicInteger ouvertes = new AtomicInteger();
     private volatile boolean ferme;
 
-    PoolConnexions(String url, String utilisateur, String motDePasse, int taille, long attenteMaxMs) {
+    /** Réglage appliqué à chaque nouvelle connexion (PRAGMA SQLite par exemple). */
+    @FunctionalInterface
+    public interface Preparation {
+        void preparer(Connection connexion) throws SQLException;
+    }
+
+    private final Preparation preparation;
+
+    public PoolConnexions(String url, String utilisateur, String motDePasse, int taille, long attenteMaxMs) {
+        this(url, utilisateur, motDePasse, taille, attenteMaxMs, c -> { });
+    }
+
+    public PoolConnexions(String url, String utilisateur, String motDePasse, int taille, long attenteMaxMs,
+                          Preparation preparation) {
         if (taille < 1) throw new IllegalArgumentException("taille du pool < 1");
+        this.preparation = preparation;
         this.url = url;
         this.utilisateur = utilisateur;
         this.motDePasse = motDePasse;
@@ -50,7 +64,7 @@ final class PoolConnexions implements AutoCloseable {
     }
 
     /** Emprunte une connexion, exécute le travail, rend la connexion (même en cas d'erreur). */
-    <T> T avecConnexion(String operation, TravailSql<T> travail) {
+    public <T> T avecConnexion(String operation, TravailSql<T> travail) {
         Connection c = emprunter();
         boolean enErreur = false;
         try {
@@ -100,7 +114,13 @@ final class PoolConnexions implements AutoCloseable {
 
     private Connection ouvrir() throws SQLException {
         Connection c = DriverManager.getConnection(url, utilisateur, motDePasse);
-        c.setAutoCommit(true);
+        try {
+            c.setAutoCommit(true);
+            preparation.preparer(c);
+        } catch (SQLException e) {
+            c.close();
+            throw e;
+        }
         return c;
     }
 
@@ -132,6 +152,11 @@ final class PoolConnexions implements AutoCloseable {
             // connexion déjà inutilisable : rien à faire
         }
     }
+
+    public int taille() { return taille; }
+
+    /** Connexions actuellement ouvertes (libres + empruntées). */
+    public int ouvertes() { return ouvertes.get(); }
 
     /** Ferme les connexions libres ; celles en cours d'utilisation seront fermées à leur retour. */
     @Override

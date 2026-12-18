@@ -1,0 +1,129 @@
+package com.medmon.app;
+
+import com.medmon.config.Configuration;
+import com.medmon.modele.Alerte;
+import com.medmon.persistance.EcrivainParLots;
+import com.medmon.persistance.FabriqueRepositories;
+import com.medmon.persistance.MesureRepository;
+import com.medmon.persistance.Persistance;
+import com.medmon.reception.ContexteTls;
+import com.medmon.reception.ServeurReception;
+import com.medmon.traitement.MoteurAlertes;
+import com.medmon.traitement.PipelineTraitement;
+import com.medmon.web.DiffuseurSse;
+import com.medmon.web.ServeurWeb;
+
+import javax.net.ssl.SSLContext;
+import java.lang.management.ManagementFactory;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.Locale;
+
+/**
+ * Le programme du poste de surveillance, assemblé à partir de la configuration :
+ * persistance, moteur d'alertes, pipeline, serveur web (HTTPS + SSE) et réception TLS des appareils.
+ * Utilisé par {@link Application} et par les bancs d'essai (même code, mêmes réglages).
+ */
+public final class PosteSurveillance implements AutoCloseable {
+    private final Configuration config;
+    private final FabriqueRepositories repositories;
+    private final MesureRepository ecritureMesures;
+    private final ServeurWeb web;
+    private final DiffuseurSse diffuseur;
+    private final ServeurReception reception;
+    private final Instant demarrage = Instant.now();
+
+    public PosteSurveillance(Configuration config) throws Exception {
+        this.config = config.verifiee();
+
+        repositories = Persistance.creer(config);
+        repositories.initialiserSchema();
+        ecritureMesures = Persistance.ecritureMesures(config, repositories);
+
+        SSLContext tls = ContexteTls.serveur(Path.of(config.texte("tls.keystore")),
+                config.texte("tls.keystore.motdepasse").toCharArray());
+
+        diffuseur = new DiffuseurSse(config.entier("sse.capaciteFileClient", 0, 1_000_000),
+                config.entier("sse.pingSecondes", 1, 3600), config.entier("sse.clientsMax", 1, 10_000));
+        web = new ServeurWeb(config.entier("web.port", 0, 65535), tls,
+                repositories.mesures(), repositories.alertes(), diffuseur);
+
+        MoteurAlertes moteur = new MoteurAlertes(config.seuils());
+        // Reprise après redémarrage : les alertes encore ouvertes en base redeviennent suivies.
+        for (Alerte doublon : moteur.restaurer(repositories.alertes().actives())) {
+            repositories.alertes().fermer(doublon.fermee(Instant.now()));
+        }
+        PipelineTraitement pipeline = new PipelineTraitement(moteur, ecritureMesures, repositories.alertes(), diffuseur);
+
+        reception = new ServeurReception(config.entier("reception.port", 0, 65535), tls, pipeline,
+                new ServeurReception.Reglages(
+                        config.entier("reception.tailleMaxLigne", 64, 1_000_000),
+                        config.entier("reception.connexionsMax", 1, 1_000_000),
+                        config.entier("reception.delaiInactiviteMs", 0, 3_600_000),
+                        config.choix("reception.threads", "virtuels", "systeme").equals("virtuels")));
+        web.definirEtatSante(this::etatJson);
+    }
+
+    public void demarrer() throws Exception {
+        web.demarrer();
+        reception.demarrer();
+    }
+
+    public int portWeb() { return web.port(); }
+
+    public int portReception() { return reception.port(); }
+
+    public ServeurReception reception() { return reception; }
+
+    public DiffuseurSse diffuseur() { return diffuseur; }
+
+    public MesureRepository ecritureMesures() { return ecritureMesures; }
+
+    public FabriqueRepositories repositories() { return repositories; }
+
+    /** Compteurs de fonctionnement, servis sur /api/sante. */
+    public String etatJson() {
+        Runtime rt = Runtime.getRuntime();
+        StringBuilder sb = new StringBuilder("{");
+        champ(sb, "depuisSecondes", Instant.now().getEpochSecond() - demarrage.getEpochSecond());
+        champ(sb, "appareilsConnectes", reception.connexionsActives());
+        champ(sb, "mesuresRecues", reception.mesuresRecues());
+        champ(sb, "lignesRejetees", reception.lignesRejetees());
+        champ(sb, "connexionsRefusees", reception.connexionsRefusees());
+        champ(sb, "deconnexionsInactivite", reception.deconnexionsInactivite());
+        champ(sb, "navigateursConnectes", diffuseur.nombreClients());
+        champ(sb, "navigateursTropLents", diffuseur.clientsTropLents());
+        if (ecritureMesures instanceof EcrivainParLots e) {
+            champ(sb, "mesuresEnAttenteEcriture", e.enAttente());
+            champ(sb, "mesuresEcrites", e.ecrites());
+            champ(sb, "mesuresAbandonnees", e.abandonnees());
+            champ(sb, "echecsEcriture", e.echecs());
+            sb.append("\"dureeDernierLotMs\":").append(String.format(Locale.ROOT, "%.2f", e.dureeDernierLotMs())).append(',');
+        }
+        champ(sb, "memoireUtiliseeMo", (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024));
+        champ(sb, "memoireMaxMo", rt.maxMemory() / (1024 * 1024));
+        champ(sb, "threadsSysteme", ManagementFactory.getThreadMXBean().getThreadCount());
+        sb.append("\"chargeCpuProcessus\":").append(String.format(Locale.ROOT, "%.3f", cpuProcessus()));
+        return sb.append('}').toString();
+    }
+
+    private static void champ(StringBuilder sb, String nom, long valeur) {
+        sb.append('"').append(nom).append("\":").append(valeur).append(',');
+    }
+
+    /** Part du CPU de la machine utilisée par ce processus (0..1), ou -1 si inconnue. */
+    static double cpuProcessus() {
+        if (ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean os) {
+            return os.getProcessCpuLoad();
+        }
+        return -1;
+    }
+
+    @Override
+    public void close() {
+        reception.close();
+        web.close();
+        if (ecritureMesures instanceof EcrivainParLots e) e.close();
+        repositories.close();
+    }
+}
