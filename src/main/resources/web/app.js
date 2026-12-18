@@ -5,7 +5,9 @@
  *   - /events (SSE)            : événements « mesure », « mesures » (lot) et « alerte » en temps réel ;
  *   - /api/seuils              : plages normales par paramètre ;
  *   - /api/alertes/recentes    : alertes des dernières 24 h (journal, resynchronisation) ;
- *   - /api/historique          : mesures d'un patient (courbes, vue détail).
+ *   - /api/historique          : mesures d'un patient (courbes, vue détail) ;
+ *   - /api/acquittements       : alertes déjà prises en compte (partagé entre tous les écrans, événement « acquittement ») ;
+ *   - /api/session             : soignant connecté.
  * Tout est générique par type de paramètre : libellé et unité viennent des événements.
  */
 (() => {
@@ -19,7 +21,6 @@
   const RECONNEXION_MAX_MS = 30000;
   const SEAU_DEBIT_MS = 10000;               // débit de mesures : seaux de 10 s
   const NB_SEAUX_DEBIT = 30;                 // sur 5 minutes
-  const CLE_ACQUITTEES = 'medmon.acquittees';
 
   const css = getComputedStyle(document.documentElement);
   const couleur = (nom) => css.getPropertyValue(nom).trim();
@@ -42,7 +43,8 @@
   const fermees = new Set();
   /** Alertes reçues en direct pendant un chargement de la photo serveur. */
   let recuesPendantChargement = null;
-  const acquittees = new Set(JSON.parse(localStorage.getItem(CLE_ACQUITTEES) || '[]'));
+  /** id d'alerte -> { par, a } : acquittements enregistrés par le serveur, identiques sur tous les écrans. */
+  const acquittees = new Map();
   let seuils = {};
   const debit = { seaux: new Array(NB_SEAUX_DEBIT).fill(0), seauCourant: Math.floor(Date.now() / SEAU_DEBIT_MS) };
   let filtre = 'toutes';
@@ -91,11 +93,22 @@
   const activeDe = (patientId, type) => activesDe(patientId).find((a) => a.type === type);
   const toutesActives = () => [...alertes.values()].filter(estActive).sort((a, b) => a.debut - b.debut);
 
-  function sauverAcquittees() {
-    // On ne garde que les ids encore connus, pour ne pas grossir indéfiniment.
-    for (const id of acquittees) if (!alertes.has(id)) acquittees.delete(id);
-    localStorage.setItem(CLE_ACQUITTEES, JSON.stringify([...acquittees]));
+  /** Une alerte pas encore enregistrée en base (panne) arrive sans id : clé provisoire, remplacée au rattrapage. */
+  const cleProvisoire = (a) => `p:${a.patientId}|${a.type}|${a.niveau}|${a.debut}`;
+  const cleAlerte = (a) => (a.id == null ? cleProvisoire(a) : a.id);
+
+  const estClinique = (a) => a.niveau === 'HAUTE' || a.niveau === 'BASSE';
+  /** Libellé d'une alerte : « Critique · haute », « Basse », « Signal perdu »... */
+  function libelleNiveau(a) {
+    if (a.niveau === 'SIGNAL_PERDU') return 'Signal perdu';
+    const n = a.niveau === 'HAUTE' ? 'haute' : 'basse';
+    return a.gravite === 'CRITIQUE' ? `Critique · ${n}` : n.replace(/^./, (x) => x.toUpperCase());
   }
+  const classesAlerte = (a) => `${a.niveau}${a.gravite === 'CRITIQUE' && estClinique(a) ? ' CRITIQUE' : ''}`;
+  const texteAcquittement = (id) => {
+    const q = acquittees.get(id);
+    return q ? `acquittée par ${q.par} à ${fmtHeureCourte.format(q.a)}` : '';
+  };
 
   // ------------------------------------------------------------------ canvas
   /*
@@ -441,7 +454,8 @@
   function dessinerParametreCarte(c, p, maintenant = Date.now()) {
     const active = activeDe(c.patientId, p.type);
     const silencieuse = c.el.classList.contains('silencieuse');
-    const coul = silencieuse ? C.silence : active ? (active.niveau === 'HAUTE' ? C.haute : C.basse) : couleurType(p.type);
+    const coul = silencieuse || active?.niveau === 'SIGNAL_PERDU' ? C.silence
+        : active ? (active.niveau === 'HAUTE' ? C.haute : C.basse) : couleurType(p.type);
     // La fenêtre glisse en continu ; la courbe a un intervalle de retard sur le chiffre affiché.
     const fin = maintenant - retardCourbe(p);
     tracerSerie(p.canvas, { type: p.type, points: p.points, debut: fin - FENETRE_CARTE_MS, fin, couleurLigne: coul, tRendu: fin });
@@ -449,21 +463,27 @@
 
   function majEtatCarte(c) {
     const actives = activesDe(c.patientId);
-    const niveau = actives.some((a) => a.niveau === 'HAUTE') ? 'HAUTE' : actives.length ? 'BASSE' : null;
-    const silencieuse = (c.derniere > 0 || c.historiqueCharge) && Date.now() - c.derniere > SILENCE_MS;
+    const cliniques = actives.filter(estClinique);
+    const niveau = cliniques.some((a) => a.niveau === 'HAUTE') ? 'HAUTE' : cliniques.length ? 'BASSE' : null;
+    const critique = cliniques.some((a) => a.gravite === 'CRITIQUE');
+    const signalPerdu = actives.some((a) => a.niveau === 'SIGNAL_PERDU');
+    const silencieuse = signalPerdu || ((c.derniere > 0 || c.historiqueCharge) && Date.now() - c.derniere > SILENCE_MS);
     const toutesAcquittees = actives.length > 0 && actives.every((a) => acquittees.has(a.id));
     // Rien n'a changé depuis la dernière fois : on ne touche pas au DOM (évite des recalculs de mise en page).
-    let signature = `${niveau}|${silencieuse}|${toutesAcquittees}`;
+    let signature = `${niveau}|${critique}|${signalPerdu}|${silencieuse}|${toutesAcquittees}`;
     for (const p of c.parametres.values()) signature += `|${p.type}:${activeDe(c.patientId, p.type)?.niveau}`;
     if (signature === c.signature) return;
     c.signature = signature;
     c.el.classList.toggle('HAUTE', niveau === 'HAUTE');
     c.el.classList.toggle('BASSE', niveau === 'BASSE');
+    c.el.classList.toggle('CRITIQUE', critique);
+    c.el.classList.toggle('SIGNAL_PERDU', signalPerdu);
     c.el.classList.toggle('acquittee', toutesAcquittees);
     c.el.classList.toggle('silencieuse', silencieuse);
     c.el.querySelector('.silence').hidden = !silencieuse;
-    c.el.querySelector('.etat').textContent = silencieuse ? 'Hors ligne'
-        : niveau === 'HAUTE' ? 'Alerte haute' : niveau === 'BASSE' ? 'Alerte basse' : 'Normal';
+    const gravite = critique ? 'critique ' : '';
+    c.el.querySelector('.etat').textContent = niveau === 'HAUTE' ? `Alerte ${gravite}haute`
+        : niveau === 'BASSE' ? `Alerte ${gravite}basse` : signalPerdu ? 'Signal perdu' : silencieuse ? 'Hors ligne' : 'Normal';
     for (const p of c.parametres.values()) {
       const a = activeDe(c.patientId, p.type);
       p.el.classList.toggle('HAUTE', a?.niveau === 'HAUTE');
@@ -473,7 +493,7 @@
   }
 
   function appliquerFiltre(c) {
-    const enAlerte = c.el.classList.contains('HAUTE') || c.el.classList.contains('BASSE');
+    const enAlerte = c.el.classList.contains('HAUTE') || c.el.classList.contains('BASSE') || c.el.classList.contains('SIGNAL_PERDU');
     const silencieuse = c.el.classList.contains('silencieuse');
     c.el.hidden = (filtre === 'alerte' && !enAlerte) || (filtre === 'silence' && !silencieuse);
   }
@@ -508,18 +528,24 @@
   }
 
   function recevoirAlerte(a, enDirect) {
-    if (a.fin == null && fermees.has(a.id)) return;
-    if (a.fin != null) fermees.add(a.id);
-    if (recuesPendantChargement && enDirect) recuesPendantChargement.add(a.id);
-    const avant = alertes.get(a.id);
-    alertes.set(a.id, a);
+    const cle = cleAlerte(a);
+    if (a.fin == null && fermees.has(cle)) return;
+    if (a.fin != null) fermees.add(cle);
+    if (recuesPendantChargement && enDirect) recuesPendantChargement.add(cle);
+    // Alerte rattrapée en base après une panne : elle remplace sa version provisoire (sans id).
+    const provisoire = a.id != null ? alertes.get(cleProvisoire(a)) : undefined;
+    if (provisoire) alertes.delete(cleProvisoire(a));
+    const avant = alertes.get(cle) || provisoire;
+    alertes.set(cle, a);
     invaliderActives();
     const c = carte(a.chambre, a.patientId);
     if (a.type) parametre(c, a.type, a.libelle, a.unite);
     if (enDirect) {
       const nom = (a.libelle || a.type).toLowerCase();
       if (a.fin == null && !avant) {
-        annoncer('annonce-alerte', `Alerte ${a.niveau === 'HAUTE' ? 'haute' : 'basse'}, chambre ${a.chambre}, ${nom} ${valeurAffichee(a.valeurDeclenchement)} ${a.unite || ''}`);
+        annoncer('annonce-alerte', a.niveau === 'SIGNAL_PERDU'
+            ? `Signal perdu, chambre ${a.chambre}, ${nom}`
+            : `Alerte ${libelleNiveau(a).toLowerCase()}, chambre ${a.chambre}, ${nom} ${valeurAffichee(a.valeurDeclenchement)} ${a.unite || ''}`);
       } else if (a.fin != null && avant && avant.fin == null) {
         annoncer('annonce-info', `Fin d'alerte, chambre ${a.chambre}, ${nom}`);
       }
@@ -579,12 +605,14 @@
       const li = document.createElement('li');
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = `${a.niveau}${acquittees.has(a.id) ? ' acquittee' : ''}`;
+      b.className = `${classesAlerte(a)}${acquittees.has(a.id) ? ' acquittee' : ''}`;
+      if (acquittees.has(a.id)) b.title = texteAcquittement(a.id);
       b.dataset.chambre = a.chambre;
       b.innerHTML = '<span class="niveau"></span><span class="quoi"></span><span class="duree"></span>';
-      b.querySelector('.niveau').textContent = a.niveau;
-      b.querySelector('.quoi').textContent =
-          `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} ${valeurAffichee(a.valeurDeclenchement)} ${a.unite || ''}`;
+      b.querySelector('.niveau').textContent = libelleNiveau(a);
+      b.querySelector('.quoi').textContent = a.niveau === 'SIGNAL_PERDU'
+          ? `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} · aucune mesure`
+          : `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} ${valeurAffichee(a.valeurDeclenchement)} ${a.unite || ''}`;
       b.querySelector('.duree').dataset.debut = a.debut;
       b.querySelector('.duree').textContent = duree(Date.now() - a.debut);
       b.addEventListener('click', () => ouvrirDetail(a.chambre));
@@ -607,7 +635,7 @@
     const enLigne = toutes.filter((c) => Date.now() - c.derniere <= SILENCE_MS).length;
     const actives = toutesActives();
     const hautes = actives.filter((a) => a.niveau === 'HAUTE').length;
-    const basses = actives.length - hautes;
+    const basses = actives.filter((a) => a.niveau === 'BASSE').length;
     const enAlerte = new Set(actives.map((a) => a.chambre)).size;
 
     $('kpi-patients').textContent = total;
@@ -653,11 +681,11 @@
         const td = document.createElement('td');
         if (classe) td.className = classe;
         if (classe === 'niveau') {
-          const s = document.createElement('span'); s.className = `pilule ${a.niveau}`; s.textContent = a.niveau; td.appendChild(s);
+          const s = document.createElement('span'); s.className = `pilule ${classesAlerte(a)}`; s.textContent = libelleNiveau(a); td.appendChild(s);
         } else if (classe === 'col-statut') {
           const s = document.createElement('span');
           s.className = `statut ${a.fin == null ? 'active' : 'terminee'}`;
-          s.textContent = a.fin == null ? (acquittees.has(a.id) ? 'En cours · acquittée' : 'En cours') : `Terminée à ${fmtHeure.format(a.fin)}`;
+          s.textContent = a.fin == null ? (acquittees.has(a.id) ? `En cours · ${texteAcquittement(a.id)}` : 'En cours') : `Terminée à ${fmtHeure.format(a.fin)}`;
           td.appendChild(s);
         } else td.textContent = texte;
         tr.appendChild(td);
@@ -722,6 +750,7 @@
       t.querySelector('.valeur').textContent = p?.points.length ? valeurAffichee(p.points.at(-1).v) : '—';
       t.classList.toggle('HAUTE', a?.niveau === 'HAUTE');
       t.classList.toggle('BASSE', a?.niveau === 'BASSE');
+      t.classList.toggle('SIGNAL_PERDU', a?.niveau === 'SIGNAL_PERDU');
     }
   }
 
@@ -733,13 +762,16 @@
     const a = actives.find((x) => !acquittees.has(x.id)) || actives[0];
     bloc.hidden = !a;
     if (a) {
-      bloc.className = `detail-alerte ${a.niveau}`;
-      $('detail-alerte-titre').textContent = `Alerte ${a.niveau === 'HAUTE' ? 'haute' : 'basse'} · ${a.libelle || a.type}`;
-      $('detail-alerte-texte').textContent =
-          `Déclenchée à ${fmtHeure.format(a.debut)} à ${valeurAffichee(a.valeurDeclenchement)} ${a.unite || ''}, en cours depuis ${duree(Date.now() - a.debut)}`;
+      bloc.className = `detail-alerte ${classesAlerte(a)}`;
+      $('detail-alerte-titre').textContent = a.niveau === 'SIGNAL_PERDU'
+          ? `Signal perdu · ${a.libelle || a.type}` : `Alerte ${libelleNiveau(a).toLowerCase()} · ${a.libelle || a.type}`;
+      $('detail-alerte-texte').textContent = (a.niveau === 'SIGNAL_PERDU'
+          ? `Plus aucune mesure depuis ${fmtHeure.format(a.debut)} (dernière valeur ${valeurAffichee(a.valeurDeclenchement)} ${a.unite || ''}), depuis ${duree(Date.now() - a.debut)}`
+          : `Déclenchée à ${fmtHeure.format(a.debut)} à ${valeurAffichee(a.valeurDeclenchement)} ${a.unite || ''}, en cours depuis ${duree(Date.now() - a.debut)}`)
+          + (acquittees.has(a.id) ? ` · ${texteAcquittement(a.id)}` : '');
       const bouton = $('detail-acquitter');
       const deja = actives.every((x) => acquittees.has(x.id));
-      bouton.disabled = deja;
+      bouton.disabled = deja || actives.every((x) => x.id == null);
       bouton.textContent = deja ? 'Acquittée' : 'Acquitter';
     }
     const liste = [...alertes.values()].filter((x) => x.patientId === c.patientId).sort((x, y) => y.debut - x.debut);
@@ -752,8 +784,8 @@
         const li = document.createElement('li');
         li.innerHTML = '<span class="heure"></span><span class="pilule"></span><span class="quoi"></span><span class="fin"></span>';
         li.querySelector('.heure').textContent = fmtHeure.format(x.debut);
-        li.querySelector('.pilule').classList.add(x.niveau);
-        li.querySelector('.pilule').textContent = x.niveau;
+        li.querySelector('.pilule').className = `pilule ${classesAlerte(x)}`;
+        li.querySelector('.pilule').textContent = libelleNiveau(x);
         li.querySelector('.quoi').textContent = `${abreviation(x.type, x.libelle)} ${valeurAffichee(x.valeurDeclenchement)} ${x.unite || ''}`;
         li.querySelector('.fin').textContent = x.fin == null ? `en cours · ${duree(Date.now() - x.debut)}` : `durée ${duree(x.fin - x.debut)}`;
         return li;
@@ -814,14 +846,49 @@
     }));
   }
 
-  function acquitterDetail() {
+  /**
+   * Acquittement enregistré par le serveur (qui, quand), noté au journal d'audit et diffusé à tous les écrans :
+   * l'infirmière du poste voisin voit tout de suite que l'alerte est prise en compte.
+   */
+  async function acquitterDetail() {
     const c = chambres.get(detail.chambre);
     if (!c) return;
-    for (const a of activesDe(c.patientId)) acquittees.add(a.id);
-    sauverAcquittees();
-    majEtatCarte(c);
+    let ok = 0;
+    for (const a of activesDe(c.patientId)) {
+      if (a.id == null || acquittees.has(a.id)) continue;
+      try {
+        const r = await fetch('/api/alertes/acquitter', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Medmon-Action': '1' },
+          body: `id=${encodeURIComponent(a.id)}`,
+        });
+        if (r.status === 401) { location.href = '/connexion.html'; return; }
+        if (r.ok) { recevoirAcquittement(await r.json()); ok++; }
+      } catch (e) { console.error('acquittement impossible', e); }
+    }
+    annoncer('annonce-info', ok ? `Alerte acquittée, chambre ${c.chambre}` : `Acquittement impossible, chambre ${c.chambre}`);
+  }
+
+  function recevoirAcquittement(q) {
+    acquittees.set(q.alerteId, { par: q.par, a: q.a });
+    const a = alertes.get(q.alerteId);
+    if (a) { const c = chambres.get(a.chambre); if (c) majEtatCarte(c); }
     majAlertesGlobales();
-    annoncer('annonce-info', `Alerte acquittée, chambre ${c.chambre}`);
+  }
+
+  async function chargerAcquittements() {
+    const liste = await lireJson('/api/acquittements');
+    if (!liste) return;
+    acquittees.clear();
+    for (const q of liste) recevoirAcquittement(q);
+  }
+
+  async function chargerSession() {
+    const s = await lireJson('/api/session');
+    const bloc = $('session');
+    if (!bloc || !s || !s.identifiant) return;
+    $('session-nom').textContent = s.identifiant;
+    bloc.hidden = false;
   }
 
   // ------------------------------------------------------------------ navigation
@@ -849,6 +916,7 @@
   async function lireJson(url) {
     try {
       const rep = await fetch(url, { cache: 'no-store' });
+      if (rep.status === 401) { location.href = '/connexion.html'; return null; }   // session expirée
       return rep.ok ? await rep.json() : null;
     } catch (e) {
       console.warn('requête impossible', url, e);
@@ -867,7 +935,7 @@
     try {
       const liste = await lireJson('/api/alertes/recentes?heures=24');
       if (!liste) return;
-      const ids = new Set(liste.map((a) => a.id));
+      const ids = new Set(liste.map(cleAlerte));
       for (const [id, a] of [...alertes]) {
         if (!ids.has(id) && !recuesPendantChargement.has(id) && a.fin == null) { alertes.delete(id); invaliderActives(); }
       }
@@ -899,11 +967,13 @@
       etatConnexion('ok', 'Temps réel');
       chargerSeuils();
       chargerAlertes();
+      chargerAcquittements();
     });
     source.addEventListener('mesure', (e) => lire(e, recevoirMesure));
     // Mesures regroupées par le serveur (une cinquantaine de ms) : un seul événement pour toutes.
     source.addEventListener('mesures', (e) => lire(e, (liste) => { for (const m of liste) recevoirMesure(m); }));
     source.addEventListener('alerte', (e) => lire(e, (a) => recevoirAlerte(a, true)));
+    source.addEventListener('acquittement', (e) => lire(e, recevoirAcquittement));
     source.addEventListener('error', () => {
       if (source.readyState === EventSource.CLOSED) {
         etatConnexion('perdue', 'Connexion perdue');
@@ -954,5 +1024,6 @@
   tic();
   setInterval(tic, 1000);
   requestAnimationFrame(boucleRendu);
+  chargerSession();
   chargerSeuils().then(connecter);
 })();

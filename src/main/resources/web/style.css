@@ -381,3 +381,20 @@ main { padding: 22px 28px 40px; outline: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Gravité, perte de signal, session (alertes graduées : une alerte critique se distingue d'un coup d'œil) */
+.carte.CRITIQUE { border-color: var(--haute); border-width: 2px; box-shadow: 0 0 0 2px rgba(255, 93, 93, 0.45), 0 10px 34px -10px rgba(255, 93, 93, 0.7); }
+.carte.CRITIQUE:not(.acquittee) .etat { animation-duration: 0.55s; font-weight: 800; }
+.carte.SIGNAL_PERDU { border-style: dashed; border-color: var(--silence); }
+.carte.SIGNAL_PERDU .etat { color: var(--texte); background: rgba(138, 143, 141, 0.18); }
+.parametre.SIGNAL_PERDU .valeur { color: var(--silence); }
+.pilule.SIGNAL_PERDU { color: var(--texte); background: rgba(138, 143, 141, 0.2); }
+.pilule.CRITIQUE { color: #fff; background: var(--haute); }
+.liste-alertes .SIGNAL_PERDU .niveau { color: var(--silence); }
+.liste-alertes .CRITIQUE .niveau { color: #fff; background: var(--haute); padding: 0 6px; border-radius: 4px; }
+.detail-alerte.SIGNAL_PERDU { border-color: rgba(138, 143, 141, 0.5); background: rgba(138, 143, 141, 0.12); }
+.detail-alerte.CRITIQUE { border-width: 2px; }
+.session { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px 12px; font-size: 12.5px; color: var(--texte-3); }
+.session-nom { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texte); }
+.session-sortir { background: none; border: 1px solid var(--filet); color: var(--texte-3); border-radius: 6px; padding: 4px 8px; font: inherit; cursor: pointer; }
+.session-sortir:hover, .session-sortir:focus-visible { color: var(--texte); border-color: var(--texte-3); }
