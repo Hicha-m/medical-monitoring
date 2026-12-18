@@ -111,6 +111,7 @@ public final class PosteSurveillance implements AutoCloseable {
         veilleSignaux.scheduleAtFixedRate(() -> {
             try {
                 pipeline.verifierSignaux(Instant.now());
+                pipeline.rattraperAlertes();
             } catch (RuntimeException e) {
                 System.getLogger(PosteSurveillance.class.getName())
                         .log(System.Logger.Level.ERROR, "vérification des signaux impossible", e);
@@ -145,6 +146,7 @@ public final class PosteSurveillance implements AutoCloseable {
         champ(sb, "incoherencesPatient", reception.incoherencesPatient());
         champ(sb, "appareilsRevoquesRefuses", reception.appareilsRevoquesRefuses());
         champ(sb, "deconnexionsInactivite", reception.deconnexionsInactivite());
+        champ(sb, "alertesEnAttenteBase", pipeline.alertesEnAttenteBase());
         champ(sb, "navigateursConnectes", diffuseur.nombreClients());
         champ(sb, "navigateursTropLents", diffuseur.clientsTropLents());
         if (ecritureMesures instanceof EcrivainParLots e) {

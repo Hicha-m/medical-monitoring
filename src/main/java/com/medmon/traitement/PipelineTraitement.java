@@ -50,6 +50,15 @@ public final class PipelineTraitement implements ConsommateurMesures {
 
     private final ConcurrentHashMap<String, DernierSignal> derniersSignaux = new ConcurrentHashMap<>();
 
+    /**
+     * Alertes que la base n'a pas pu enregistrer (panne) : clé = l'alerte telle qu'ouverte (sans id),
+     * valeur = sa version courante (fermée entre-temps si le paramètre est revenu dans la plage).
+     * {@link #rattraperAlertes()} les réécrit dès que la base répond : aucune alerte n'est perdue.
+     */
+    private final ConcurrentHashMap<Alerte, Alerte> ouverturesEnAttente = new ConcurrentHashMap<>();
+    /** Fermetures d'alertes (avec id) que la base n'a pas pu enregistrer. */
+    private final java.util.concurrent.ConcurrentLinkedQueue<Alerte> fermeturesEnAttente = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
     public PipelineTraitement(MoteurAlertes moteur, MesureRepository mesureRepository,
                               AlerteRepository alerteRepository, DiffuseurEvenements diffuseur) {
         this.moteur = Objects.requireNonNull(moteur, "moteur");
@@ -131,16 +140,71 @@ public final class PipelineTraitement implements ConsommateurMesures {
     }
 
     private void traiterFermeture(Alerte fermee) {
-        try {
-            if (fermee.id() == null) {
-                LOG.warning("fermeture d'une alerte sans id (ouverture non enregistrée) : " + fermee);
-            } else {
-                alerteRepository.fermer(fermee);
+        if (fermee.id() == null) {
+            // Ouverture pas encore enregistrée (base en panne) : la fermeture sera écrite avec elle.
+            Alerte ouverte = fermee.fermee(null);
+            if (ouverturesEnAttente.computeIfPresent(ouverte, (k, v) -> fermee) == null) {
+                LOG.warning("fermeture d'une alerte inconnue de la base : " + fermee);
             }
-        } catch (RuntimeException e) {
-            LOG.log(Level.SEVERE, "fermeture de l'alerte impossible en base : " + fermee, e);
+        } else {
+            try {
+                alerteRepository.fermer(fermee);
+            } catch (RuntimeException e) {
+                LOG.log(Level.SEVERE, "fermeture de l'alerte impossible en base, nouvel essai chaque seconde : " + fermee, e);
+                fermeturesEnAttente.add(fermee);
+            }
         }
         publierAlerte(fermee);
+    }
+
+    /**
+     * Réécrit en base les alertes (ouvertures et fermetures) qu'une panne avait empêché d'enregistrer.
+     * Appelée chaque seconde par le poste de surveillance ; s'arrête au premier échec (base encore en panne).
+     *
+     * @return nombre d'écritures rattrapées
+     */
+    public int rattraperAlertes() {
+        int rattrapees = 0;
+        for (Alerte ouverte : ouverturesEnAttente.keySet()) {
+            ReentrantLock verrou = verrou(ouverte.patientId() + "|" + ouverte.type().name());
+            verrou.lock();
+            try {
+                Alerte courante = ouverturesEnAttente.get(ouverte);
+                if (courante == null) continue;
+                Alerte enregistree = alerteRepository.ouvrir(ouverte);
+                long id = enregistree.id();
+                ouverturesEnAttente.remove(ouverte);
+                rattrapees++;
+                if (courante.estActive()) {
+                    publierAlerte(moteur.enregistrerId(ouverte, id));
+                } else {
+                    Alerte fermee = courante.avecId(id);
+                    publierAlerte(fermee);
+                    alerteRepository.fermer(fermee);
+                }
+                LOG.info("alerte rattrapée en base après une panne : " + courante.avecId(id));
+            } catch (RuntimeException e) {
+                return rattrapees;   // base toujours indisponible : on réessaiera
+            } finally {
+                verrou.unlock();
+            }
+        }
+        Alerte f;
+        while ((f = fermeturesEnAttente.peek()) != null) {
+            try {
+                alerteRepository.fermer(f);
+            } catch (RuntimeException e) {
+                return rattrapees;
+            }
+            fermeturesEnAttente.poll();
+            rattrapees++;
+        }
+        return rattrapees;
+    }
+
+    /** Écritures d'alertes en attente parce que la base ne répondait pas. */
+    public int alertesEnAttenteBase() {
+        return ouverturesEnAttente.size() + fermeturesEnAttente.size();
     }
 
     private void traiterOuverture(Alerte ouverte) {
@@ -151,7 +215,9 @@ public final class PipelineTraitement implements ConsommateurMesures {
                 aDiffuser = moteur.enregistrerId(ouverte, enregistree.id());
             }
         } catch (RuntimeException e) {
-            LOG.log(Level.SEVERE, "ouverture de l'alerte impossible en base : " + ouverte, e);
+            // L'alerte est quand même suivie par le moteur et diffusée tout de suite (l'écran passe avant la base).
+            LOG.log(Level.SEVERE, "ouverture de l'alerte impossible en base, nouvel essai chaque seconde : " + ouverte, e);
+            ouverturesEnAttente.put(ouverte, ouverte);
         }
         publierAlerte(aDiffuser);
     }
