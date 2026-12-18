@@ -48,6 +48,7 @@ public final class DemoWeb {
         MesuresMemoire mesures = new MesuresMemoire();
         AlertesMemoire alertes = new AlertesMemoire();
         ServeurWeb serveur = new ServeurWeb(port, ServeurWeb.chargerContexteSsl(keystore, motDePasse), mesures, alertes);
+        serveur.definirSeuils(config::seuils);
 
         List<ChambreSimulee> chambres = new ArrayList<>();
         Random alea = new Random();
@@ -160,23 +161,30 @@ public final class DemoWeb {
     /** Alertes en mémoire (démo et tests). */
     static final class AlertesMemoire implements AlerteRepository {
         private final AtomicLong sequence = new AtomicLong();
-        private final Map<Long, Alerte> actives = new java.util.concurrent.ConcurrentHashMap<>();
+        private final Map<Long, Alerte> toutes = new java.util.concurrent.ConcurrentHashMap<>();
 
         @Override
         public Alerte ouvrir(Alerte alerte) {
             Alerte a = alerte.avecId(sequence.incrementAndGet());
-            actives.put(a.id(), a);
+            toutes.put(a.id(), a);
             return a;
         }
 
         @Override
         public void fermer(Alerte alerte) {
-            actives.remove(alerte.id());
+            toutes.put(alerte.id(), alerte);
         }
 
         @Override
         public List<Alerte> actives() {
-            return actives.values().stream().sorted((a, b) -> a.debut().compareTo(b.debut())).toList();
+            return toutes.values().stream().filter(Alerte::estActive)
+                    .sorted((a, b) -> a.debut().compareTo(b.debut())).toList();
+        }
+
+        @Override
+        public List<Alerte> recentes(Instant depuis) {
+            return toutes.values().stream().filter(a -> a.estActive() || !a.debut().isBefore(depuis))
+                    .sorted((a, b) -> b.debut().compareTo(a.debut())).toList();
         }
     }
 }

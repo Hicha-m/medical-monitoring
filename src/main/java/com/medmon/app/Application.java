@@ -38,6 +38,7 @@ public final class Application {
         for (var doublon : moteur.restaurer(repositories.alertes().actives())) {
             repositories.alertes().fermer(doublon.fermee(java.time.Instant.now()));
         }
+        web.definirSeuils(moteur::seuils);
         PipelineTraitement pipeline = new PipelineTraitement(moteur,
                 repositories.mesures(), repositories.alertes(), web.diffuseur());
 
