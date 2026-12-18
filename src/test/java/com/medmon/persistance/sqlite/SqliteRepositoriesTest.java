@@ -91,4 +91,29 @@ class SqliteRepositoriesTest {
         alertes.fermer(a.fermee(Instant.parse("2026-12-18T10:05:00Z")));
         assertEquals(List.of(), alertes.actives());
     }
+
+    @Test
+    void alertesRecentesGardentLeurGravite() {
+        alertes.ouvrir(new Alerte(null, "PAT-1", "101", FREQUENCE_CARDIAQUE, NiveauAlerte.HAUTE,
+                com.medmon.modele.Gravite.CRITIQUE, 180, Instant.now(), null));
+        assertEquals(com.medmon.modele.Gravite.CRITIQUE,
+                alertes.recentes(Instant.now().minusSeconds(60)).get(0).gravite());
+    }
+
+    @Test
+    void acquittementUniqueEtJournalDAudit() {
+        var traces = fabrique.traces();
+        Alerte a = alertes.ouvrir(new Alerte(null, "PAT-1", "101", FREQUENCE_CARDIAQUE, NiveauAlerte.HAUTE,
+                130, Instant.now(), null));
+        assertTrue(traces.acquitter(a.id(), "ide1", Instant.now()));
+        assertFalse(traces.acquitter(a.id(), "ide2", Instant.now()), "le premier acquittement fait foi");
+        assertEquals("ide1", traces.acquittementsActifs().get(a.id()).par());
+        alertes.fermer(a.fermee(Instant.now()));
+        assertTrue(traces.acquittementsActifs().isEmpty(), "seules les alertes actives sont renvoyées");
+
+        traces.noter(new com.medmon.modele.EntreeAudit(Instant.now(), "ide1", "CONNEXION", null, "10.0.0.1"));
+        traces.noter(new com.medmon.modele.EntreeAudit(Instant.now(), "ide1", "ACQUITTEMENT", "alerte 1", "10.0.0.1"));
+        assertEquals("ACQUITTEMENT", traces.audit(10).get(0).action(), "les plus récentes d'abord");
+        assertEquals(2, traces.audit(10).size());
+    }
 }

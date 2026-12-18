@@ -507,7 +507,10 @@ public final class ServeurWeb implements AutoCloseable {
                 h.set("X-Content-Type-Options", "nosniff");
                 h.set("Strict-Transport-Security", "max-age=31536000");   // HTTPS seulement, même plus tard
                 h.set("X-Frame-Options", "DENY");                         // pas d'inclusion dans une autre page
-                h.set("Referrer-Policy", "no-referrer");
+                // same-origin et non no-referrer : avec no-referrer, Chromium envoie « Origin: null » sur le formulaire
+                // de connexion, que la protection CSRF refuse (connexion impossible dans un vrai navigateur).
+                // same-origin ne transmet toujours rien aux autres sites.
+                h.set("Referrer-Policy", "same-origin");
                 h.set("Cross-Origin-Opener-Policy", "same-origin");
                 h.set("Cross-Origin-Resource-Policy", "same-origin");
                 h.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
