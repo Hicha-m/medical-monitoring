@@ -18,6 +18,9 @@ import java.lang.management.ManagementFactory;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Locale;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Le programme du poste de surveillance, assemblé à partir de la configuration :
@@ -31,6 +34,10 @@ public final class PosteSurveillance implements AutoCloseable {
     private final ServeurWeb web;
     private final DiffuseurSse diffuseur;
     private final ServeurReception reception;
+    private final PipelineTraitement pipeline;
+    /** Vérifie chaque seconde qu'aucun appareil n'est devenu muet (alerte SIGNAL_PERDU). */
+    private final ScheduledExecutorService veilleSignaux = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().name("veille-signaux").daemon(true).factory());
     private final Instant demarrage = Instant.now();
 
     public PosteSurveillance(Configuration config) throws Exception {
@@ -48,12 +55,12 @@ public final class PosteSurveillance implements AutoCloseable {
         web = new ServeurWeb(config.entier("web.port", 0, 65535), tls,
                 repositories.mesures(), repositories.alertes(), diffuseur);
 
-        MoteurAlertes moteur = new MoteurAlertes(config.seuils());
+        MoteurAlertes moteur = new MoteurAlertes(config.seuils(), config.reglesAlerte());
         // Reprise après redémarrage : les alertes encore ouvertes en base redeviennent suivies.
         for (Alerte doublon : moteur.restaurer(repositories.alertes().actives())) {
             repositories.alertes().fermer(doublon.fermee(Instant.now()));
         }
-        PipelineTraitement pipeline = new PipelineTraitement(moteur, ecritureMesures, repositories.alertes(), diffuseur);
+        pipeline = new PipelineTraitement(moteur, ecritureMesures, repositories.alertes(), diffuseur);
 
         reception = new ServeurReception(config.entier("reception.port", 0, 65535), tls, pipeline,
                 new ServeurReception.Reglages(
@@ -67,6 +74,14 @@ public final class PosteSurveillance implements AutoCloseable {
     public void demarrer() throws Exception {
         web.demarrer();
         reception.demarrer();
+        veilleSignaux.scheduleAtFixedRate(() -> {
+            try {
+                pipeline.verifierSignaux(Instant.now());
+            } catch (RuntimeException e) {
+                System.getLogger(PosteSurveillance.class.getName())
+                        .log(System.Logger.Level.ERROR, "vérification des signaux impossible", e);
+            }
+        }, 1, 1, TimeUnit.SECONDS);
     }
 
     public int portWeb() { return web.port(); }
@@ -121,6 +136,7 @@ public final class PosteSurveillance implements AutoCloseable {
 
     @Override
     public void close() {
+        veilleSignaux.shutdownNow();
         reception.close();
         web.close();
         if (ecritureMesures instanceof EcrivainParLots e) e.close();

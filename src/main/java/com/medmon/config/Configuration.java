@@ -2,6 +2,7 @@ package com.medmon.config;
 
 import com.medmon.modele.Seuil;
 import com.medmon.modele.TypeParametre;
+import com.medmon.traitement.ReglesAlerte;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -12,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.time.Duration;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
@@ -159,9 +161,42 @@ public final class Configuration {
             if (!(min < max)) {
                 throw new ConfigurationInvalideException("seuil " + t.name() + " : min (" + min + ") doit être < max (" + max + ")");
             }
-            s.put(t, new Seuil(t, min, max));
+            double critiqueMin = seuilCritique("seuil." + t.name() + ".critiqueMin");
+            double critiqueMax = seuilCritique("seuil." + t.name() + ".critiqueMax");
+            if (!Double.isNaN(critiqueMin) && critiqueMin > min) {
+                throw new ConfigurationInvalideException("seuil " + t.name() + " : critiqueMin (" + critiqueMin
+                        + ") doit être ≤ min (" + min + ")");
+            }
+            if (!Double.isNaN(critiqueMax) && critiqueMax < max) {
+                throw new ConfigurationInvalideException("seuil " + t.name() + " : critiqueMax (" + critiqueMax
+                        + ") doit être ≥ max (" + max + ")");
+            }
+            s.put(t, new Seuil(t, min, max, critiqueMin, critiqueMax));
         }
         return s;
+    }
+
+    /** Seuil critique optionnel : NaN si la clé est absente. */
+    private double seuilCritique(String cle) {
+        return props.getProperty(cle) == null ? Double.NaN : decimal(cle);
+    }
+
+    /**
+     * Règles contre les fausses alertes (clés alertes.*) et marges d'hystérésis
+     * (clés alertes.hysteresis.&lt;TYPE&gt;, 0 si absente).
+     */
+    public ReglesAlerte reglesAlerte() {
+        Map<TypeParametre, Double> marges = new EnumMap<>(TypeParametre.class);
+        for (TypeParametre t : TypeParametre.values()) {
+            String cle = "alertes.hysteresis." + t.name();
+            if (props.getProperty(cle) != null) marges.put(t, decimal(cle, 0, 1_000));
+        }
+        return new ReglesAlerte(
+                Duration.ofMillis(entier("alertes.delaiConfirmationMs", 0, 0, 3_600_000)),
+                Duration.ofMillis(entier("alertes.delaiConfirmationCritiqueMs", 0, 0, 3_600_000)),
+                Duration.ofMillis(entier("alertes.delaiRetourMs", 0, 0, 3_600_000)),
+                marges,
+                Duration.ofMillis(entier("alertes.delaiPerteSignalMs", 0, 0, 3_600_000)));
     }
 
     // ------------------------------------------------------------------ validation globale
@@ -191,6 +226,7 @@ public final class Configuration {
         verifier(erreurs, () -> entier("sse.pingSecondes", 1, 3600));
         verifier(erreurs, () -> entier("sse.clientsMax", 1, 10_000));
         verifier(erreurs, this::seuils);
+        verifier(erreurs, this::reglesAlerte);
         try {
             if (entier("db.lots.capaciteFile") < entier("db.lots.taille")) {
                 erreurs.add("db.lots.capaciteFile doit être ≥ db.lots.taille");

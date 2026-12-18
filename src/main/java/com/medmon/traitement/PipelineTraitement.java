@@ -6,6 +6,9 @@ import com.medmon.modele.Mesure;
 import com.medmon.persistance.AlerteRepository;
 import com.medmon.persistance.MesureRepository;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -23,6 +26,12 @@ import java.util.logging.Logger;
  * Une erreur de la base (ou de la diffusion) est journalisée et n'interrompt pas la suite.
  * Thread-safe : les étapes 2 sont sérialisées par couple (patient, type) pour que
  * l'id d'une alerte soit connu avant sa fermeture.
+ *
+ * <p>Perte de signal : le pipeline note l'heure de réception de la dernière mesure de chaque
+ * (patient, type). {@link #verifierSignaux(Instant)}, appelée chaque seconde par le poste de surveillance,
+ * lève une alerte SIGNAL_PERDU quand ce délai dépasse {@link ReglesAlerte#delaiPerteSignal()}.
+ * L'alerte est enregistrée et diffusée comme les autres, même si aucun navigateur n'est ouvert,
+ * et se ferme à la mesure suivante.</p>
  */
 public final class PipelineTraitement implements ConsommateurMesures {
     private static final Logger LOG = Logger.getLogger(PipelineTraitement.class.getName());
@@ -35,6 +44,11 @@ public final class PipelineTraitement implements ConsommateurMesures {
     // synchronized bloque aussi son thread porteur. Avec 1000 appareils, les quelques porteurs étaient
     // tous bloqués et le débit tombait à ~25 mesures/s (mesure D-02, docs/decisions.md).
     private final ConcurrentHashMap<String, ReentrantLock> verrous = new ConcurrentHashMap<>();
+
+    /** Dernière mesure reçue par (patient, type), avec l'heure de réception du serveur. */
+    private record DernierSignal(Mesure mesure, Instant recueA) {}
+
+    private final ConcurrentHashMap<String, DernierSignal> derniersSignaux = new ConcurrentHashMap<>();
 
     public PipelineTraitement(MoteurAlertes moteur, MesureRepository mesureRepository,
                               AlerteRepository alerteRepository, DiffuseurEvenements diffuseur) {
@@ -54,10 +68,13 @@ public final class PipelineTraitement implements ConsommateurMesures {
         }
 
         // 2) Alertes.
-        ReentrantLock verrou = verrous.computeIfAbsent(mesure.patientId() + "|" + mesure.type().name(),
-                k -> new ReentrantLock());
+        String cle = cle(mesure);
+        derniersSignaux.put(cle, new DernierSignal(mesure, Instant.now()));
+        ReentrantLock verrou = verrou(cle);
         verrou.lock();
         try {
+            moteur.signalRetabli(mesure.patientId(), mesure.type(), mesure.horodatage())
+                    .ifPresent(this::traiterFermeture);
             ResultatEvaluation resultat = moteur.evaluer(mesure);
             resultat.alerteFermee().ifPresent(this::traiterFermeture);
             resultat.alerteOuverte().ifPresent(this::traiterOuverture);
@@ -71,6 +88,46 @@ public final class PipelineTraitement implements ConsommateurMesures {
         } catch (RuntimeException e) {
             LOG.log(Level.SEVERE, "enregistrement de la mesure impossible : " + mesure, e);
         }
+    }
+
+    /**
+     * Lève une alerte SIGNAL_PERDU pour chaque (patient, type) sans mesure depuis le délai configuré.
+     * Sans effet si la perte de signal est désactivée (délai 0).
+     *
+     * @param maintenant heure courante du serveur
+     * @return nombre d'alertes ouvertes par cet appel
+     */
+    public int verifierSignaux(Instant maintenant) {
+        Duration delai = moteur.regles().delaiPerteSignal();
+        if (delai.isZero()) return 0;
+        int ouvertes = 0;
+        for (Map.Entry<String, DernierSignal> e : derniersSignaux.entrySet()) {
+            DernierSignal d = e.getValue();
+            if (Duration.between(d.recueA(), maintenant).compareTo(delai) < 0) continue;
+            ReentrantLock verrou = verrou(e.getKey());
+            verrou.lock();
+            try {
+                // Une mesure a pu arriver entre-temps : on relit sous le verrou.
+                if (derniersSignaux.get(e.getKey()) != d) continue;
+                Mesure m = d.mesure();
+                var ouverte = moteur.signalPerdu(m.patientId(), m.chambre(), m.type(), m.horodatage(), m.valeur());
+                if (ouverte.isPresent()) {
+                    traiterOuverture(ouverte.get());
+                    ouvertes++;
+                }
+            } finally {
+                verrou.unlock();
+            }
+        }
+        return ouvertes;
+    }
+
+    private static String cle(Mesure m) {
+        return m.patientId() + "|" + m.type().name();
+    }
+
+    private ReentrantLock verrou(String cle) {
+        return verrous.computeIfAbsent(cle, k -> new ReentrantLock());
     }
 
     private void traiterFermeture(Alerte fermee) {

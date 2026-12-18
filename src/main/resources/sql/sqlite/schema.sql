@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS alerte (
     chambre              TEXT    NOT NULL,
     type                 TEXT    NOT NULL,
     niveau               TEXT    NOT NULL,
+    gravite              TEXT    NOT NULL DEFAULT 'AVERTISSEMENT',
     valeur_declenchement REAL    NOT NULL,
     debut                INTEGER NOT NULL,
     fin                  INTEGER NULL

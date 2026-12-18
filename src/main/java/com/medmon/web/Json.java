@@ -75,6 +75,7 @@ public final class Json {
                 + ",\"libelle\":" + texte(a.type() == null ? null : a.type().libelle())
                 + ",\"unite\":" + texte(a.type() == null ? null : a.type().unite())
                 + ",\"niveau\":" + texte(a.niveau() == null ? null : a.niveau().name())
+                + ",\"gravite\":" + texte(a.gravite().name())
                 + ",\"valeurDeclenchement\":" + nombre(a.valeurDeclenchement())
                 + ",\"debut\":" + instant(a.debut())
                 + ",\"fin\":" + instant(a.fin())
