@@ -1,4 +1,4 @@
-package com.medmon.persistance.postgres;
+package com.medmon.persistance.jdbc;
 
 import com.medmon.modele.Alerte;
 import com.medmon.modele.NiveauAlerte;
@@ -12,8 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/** Alertes stockées dans la table {@code alerte}. Thread-safe. */
-final class PostgresAlerteRepository implements AlerteRepository {
+/** Alertes stockées dans la table {@code alerte}, en JDBC pur, quel que soit le SGBD. Thread-safe. */
+final class JdbcAlerteRepository implements AlerteRepository {
     private static final String INSERER = """
             INSERT INTO alerte (patient_id, chambre, type, niveau, valeur_declenchement, debut, fin)
             VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -28,8 +28,12 @@ final class PostgresAlerteRepository implements AlerteRepository {
             ORDER BY debut, id""";
 
     private final PoolConnexions pool;
+    private final Dialecte dialecte;
 
-    PostgresAlerteRepository(PoolConnexions pool) { this.pool = pool; }
+    JdbcAlerteRepository(PoolConnexions pool, Dialecte dialecte) {
+        this.pool = pool;
+        this.dialecte = dialecte;
+    }
 
     @Override
     public Alerte ouvrir(Alerte a) {
@@ -47,8 +51,8 @@ final class PostgresAlerteRepository implements AlerteRepository {
                 ps.setString(3, a.type().name());
                 ps.setString(4, a.niveau().name());
                 ps.setDouble(5, a.valeurDeclenchement());
-                Horodatages.ecrire(ps, 6, a.debut());
-                Horodatages.ecrire(ps, 7, a.fin());
+                dialecte.ecrireInstant(ps, 6, a.debut());
+                dialecte.ecrireInstant(ps, 7, a.fin());
                 try (ResultSet rs = ps.executeQuery()) {
                     rs.next();
                     return rs.getLong(1);
@@ -65,7 +69,7 @@ final class PostgresAlerteRepository implements AlerteRepository {
         if (a.fin() == null) throw new IllegalArgumentException("alerte sans instant de fin (id=" + a.id() + ")");
         int lignes = pool.avecConnexion("fermer une alerte", c -> {
             try (PreparedStatement ps = c.prepareStatement(FERMER)) {
-                Horodatages.ecrire(ps, 1, a.fin());
+                dialecte.ecrireInstant(ps, 1, a.fin());
                 ps.setLong(2, a.id());
                 return ps.executeUpdate();
             }
@@ -87,8 +91,8 @@ final class PostgresAlerteRepository implements AlerteRepository {
                             TypeParametre.valueOf(rs.getString("type")),
                             NiveauAlerte.valueOf(rs.getString("niveau")),
                             rs.getDouble("valeur_declenchement"),
-                            Horodatages.lire(rs, "debut"),
-                            Horodatages.lire(rs, "fin")));
+                            dialecte.lireInstant(rs, "debut"),
+                            dialecte.lireInstant(rs, "fin")));
                 }
                 return resultat;
             }

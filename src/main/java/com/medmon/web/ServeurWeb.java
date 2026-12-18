@@ -61,12 +61,19 @@ public final class ServeurWeb implements AutoCloseable {
 
     private final HttpsServer serveur;
     private final ExecutorService executeur;
-    private final DiffuseurSse diffuseur = new DiffuseurSse();
+    private final DiffuseurSse diffuseur;
+    private volatile java.util.function.Supplier<String> etatSante = () -> "{}";
     private final MesureRepository mesures;
     private final AlerteRepository alertes;
     private volatile boolean demarre;
 
     public ServeurWeb(int port, SSLContext contexte, MesureRepository mesures, AlerteRepository alertes) {
+        this(port, contexte, mesures, alertes, new DiffuseurSse());
+    }
+
+    public ServeurWeb(int port, SSLContext contexte, MesureRepository mesures, AlerteRepository alertes,
+                      DiffuseurSse diffuseur) {
+        this.diffuseur = Objects.requireNonNull(diffuseur, "diffuseur");
         this.mesures = Objects.requireNonNull(mesures, "mesures");
         this.alertes = Objects.requireNonNull(alertes, "alertes");
         try {
@@ -80,7 +87,13 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/events", protege(this::evenements));
         serveur.createContext("/api/alertes/actives", protege(this::alertesActives));
         serveur.createContext("/api/historique", protege(this::historique));
+        serveur.createContext("/api/sante", protege(this::sante));
         serveur.createContext("/", protege(this::statique));
+    }
+
+    /** Source du JSON renvoyé par /api/sante (compteurs de fonctionnement, pour la supervision et les bancs). */
+    public void definirEtatSante(java.util.function.Supplier<String> source) {
+        this.etatSante = Objects.requireNonNull(source, "source");
     }
 
     /** Diffuseur SSE à brancher sur le pipeline de traitement. */
@@ -128,6 +141,10 @@ public final class ServeurWeb implements AutoCloseable {
         sortie.write("retry: 3000\n: connecté\n\n".getBytes(StandardCharsets.UTF_8));
         sortie.flush();
         DiffuseurSse.Client client = diffuseur.inscrire(sortie);
+        if (client == null) {   // trop de navigateurs connectés (sse.clientsMax)
+            ex.close();
+            return;
+        }
         try {
             client.attendreFin();
         } catch (InterruptedException e) {
@@ -141,6 +158,11 @@ public final class ServeurWeb implements AutoCloseable {
     private void alertesActives(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
         repondreJson(ex, 200, Json.alertes(alertes.actives()));
+    }
+
+    private void sante(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        repondreJson(ex, 200, etatSante.get());
     }
 
     private void historique(HttpExchange ex) throws IOException {

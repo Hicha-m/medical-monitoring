@@ -33,6 +33,7 @@ public final class AppareilSimule implements Runnable {
     private final Duration periode;
     private final Duration delaiReconnexion;
 
+    private final java.util.concurrent.atomic.AtomicLong envoyees = new java.util.concurrent.atomic.AtomicLong();
     private volatile boolean actif = true;
     private volatile SSLSocket socket;
     private volatile Thread thread;
@@ -53,9 +54,16 @@ public final class AppareilSimule implements Runnable {
 
     public String appareilId() { return appareilId; }
 
+    /** Mesures écrites sur la socket depuis le lancement. */
+    public long mesuresEnvoyees() { return envoyees.get(); }
+
     @Override
     public void run() {
         thread = Thread.currentThread();
+        // Décalage aléatoire au démarrage : de vrais appareils ne sont pas synchronisés à la milliseconde.
+        // Sans lui, 1000 appareils enverraient tous dans la même milliseconde (pic artificiel).
+        if (!attendre(Duration.ofMillis(java.util.concurrent.ThreadLocalRandom.current()
+                .nextLong(Math.max(1, periode.toMillis()))))) return;
         boolean dejaSignale = false;
         while (actif) {
             boolean connecte = false;
@@ -118,6 +126,7 @@ public final class AppareilSimule implements Runnable {
             Mesure mesure = new Mesure(appareilId, patientId, chambre, generateur.type(), valeur, Instant.now());
             sortie.write(CodecMessage.encoder(mesure) + "\n");
             sortie.flush();
+            envoyees.incrementAndGet();
             Thread.sleep(periode);
         }
     }

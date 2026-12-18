@@ -39,11 +39,26 @@ public final class ServeurReception implements AutoCloseable {
 
     private static final System.Logger JOURNAL = System.getLogger(ServeurReception.class.getName());
 
+    /**
+     * Réglages de la réception (clés reception.* de la configuration).
+     *
+     * @param tailleMaxLigne      longueur maximale d'une ligne
+     * @param connexionsMax       connexions simultanées au-delà desquelles une nouvelle connexion est refusée
+     * @param delaiInactiviteMs   un appareil muet plus longtemps est déconnecté (0 = jamais)
+     * @param threadsVirtuels     un thread virtuel par connexion (sinon un thread système)
+     */
+    public record Reglages(int tailleMaxLigne, int connexionsMax, int delaiInactiviteMs, boolean threadsVirtuels) {
+        public static final Reglages PAR_DEFAUT = new Reglages(TAILLE_MAX_LIGNE, 10_000, 10_000, true);
+    }
+
     private final int portDemande;
     private final SSLContext contexteTls;
     private final ConsommateurMesures consommateur;
+    private final Reglages reglages;
 
-    private final ExecutorService executeur = Executors.newVirtualThreadPerTaskExecutor();
+    private final ExecutorService executeur;
+    private final AtomicLong connexionsRefusees = new AtomicLong();
+    private final AtomicLong deconnexionsInactivite = new AtomicLong();
     private final Set<Socket> connexions = ConcurrentHashMap.newKeySet();
 
     private final AtomicLong mesuresRecues = new AtomicLong();
@@ -54,9 +69,17 @@ public final class ServeurReception implements AutoCloseable {
     private volatile boolean arrete;
 
     public ServeurReception(int port, SSLContext contexteTls, ConsommateurMesures consommateur) {
+        this(port, contexteTls, consommateur, Reglages.PAR_DEFAUT);
+    }
+
+    public ServeurReception(int port, SSLContext contexteTls, ConsommateurMesures consommateur, Reglages reglages) {
         this.portDemande = port;
         this.contexteTls = Objects.requireNonNull(contexteTls, "contexteTls");
         this.consommateur = Objects.requireNonNull(consommateur, "consommateur");
+        this.reglages = Objects.requireNonNull(reglages, "reglages");
+        this.executeur = reglages.threadsVirtuels()
+                ? Executors.newVirtualThreadPerTaskExecutor()
+                : Executors.newThreadPerTaskExecutor(Thread.ofPlatform().name("reception-", 0).factory());
     }
 
     /** Ouvre la socket d'écoute puis lance l'acceptation des connexions dans son propre thread (non bloquant). */
@@ -83,10 +106,24 @@ public final class ServeurReception implements AutoCloseable {
 
     public long connexionsActives() { return connexionsActives.get(); }
 
+    public long connexionsRefusees() { return connexionsRefusees.get(); }
+
+    public long deconnexionsInactivite() { return deconnexionsInactivite.get(); }
+
     private void boucleAcceptation() {
         while (!arrete) {
             try {
                 Socket socket = socketServeur.accept();
+                if (connexionsActives.get() >= reglages.connexionsMax()) {
+                    // Protection mémoire : au-delà de la limite, on refuse plutôt que de s'effondrer.
+                    if (connexionsRefusees.incrementAndGet() % 100 == 1) {
+                        JOURNAL.log(System.Logger.Level.WARNING, "Connexion refusée : " + reglages.connexionsMax()
+                                + " appareils déjà connectés (reception.connexionsMax)");
+                    }
+                    try { socket.close(); } catch (IOException ignoree) { /* best-effort */ }
+                    continue;
+                }
+                connexionsActives.incrementAndGet();
                 executeur.execute(() -> traiterConnexion((SSLSocket) socket));
             } catch (IOException e) {
                 if (!arrete) JOURNAL.log(System.Logger.Level.WARNING, "Erreur d'acceptation : " + e.getMessage());
@@ -100,15 +137,20 @@ public final class ServeurReception implements AutoCloseable {
     private void traiterConnexion(SSLSocket socket) {
         SocketAddress distante = socket.getRemoteSocketAddress();
         connexions.add(socket);
-        connexionsActives.incrementAndGet();
-        JOURNAL.log(System.Logger.Level.INFO, "Appareil connecté : {0}", distante);
+        JOURNAL.log(System.Logger.Level.DEBUG, "Appareil connecté : {0}", distante);
         try (socket; Reader lecteur = new BufferedReader(
                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
-            LecteurLignes lignes = new LecteurLignes(lecteur, TAILLE_MAX_LIGNE);
+            // Délai d'inactivité : read() lève SocketTimeoutException si l'appareil ne dit plus rien.
+            socket.setSoTimeout(reglages.delaiInactiviteMs());
+            LecteurLignes lignes = new LecteurLignes(lecteur, reglages.tailleMaxLigne());
             String ligne;
             while ((ligne = lignes.lire()) != null) {
                 traiterLigne(ligne, lignes.derniereTropLongue(), distante);
             }
+        } catch (java.net.SocketTimeoutException e) {
+            deconnexionsInactivite.incrementAndGet();
+            JOURNAL.log(System.Logger.Level.WARNING, "Appareil muet depuis " + reglages.delaiInactiviteMs()
+                    + " ms, connexion fermée : " + distante);
         } catch (SocketException e) {
             if (!arrete) JOURNAL.log(System.Logger.Level.INFO, "Connexion interrompue ({0}) : {1}", distante, e.getMessage());
         } catch (IOException e) {
@@ -116,7 +158,7 @@ public final class ServeurReception implements AutoCloseable {
         } finally {
             connexions.remove(socket);
             connexionsActives.decrementAndGet();
-            JOURNAL.log(System.Logger.Level.INFO, "Appareil déconnecté : {0}", distante);
+            JOURNAL.log(System.Logger.Level.DEBUG, "Appareil déconnecté : {0}", distante);
         }
     }
 
@@ -124,7 +166,7 @@ public final class ServeurReception implements AutoCloseable {
         if (tropLongue) {
             lignesRejetees.incrementAndGet();
             JOURNAL.log(System.Logger.Level.WARNING,
-                    "Ligne rejetée de " + distante + " : plus de " + TAILLE_MAX_LIGNE + " caractères");
+                    "Ligne rejetée de " + distante + " : plus de " + reglages.tailleMaxLigne() + " caractères");
             return;
         }
         if (ligne.isEmpty()) return; // ligne vide (ex. keep-alive) : ignorée sans compter de rejet

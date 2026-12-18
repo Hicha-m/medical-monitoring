@@ -8,6 +8,7 @@ import com.medmon.persistance.MesureRepository;
 
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -30,7 +31,10 @@ public final class PipelineTraitement implements ConsommateurMesures {
     private final MesureRepository mesureRepository;
     private final AlerteRepository alerteRepository;
     private final DiffuseurEvenements diffuseur;
-    private final ConcurrentHashMap<String, Object> verrous = new ConcurrentHashMap<>();
+    // ReentrantLock et non synchronized : en Java 21, un thread virtuel qui attend (base, pool) dans un bloc
+    // synchronized bloque aussi son thread porteur. Avec 1000 appareils, les quelques porteurs étaient
+    // tous bloqués et le débit tombait à ~25 mesures/s (mesure D-02, docs/decisions.md).
+    private final ConcurrentHashMap<String, ReentrantLock> verrous = new ConcurrentHashMap<>();
 
     public PipelineTraitement(MoteurAlertes moteur, MesureRepository mesureRepository,
                               AlerteRepository alerteRepository, DiffuseurEvenements diffuseur) {
@@ -50,12 +54,15 @@ public final class PipelineTraitement implements ConsommateurMesures {
         }
 
         // 2) Alertes.
-        Object verrou = verrous.computeIfAbsent(mesure.patientId() + "|" + mesure.type().name(),
-                k -> new Object());
-        synchronized (verrou) {
+        ReentrantLock verrou = verrous.computeIfAbsent(mesure.patientId() + "|" + mesure.type().name(),
+                k -> new ReentrantLock());
+        verrou.lock();
+        try {
             ResultatEvaluation resultat = moteur.evaluer(mesure);
             resultat.alerteFermee().ifPresent(this::traiterFermeture);
             resultat.alerteOuverte().ifPresent(this::traiterOuverture);
+        } finally {
+            verrou.unlock();
         }
 
         // 3) Historique.

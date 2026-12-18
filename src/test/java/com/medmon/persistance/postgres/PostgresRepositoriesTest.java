@@ -7,6 +7,7 @@ import com.medmon.modele.TypeParametre;
 import com.medmon.persistance.AlerteRepository;
 import com.medmon.persistance.MesureRepository;
 import com.medmon.persistance.PersistanceException;
+import com.medmon.persistance.jdbc.PoolConnexions;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
