@@ -107,11 +107,12 @@ public final class PipelineTraitement implements ConsommateurMesures {
      * @return nombre d'alertes ouvertes par cet appel
      */
     public int verifierSignaux(Instant maintenant) {
-        Duration delai = moteur.regles().delaiPerteSignal();
-        if (delai.isZero()) return 0;
+        if (!moteur.regles().perteSignalActivee()) return 0;
         int ouvertes = 0;
         for (Map.Entry<String, DernierSignal> e : derniersSignaux.entrySet()) {
             DernierSignal d = e.getValue();
+            Duration delai = moteur.regles().delaiPerteSignal(d.mesure().type());   // selon la fréquence du paramètre
+            if (delai.isZero()) continue;
             if (Duration.between(d.recueA(), maintenant).compareTo(delai) < 0) continue;
             ReentrantLock verrou = verrou(e.getKey());
             verrou.lock();

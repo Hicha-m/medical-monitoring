@@ -178,7 +178,7 @@ public final class MoteurAlertes {
     /** Ouvre l'alerte si l'épisode en cours dure depuis le délai de confirmation ; sinon null. */
     private Alerte confirmerSiDelaiEcoule(Suivi s, Mesure m) {
         Duration delai = s.graviteEpisode == Gravite.CRITIQUE
-                ? regles.delaiConfirmationCritique() : regles.delaiConfirmation();
+                ? regles.delaiConfirmationCritique(m.type()) : regles.delaiConfirmation(m.type());
         if (Duration.between(s.debutEpisode, m.horodatage()).compareTo(delai) < 0) return null;
         Alerte ouverte = new Alerte(null, m.patientId(), m.chambre(), m.type(), s.niveauEpisode,
                 s.graviteEpisode, m.valeur(), s.debutEpisode, null);

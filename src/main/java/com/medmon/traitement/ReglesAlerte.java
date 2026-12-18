@@ -25,7 +25,15 @@ import java.util.Objects;
  */
 public record ReglesAlerte(Duration delaiConfirmation, Duration delaiConfirmationCritique,
                            Duration delaiRetour, Map<TypeParametre, Double> hysteresis,
-                           Duration delaiPerteSignal) {
+                           Duration delaiPerteSignal,
+                           Map<TypeParametre, Duration> confirmationParType,
+                           Map<TypeParametre, Duration> perteSignalParType) {
+
+    /** Mêmes délais pour tous les paramètres. */
+    public ReglesAlerte(Duration delaiConfirmation, Duration delaiConfirmationCritique, Duration delaiRetour,
+                        Map<TypeParametre, Double> hysteresis, Duration delaiPerteSignal) {
+        this(delaiConfirmation, delaiConfirmationCritique, delaiRetour, hysteresis, delaiPerteSignal, Map.of(), Map.of());
+    }
 
     /** Aucun filtrage : alerte dès la première valeur hors plage, fermeture dès le retour (comportement du MVP). */
     public static final ReglesAlerte AUCUNE = new ReglesAlerte(Duration.ZERO, Duration.ZERO, Duration.ZERO,
@@ -45,6 +53,37 @@ public record ReglesAlerte(Duration delaiConfirmation, Duration delaiConfirmatio
             if (m < 0) throw new IllegalArgumentException("marge d'hystérésis négative : " + m);
         });
         hysteresis = Collections.unmodifiableMap(copie);
+        confirmationParType = copieDurees(confirmationParType);
+        perteSignalParType = copieDurees(perteSignalParType);
+    }
+
+    private static Map<TypeParametre, Duration> copieDurees(Map<TypeParametre, Duration> source) {
+        EnumMap<TypeParametre, Duration> copie = new EnumMap<>(TypeParametre.class);
+        copie.putAll(Objects.requireNonNull(source, "délais par type"));
+        copie.values().forEach(d -> {
+            if (d.isNegative()) throw new IllegalArgumentException("délai négatif : " + d);
+        });
+        return Collections.unmodifiableMap(copie);
+    }
+
+    /**
+     * Délai de confirmation d'un avertissement pour ce paramètre. Un paramètre mesuré rarement (tension toutes les
+     * 30 s, température toutes les minutes) a un délai propre : une mesure de brassard est déjà une moyenne, attendre
+     * la suivante retarderait l'alerte d'un cycle entier.
+     */
+    public Duration delaiConfirmation(TypeParametre type) {
+        return confirmationParType.getOrDefault(type, delaiConfirmation);
+    }
+
+    /** Délai de confirmation d'une alerte critique : jamais plus long que celui d'un avertissement. */
+    public Duration delaiConfirmationCritique(TypeParametre type) {
+        Duration d = delaiConfirmation(type);
+        return d.compareTo(delaiConfirmationCritique) < 0 ? d : delaiConfirmationCritique;
+    }
+
+    /** Délai de perte de signal pour ce paramètre (dépend de sa fréquence de mesure ; 0 = désactivé). */
+    public Duration delaiPerteSignal(TypeParametre type) {
+        return perteSignalParType.getOrDefault(type, delaiPerteSignal);
     }
 
     /** Marge d'hystérésis du type (0 si non configurée). */
@@ -53,6 +92,6 @@ public record ReglesAlerte(Duration delaiConfirmation, Duration delaiConfirmatio
     }
 
     public boolean perteSignalActivee() {
-        return !delaiPerteSignal.isZero();
+        return !delaiPerteSignal.isZero() || perteSignalParType.values().stream().anyMatch(d -> !d.isZero());
     }
 }

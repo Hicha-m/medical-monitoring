@@ -145,4 +145,35 @@ class AppareilSimuleTest {
             t.join();
         }
     }
+
+    @Test
+    void moniteurMultiparametreEnvoieChaqueParametreASaFrequence() throws Exception {
+        try (SSLServerSocket serveur = serveur()) {
+            Random r = new Random(5);
+            GenerateurVital pas = new GenerateurVital(GenerateurVital.SYSTOLIQUE, r, 0);
+            AppareilSimule a = new AppareilSimule("APP-101", "PAT-001", "101", List.of(
+                    new AppareilSimule.Voie(new GenerateurFrequenceCardiaque(r, 0), Duration.ofMillis(20)),
+                    new AppareilSimule.Voie(pas, Duration.ofMillis(200)),
+                    new AppareilSimule.Voie(new GenerateurDiastolique(pas, r), Duration.ofMillis(200))),
+                    Simulateur.contexteSsl(magasin, MOT_DE_PASSE).getSocketFactory(), "localhost",
+                    serveur.getLocalPort(), Duration.ofMillis(100));
+            Thread t = Thread.ofVirtual().start(a);
+            try (SSLSocket connexion = (SSLSocket) serveur.accept()) {
+                List<Mesure> m = lire(connexion, 33);
+                long fc = m.stream().filter(x -> x.type() == TypeParametre.FREQUENCE_CARDIAQUE).count();
+                long pa = m.stream().filter(x -> x.type() == TypeParametre.PRESSION_SYSTOLIQUE).count();
+                assertTrue(fc >= 25 && pa >= 2 && pa <= 4, "FC " + fc + ", PAS " + pa + " : périodes respectées");
+                for (int i = 0; i < m.size() - 1; i++) {
+                    if (m.get(i).type() == TypeParametre.PRESSION_SYSTOLIQUE) {
+                        Mesure d = m.get(i + 1);
+                        assertEquals(TypeParametre.PRESSION_DIASTOLIQUE, d.type(), "diastolique juste après");
+                        assertEquals(m.get(i).horodatage(), d.horodatage(), "même instant de mesure");
+                    }
+                }
+            } finally {
+                a.arreter();
+                t.join();
+            }
+        }
+    }
 }

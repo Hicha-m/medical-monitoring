@@ -113,4 +113,19 @@ class MoteurAlertesTest {
         assertEquals(2L, r.fermee().id());
         assertTrue(m.alertesActives().isEmpty());
     }
+
+    @Test
+    void delaisParParametre() {
+        TypeParametre pas = TypeParametre.PRESSION_SYSTOLIQUE;
+        var regles = new ReglesAlerte(java.time.Duration.ofSeconds(10), java.time.Duration.ofSeconds(3),
+                java.time.Duration.ZERO, Map.of(), java.time.Duration.ofSeconds(10),
+                Map.of(pas, java.time.Duration.ZERO), Map.of(pas, java.time.Duration.ofSeconds(95)));
+        MoteurAlertes m = new MoteurAlertes(Map.of(FC, new Seuil(FC, 60, 100), pas, new Seuil(pas, 100, 140)), regles);
+        var une = m.evaluer(new Mesure("A", "P1", "101", pas, 160, Instant.ofEpochSecond(100)));
+        assertTrue(une.alerteOuverte().isPresent(), "une seule mesure de brassard suffit");
+        assertTrue(m.evaluer(mesure("P1", 130, 100_000)).aucunChangement(), "la FC attend toujours 10 s");
+        assertEquals(java.time.Duration.ofSeconds(95), regles.delaiPerteSignal(pas));
+        assertEquals(java.time.Duration.ofSeconds(10), regles.delaiPerteSignal(FC));
+        assertEquals(java.time.Duration.ZERO, regles.delaiConfirmationCritique(pas), "jamais plus long que l'avertissement");
+    }
 }
