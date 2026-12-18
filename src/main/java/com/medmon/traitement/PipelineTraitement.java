@@ -203,6 +203,14 @@ public final class PipelineTraitement implements ConsommateurMesures {
         return rattrapees;
     }
 
+    /**
+     * Dernière mesure reçue de chaque (patient, paramètre), en mémoire : un écran qui s'ouvre affiche tout de suite
+     * la tension ou la température, sans attendre leur prochaine mesure (30 s, 1 min) ni interroger la base.
+     */
+    public java.util.List<Mesure> dernieresMesures() {
+        return derniersSignaux.values().stream().map(DernierSignal::mesure).toList();
+    }
+
     /** Écritures d'alertes en attente parce que la base ne répondait pas. */
     public int alertesEnAttenteBase() {
         return ouverturesEnAttente.size() + fermeturesEnAttente.size();

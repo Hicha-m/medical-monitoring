@@ -33,6 +33,8 @@ pour le serveur. CPU : part des 4 cœurs utilisée par le programme du poste de 
 | D-14 | Temps réel vers la page | SSE / WebSocket / interrogation périodique | SSE : p99 7 ms à 5000 mesures/s | SSE | Argumenté (§4) |
 | D-15 | Interface | HTML + JS / Swing | — | HTML + JS | Décidé avec l'équipe (§4) |
 | D-16 | Algorithme de Nagle sur le flux SSE | activé (défaut du JDK) / désactivé (`web.tcpNoDelay`) | Latence max 45 → 14 ms à 1000 appareils ; p99 17 → 9 ms et max 55 → 25 ms à 2000 × 4 Hz ; neutre à 5000 | Désactivé | Mesuré (§3 bis) |
+| D-18 | Seuils des 5 nouveaux paramètres | — | Plage normale : fiches-ide.fr ; seuils critiques : note 3 du score NEWS2 (SpO2 ≤ 91 %, PAS ≤ 90, FR ≤ 8 ou ≥ 25, T ≤ 35 °C) | Voir `config.properties` | Sources cliniques, ADR 0013 |
+| D-19 | Fréquence des paramètres | tout à 1 Hz / fréquence propre (FC, SpO2 1 s ; FR 4 s ; PA 30 s ; T 60 s) | 1000 patients : 6 000 contre **2 300 mesures/s** (÷ 2,6), p99 2 ms dans les deux cas, CPU 8,6 contre 6,9 %, base 101 contre 39 Go/jour | Fréquence propre | Mesuré (§3 ter) |
 | D-17 | Contrôles des mesures | aucun / horloge + plage + débit + attache patient + révocation | Aucun surcoût visible à 5000 appareils (p99 27 ms avant, 29–35 ms après, même machine) | Activés | Mesuré, ADR 0012 |
 
 ## 2. Base de données (D-01, D-04, D-05, D-06)
@@ -152,6 +154,22 @@ diffuse **avant** d'évaluer les alertes et d'écrire en base, et le navigateur 
 l'événement. Seule la courbe a un intervalle de retard, voulu pour la fluidité ([fluidite-affichage.md](fluidite-affichage.md)).
 Les délais de confirmation des alertes (3 s critique, 10 s sinon) sont un choix clinique contre les fausses alertes,
 pas une lenteur du transport.
+
+## 3 ter. Six paramètres par patient (D-19)
+
+Chaque appareil simulé est un moniteur multiparamètre (ADR 0013). Même banc que le §3 bis, 20 s après 8 s de chauffe.
+
+| Essai | Patients | Mesures/s | Latence p50 / p99 / max | CPU | Mémoire |
+| --- | --- | --- | --- | --- | --- |
+| FC seule | 2000 | 2 002 | 0 / 1 / 15 ms | 9,1 % | 223 Mo |
+| 6 paramètres, fréquences propres | 1000 | 2 307 | 0 / 2 / 8 ms | 6,9 % | 205 Mo |
+| 6 paramètres, fréquences propres | 2000 | 4 602 | 0 / 2 / 15 ms | 10,5 % | 263 Mo |
+| 6 paramètres, tout à 1 Hz | 1000 | 6 007 | 0 / 2 / 16 ms | 8,6 % | 218 Mo |
+| 6 paramètres, tout à 1 Hz | 2000 | 12 030 | 0 / 3 / 25 ms | 14,5 % | 262 Mo |
+
+Le serveur tiendrait aussi « tout à 1 Hz ». La vraie différence est ailleurs : 2,6 fois moins de lignes en base
+(195 octets par mesure, index compris : 39 Go par jour au lieu de 101 à 1000 patients), de réseau et d'événements
+envoyés aux écrans, pour une information identique (une tension ne change pas d'une seconde à l'autre).
 
 ## 4. Choix argumentés (non départagés par une mesure)
 

@@ -8,7 +8,8 @@
  *   down                     arrête ce que `up` a lancé
  *   status                   processus vivants + /api/sante (si la branche l'a)
  *   reset                    vide les tables mesure et alerte (à faire après un changement de branche)
- *   inject <ch> <bpm> [s]    appareil de test TLS (APP-<ch>/PAT-<ch>, son propre certificat) : <bpm> chaque seconde pendant s (déf. 15)
+ *   inject <ch> <val> [s] [TYPE]  appareil de test TLS (APP-<ch>/PAT-<ch>, son propre certificat) : <val> chaque seconde
+ *                            pendant s (déf. 15) ; TYPE = FREQUENCE_CARDIAQUE (déf.), SATURATION_OXYGENE, PRESSION_SYSTOLIQUE...
  *   raw "<ligne>"            envoie une ligne brute du protocole (tester le rejet d'une ligne invalide)
  *   alerts                   GET /api/alertes/actives (avec la session du compte « driver »)
  *   ack <ch>                 acquitte les alertes actives de la chambre (POST /api/alertes/acquitter)
@@ -178,11 +179,11 @@ switch (cmd) {
     console.log('Redémarrer l\'application (down puis up) : elle garde en mémoire les alertes et les attaches appareil → patient.');
     break;
   case 'inject': {
-    const [ch, bpm, s = '15'] = args;
-    if (!ch || !bpm) throw new Error('usage : inject <chambre> <bpm> [secondes]');
-    const ligne = () => `MESURE|v1|APP-${ch}|PAT-${ch}|${ch}|FREQUENCE_CARDIAQUE|${Number(bpm).toFixed(2)}|${Date.now()}`;
+    const [ch, bpm, s = '15', type = 'FREQUENCE_CARDIAQUE'] = args;
+    if (!ch || !bpm) throw new Error('usage : inject <chambre> <valeur> [secondes] [TYPE]');
+    const ligne = () => `MESURE|v1|APP-${ch}|PAT-${ch}|${ch}|${type}|${Number(bpm).toFixed(2)}|${Date.now()}`;
     await envoyerLignes(Array(Number(s)).fill(ligne), 1000, `APP-${ch}`);
-    console.log(`${s} mesure(s) à ${bpm} bpm envoyées pour la chambre ${ch}`);
+    console.log(`${s} mesure(s) ${type} à ${bpm} envoyées pour la chambre ${ch}`);
     break;
   }
   case 'raw':

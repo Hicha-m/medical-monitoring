@@ -28,9 +28,22 @@
     vital: couleur('--vital'), haute: couleur('--haute'), basse: couleur('--basse'),
     silence: couleur('--silence'), filet: couleur('--filet'), texte3: couleur('--texte-3'),
   };
-  /** Couleur de trace par type (convention des moniteurs de chevet). */
-  const COULEURS_TYPE = { FREQUENCE_CARDIAQUE: C.vital };
-  const couleurType = (type) => COULEURS_TYPE[type] || '#6fb6ff';
+  /**
+   * Présentation de chaque paramètre, sur le modèle des moniteurs de chevet : couleur de trace conventionnelle
+   * (FC verte, SpO2 cyan, respiration jaune, température violette), décimales, et place dans la carte.
+   * courbe : tracé de la dernière minute (paramètres continus) ; sinon une case chiffrée compacte.
+   * La diastolique s'affiche dans la case de la systolique (« PA 120/78 »).
+   */
+  const PARAMETRES = {
+    FREQUENCE_CARDIAQUE: { abr: 'FC', couleur: C.vital, dec: 0, ordre: 1, courbe: true },
+    SATURATION_OXYGENE: { abr: 'SpO₂', couleur: '#4fd1ff', dec: 0, ordre: 2, courbe: true },
+    PRESSION_SYSTOLIQUE: { abr: 'PA', couleur: '#e8ecea', dec: 0, ordre: 3 },
+    PRESSION_DIASTOLIQUE: { abr: 'PAD', couleur: '#e8ecea', dec: 0, ordre: 4, dansSystolique: true },
+    FREQUENCE_RESPIRATOIRE: { abr: 'FR', couleur: '#e9de6a', dec: 0, ordre: 5 },
+    TEMPERATURE: { abr: 'T°', couleur: '#c3a5ff', dec: 1, ordre: 6 },
+  };
+  const infoType = (type) => PARAMETRES[type] || { abr: null, couleur: '#6fb6ff', dec: 1, ordre: 99 };
+  const couleurType = (type) => infoType(type).couleur;
 
   const $ = (id) => document.getElementById(id);
 
@@ -49,7 +62,7 @@
   const debit = { seaux: new Array(NB_SEAUX_DEBIT).fill(0), seauCourant: Math.floor(Date.now() / SEAU_DEBIT_MS) };
   let filtre = 'toutes';
   let vue = 'ensemble';
-  const detail = { chambre: null, minutes: 10, series: new Map(), retourFocus: null };
+  const detail = { chambre: null, type: null, minutes: 10, series: new Map(), retourFocus: null };
 
   // ------------------------------------------------------------------ formats
   const fmtHeure = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -58,7 +71,7 @@
   // Formateurs créés une fois : toLocaleString à chaque appel coûte cher à des milliers de mesures/s.
   const formatsNombre = [0, 1, 2].map((d) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }));
   const nombre = (v, dec = 0) => (v == null || Number.isNaN(v) ? '—' : formatsNombre[dec].format(v));
-  const valeurAffichee = (v) => nombre(v, 0);
+  const valeurAffichee = (v, type) => nombre(v, infoType(type).dec);
 
   function duree(ms) {
     const s = Math.max(0, Math.floor(ms / 1000));
@@ -149,8 +162,10 @@
   /** Bornes verticales : la plage normale reste visible, les valeurs ne sortent jamais du cadre. */
   function bornesY(type, valeurs) {
     const s = seuils[type];
-    let lo = s ? s.min - 15 : Infinity, hi = s ? s.max + 15 : -Infinity;
-    for (const v of valeurs) { if (v < lo) lo = v - 5; if (v > hi) hi = v + 5; }
+    // Marges proportionnelles à la plage : 15 bpm conviennent à la FC, pas à la température (36–38 °C).
+    const marge = s ? Math.max((s.max - s.min) * 0.4, 1) : 5;
+    let lo = s ? s.min - marge : Infinity, hi = s ? s.max + marge : -Infinity;
+    for (const v of valeurs) { if (v < lo) lo = v - marge / 3; if (v > hi) hi = v + marge / 3; }
     if (!Number.isFinite(lo)) { lo = 0; hi = 1; }
     return { lo, hi };
   }
@@ -194,10 +209,11 @@
       ctx.fillStyle = C.texte3;
       ctx.font = '11px ui-monospace, Menlo, monospace';
       ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
-      const pas = (hi - lo) > 80 ? 40 : 20;
+      // Pas des graduations : 4 à 6 lignes quelle que soit l'échelle du paramètre.
+      const pas = [0.5, 1, 2, 5, 10, 20, 40, 50, 100].find((x) => (hi - lo) / x <= 6) || 100;
       ctx.strokeStyle = C.filet; ctx.lineWidth = 1;
       for (let v = Math.ceil(lo / pas) * pas; v <= hi; v += pas) {
-        ctx.fillText(String(v), marge.g - 6, Y(v));
+        ctx.fillText(nombre(v, pas < 1 ? 1 : 0), marge.g - 6, Y(v));
         ctx.beginPath(); ctx.moveTo(marge.g, Y(v)); ctx.lineTo(marge.g + lw, Y(v)); ctx.stroke();
       }
       ctx.textAlign = 'center'; ctx.textBaseline = 'top';
@@ -345,7 +361,7 @@
   /** Applique au DOM l'état d'une carte modifiée par des mesures depuis la dernière image. */
   function appliquerCarte(c) {
     for (const p of c.parametres.values()) {
-      if (p.points.length) p.valeurEl.textContent = valeurAffichee(p.points.at(-1).v);
+      if (p.points.length) p.valeurEl.textContent = texteValeur(c, p);
     }
     if (c.derniereHorodatage) c.el.querySelector('.derniere').textContent = fmtHeure.format(c.derniereHorodatage);
     majEtatCarte(c);
@@ -402,14 +418,34 @@
     return c;
   }
 
+  /** Chiffre affiché : « 120/78 » pour la tension (systolique et diastolique du même brassard). */
+  function texteValeur(c, p) {
+    const v = valeurAffichee(p.points.at(-1).v, p.type);
+    if (p.type !== 'PRESSION_SYSTOLIQUE') return v;
+    const d = c.parametres.get('PRESSION_DIASTOLIQUE');
+    return d?.points.length ? `${v}/${valeurAffichee(d.points.at(-1).v, d.type)}` : v;
+  }
+
   function parametre(c, type, libelle, unite) {
     let p = c.parametres.get(type);
     if (p) return p;
+    const info = infoType(type);
     const el = $('modele-parametre').content.firstElementChild.cloneNode(true);
+    el.dataset.ordre = info.ordre;
+    el.style.setProperty('--couleur-param', info.couleur);   // CSSOM : permis par la CSP (style-src 'self')
     el.querySelector('.libelle').textContent = abreviation(type, libelle);
     el.querySelector('.unite').textContent = unite || '';
     el.querySelector('.trace').setAttribute('aria-label', `Courbe ${libelle || type} de la dernière minute`);
-    c.el.querySelector('.parametres').appendChild(el);
+    // Paramètres continus : courbe ; paramètres ponctuels : case compacte sur une ligne commune.
+    let conteneur = c.el.querySelector('.parametres');
+    if (!info.courbe) {
+      el.classList.add('compact');
+      conteneur = c.el.querySelector('.secondaires') || c.el.querySelector('.parametres').insertAdjacentElement(
+          'afterend', Object.assign(document.createElement('div'), { className: 'secondaires' }));
+    }
+    if (info.dansSystolique) el.hidden = true;
+    const suivant = [...conteneur.children].find((x) => Number(x.dataset.ordre) > info.ordre);
+    conteneur.insertBefore(el, suivant || null);
     // intervalle : écart moyen entre deux mesures (ms), sert à régler le retard de la courbe.
     p = { type, libelle: libelle || type, unite: unite || '', points: [], intervalle: 1000, el,
           canvas: el.querySelector('.trace'), valeurEl: el.querySelector('.valeur'), plageEl: el.querySelector('.plage') };
@@ -420,12 +456,12 @@
   }
 
   function abreviation(type, libelle) {
-    return { FREQUENCE_CARDIAQUE: 'FC' }[type] || libelle || type;
+    return infoType(type).abr || libelle || type;
   }
 
   function majPlage(p) {
     const s = seuils[p.type];
-    p.plageEl.textContent = s ? `${nombre(s.min)}–${nombre(s.max)}` : '';
+    p.plageEl.textContent = s ? `${nombre(s.min, infoType(p.type).dec)}–${nombre(s.max, infoType(p.type).dec)}` : '';
   }
 
   async function chargerHistoriqueCarte(c, p) {
@@ -440,7 +476,7 @@
       if (t > c.derniere) {
         c.derniere = t;
         c.el.querySelector('.derniere').textContent = fmtHeure.format(t);
-        if (p.valeurEl.textContent === '—') p.valeurEl.textContent = valeurAffichee(p.points.at(-1).v);
+        if (p.valeurEl.textContent === '—') p.valeurEl.textContent = texteValeur(c, p);
       }
     }
     c.historiqueCharge = true;
@@ -452,6 +488,7 @@
   const retardCourbe = (p) => Math.min(RETARD_MAX_MS, Math.max(RETARD_MIN_MS, p.intervalle * 1.1));
 
   function dessinerParametreCarte(c, p, maintenant = Date.now()) {
+    if (!infoType(p.type).courbe && PARAMETRES[p.type]) return;   // case chiffrée, pas de courbe
     const active = activeDe(c.patientId, p.type);
     const silencieuse = c.el.classList.contains('silencieuse');
     const coul = silencieuse || active?.niveau === 'SIGNAL_PERDU' ? C.silence
@@ -485,7 +522,8 @@
     c.el.querySelector('.etat').textContent = niveau === 'HAUTE' ? `Alerte ${gravite}haute`
         : niveau === 'BASSE' ? `Alerte ${gravite}basse` : signalPerdu ? 'Signal perdu' : silencieuse ? 'Hors ligne' : 'Normal';
     for (const p of c.parametres.values()) {
-      const a = activeDe(c.patientId, p.type);
+      const a = activeDe(c.patientId, p.type)
+          || (p.type === 'PRESSION_SYSTOLIQUE' ? activeDe(c.patientId, 'PRESSION_DIASTOLIQUE') : undefined);
       p.el.classList.toggle('HAUTE', a?.niveau === 'HAUTE');
       p.el.classList.toggle('BASSE', a?.niveau === 'BASSE');
     }
@@ -545,7 +583,7 @@
       if (a.fin == null && !avant) {
         annoncer('annonce-alerte', a.niveau === 'SIGNAL_PERDU'
             ? `Signal perdu, chambre ${a.chambre}, ${nom}`
-            : `Alerte ${libelleNiveau(a).toLowerCase()}, chambre ${a.chambre}, ${nom} ${valeurAffichee(a.valeurDeclenchement)} ${a.unite || ''}`);
+            : `Alerte ${libelleNiveau(a).toLowerCase()}, chambre ${a.chambre}, ${nom} ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`);
       } else if (a.fin != null && avant && avant.fin == null) {
         annoncer('annonce-info', `Fin d'alerte, chambre ${a.chambre}, ${nom}`);
       }
@@ -612,7 +650,7 @@
       b.querySelector('.niveau').textContent = libelleNiveau(a);
       b.querySelector('.quoi').textContent = a.niveau === 'SIGNAL_PERDU'
           ? `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} · aucune mesure`
-          : `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} ${valeurAffichee(a.valeurDeclenchement)} ${a.unite || ''}`;
+          : `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`;
       b.querySelector('.duree').dataset.debut = a.debut;
       b.querySelector('.duree').textContent = duree(Date.now() - a.debut);
       b.addEventListener('click', () => ouvrirDetail(a.chambre));
@@ -673,7 +711,7 @@
         [a.patientId, ''],
         [a.libelle || a.type, ''],
         [null, 'niveau'],
-        [`${valeurAffichee(a.valeurDeclenchement)} ${a.unite || ''}`, 'num'],
+        [`${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`, 'num'],
         [duree((a.fin ?? Date.now()) - a.debut), 'num'],
         [null, 'col-statut'],
       ];
@@ -727,15 +765,26 @@
 
   function construireTuiles(c) {
     const conteneur = $('detail-valeurs');
-    conteneur.replaceChildren(...[...c.parametres.values()].map((p) => {
-      const t = document.createElement('div');
+    const types = [...c.parametres.values()].sort((a, b) => infoType(a.type).ordre - infoType(b.type).ordre);
+    if (!detail.type || !c.parametres.has(detail.type)) detail.type = types[0]?.type;
+    conteneur.replaceChildren(...types.map((p) => {
+      // Chaque case choisit la courbe affichée en dessous.
+      const t = document.createElement('button');
+      t.type = 'button';
       t.className = 'tuile';
       t.dataset.type = p.type;
+      t.setAttribute('aria-pressed', String(p.type === detail.type));
+      t.addEventListener('click', () => {
+        detail.type = p.type;
+        for (const x of conteneur.children) x.setAttribute('aria-pressed', String(x.dataset.type === p.type));
+        planifierRedessin('detail');
+      });
       t.innerHTML = '<p class="lecture-entete"><span class="libelle"></span><span class="unite"></span></p><p class="valeur"></p><p class="plage"></p>';
       t.querySelector('.libelle').textContent = p.libelle;
       t.querySelector('.unite').textContent = p.unite;
       const s = seuils[p.type];
-      t.querySelector('.plage').textContent = s ? `Plage normale ${nombre(s.min)}–${nombre(s.max)} ${p.unite}` : '';
+      const dec = infoType(p.type).dec;
+      t.querySelector('.plage').textContent = s ? `Plage normale ${nombre(s.min, dec)}–${nombre(s.max, dec)} ${p.unite}` : '';
       return t;
     }));
     majValeursDetail();
@@ -747,7 +796,7 @@
     for (const t of $('detail-valeurs').children) {
       const p = c.parametres.get(t.dataset.type);
       const a = activeDe(c.patientId, t.dataset.type);
-      t.querySelector('.valeur').textContent = p?.points.length ? valeurAffichee(p.points.at(-1).v) : '—';
+      t.querySelector('.valeur').textContent = p?.points.length ? valeurAffichee(p.points.at(-1).v, p.type) : '—';
       t.classList.toggle('HAUTE', a?.niveau === 'HAUTE');
       t.classList.toggle('BASSE', a?.niveau === 'BASSE');
       t.classList.toggle('SIGNAL_PERDU', a?.niveau === 'SIGNAL_PERDU');
@@ -766,8 +815,8 @@
       $('detail-alerte-titre').textContent = a.niveau === 'SIGNAL_PERDU'
           ? `Signal perdu · ${a.libelle || a.type}` : `Alerte ${libelleNiveau(a).toLowerCase()} · ${a.libelle || a.type}`;
       $('detail-alerte-texte').textContent = (a.niveau === 'SIGNAL_PERDU'
-          ? `Plus aucune mesure depuis ${fmtHeure.format(a.debut)} (dernière valeur ${valeurAffichee(a.valeurDeclenchement)} ${a.unite || ''}), depuis ${duree(Date.now() - a.debut)}`
-          : `Déclenchée à ${fmtHeure.format(a.debut)} à ${valeurAffichee(a.valeurDeclenchement)} ${a.unite || ''}, en cours depuis ${duree(Date.now() - a.debut)}`)
+          ? `Plus aucune mesure depuis ${fmtHeure.format(a.debut)} (dernière valeur ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}), depuis ${duree(Date.now() - a.debut)}`
+          : `Déclenchée à ${fmtHeure.format(a.debut)} à ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}, en cours depuis ${duree(Date.now() - a.debut)}`)
           + (acquittees.has(a.id) ? ` · ${texteAcquittement(a.id)}` : '');
       const bouton = $('detail-acquitter');
       const deja = actives.every((x) => acquittees.has(x.id));
@@ -786,7 +835,7 @@
         li.querySelector('.heure').textContent = fmtHeure.format(x.debut);
         li.querySelector('.pilule').className = `pilule ${classesAlerte(x)}`;
         li.querySelector('.pilule').textContent = libelleNiveau(x);
-        li.querySelector('.quoi').textContent = `${abreviation(x.type, x.libelle)} ${valeurAffichee(x.valeurDeclenchement)} ${x.unite || ''}`;
+        li.querySelector('.quoi').textContent = `${abreviation(x.type, x.libelle)} ${valeurAffichee(x.valeurDeclenchement, x.type)} ${x.unite || ''}`;
         li.querySelector('.fin').textContent = x.fin == null ? `en cours · ${duree(Date.now() - x.debut)}` : `durée ${duree(x.fin - x.debut)}`;
         return li;
       }));
@@ -810,7 +859,7 @@
   function dessinerDetail(avecStats = true) {
     const c = chambres.get(detail.chambre);
     if (!c) return;
-    const type = [...c.parametres.keys()][0];
+    const type = c.parametres.has(detail.type) ? detail.type : [...c.parametres.keys()][0];
     const serie = detail.series.get(type);
     const canvas = $('detail-canvas');
     if (!serie) { preparer(canvas); return; }
@@ -832,8 +881,8 @@
     const s = seuils[serie.type];
     const hors = s ? vals.filter((v) => v < s.min || v > s.max).length : 0;
     const stats = vals.length ? [
-      ['Minimum', `${valeurAffichee(Math.min(...vals))} ${serie.unite}`],
-      ['Maximum', `${valeurAffichee(Math.max(...vals))} ${serie.unite}`],
+      ['Minimum', `${valeurAffichee(Math.min(...vals), serie.type)} ${serie.unite}`],
+      ['Maximum', `${valeurAffichee(Math.max(...vals), serie.type)} ${serie.unite}`],
       ['Moyenne', `${nombre(vals.reduce((a, b) => a + b, 0) / vals.length, 1)} ${serie.unite}`],
       ['Hors plage', `${nombre((hors / vals.length) * 100, 0)} %`],
     ] : [['Mesures', 'aucune sur la période']];
@@ -874,6 +923,26 @@
     const a = alertes.get(q.alerteId);
     if (a) { const c = chambres.get(a.chambre); if (c) majEtatCarte(c); }
     majAlertesGlobales();
+  }
+
+  /**
+   * Photo des dernières valeurs de chaque patient (tenue en mémoire par le serveur) : la tension et la température,
+   * mesurées toutes les 30 s ou chaque minute, s'affichent dès l'ouverture au lieu d'attendre leur prochaine mesure.
+   */
+  async function chargerDernieres() {
+    const liste = await lireJson('/api/dernieres');
+    if (!liste) return;
+    for (const m of liste) {
+      const c = carte(m.chambre, m.patientId, m.appareilId);
+      const p = parametre(c, m.type, m.libelle, m.unite);
+      if (!p.points.some((x) => x.t === m.horodatage)) {
+        p.points.push({ t: m.horodatage, v: m.valeur });
+        p.points.sort((a, b) => a.t - b.t);
+      }
+      c.derniereHorodatage = Math.max(c.derniereHorodatage || 0, m.horodatage);
+      c.derniere = Math.max(c.derniere, m.horodatage);
+      cartesSales.add(c);
+    }
   }
 
   async function chargerAcquittements() {
@@ -968,6 +1037,7 @@
       chargerSeuils();
       chargerAlertes();
       chargerAcquittements();
+      chargerDernieres();
     });
     source.addEventListener('mesure', (e) => lire(e, recevoirMesure));
     // Mesures regroupées par le serveur (une cinquantaine de ms) : un seul événement pour toutes.
