@@ -27,6 +27,13 @@ final class JdbcAlerteRepository implements AlerteRepository {
             WHERE fin IS NULL
             ORDER BY debut, id""";
 
+    private static final String RECENTES = """
+            SELECT id, patient_id, chambre, type, niveau, valeur_declenchement, debut, fin
+            FROM alerte
+            WHERE debut >= ? OR fin IS NULL
+            ORDER BY debut DESC, id DESC
+            LIMIT 500""";
+
     private final PoolConnexions pool;
     private final Dialecte dialecte;
 
@@ -97,5 +104,32 @@ final class JdbcAlerteRepository implements AlerteRepository {
                 return resultat;
             }
         });
+    }
+
+    @Override
+    public List<Alerte> recentes(java.time.Instant depuis) {
+        Objects.requireNonNull(depuis, "depuis");
+        return pool.avecConnexion("lire les alertes récentes", c -> {
+            try (PreparedStatement ps = c.prepareStatement(RECENTES)) {
+                dialecte.ecrireInstant(ps, 1, depuis);
+                try (ResultSet rs = ps.executeQuery()) {
+                    List<Alerte> resultat = new ArrayList<>();
+                    while (rs.next()) resultat.add(lire(rs));
+                    return resultat;
+                }
+            }
+        });
+    }
+
+    private Alerte lire(ResultSet rs) throws java.sql.SQLException {
+        return new Alerte(
+                rs.getLong("id"),
+                rs.getString("patient_id"),
+                rs.getString("chambre"),
+                TypeParametre.valueOf(rs.getString("type")),
+                NiveauAlerte.valueOf(rs.getString("niveau")),
+                rs.getDouble("valeur_declenchement"),
+                dialecte.lireInstant(rs, "debut"),
+                dialecte.lireInstant(rs, "fin"));
     }
 }
