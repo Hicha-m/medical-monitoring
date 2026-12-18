@@ -40,6 +40,10 @@ public final class PosteSurveillance implements AutoCloseable {
     private final ScheduledExecutorService veilleSignaux = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().name("veille-signaux").daemon(true).factory());
     private final Instant demarrage = Instant.now();
+    /** Résumé par minute puis purge des mesures anciennes (null si conservation.active=false). */
+    private final com.medmon.persistance.Conservation conservation;
+    private final ScheduledExecutorService tacheConservation = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().name("conservation").daemon(true).factory());
 
     public PosteSurveillance(Configuration config) throws Exception {
         this.config = config.verifiee();
@@ -90,6 +94,10 @@ public final class PosteSurveillance implements AutoCloseable {
         web.definirEtatSante(this::etatJson);
         web.definirTraces(repositories.traces());
         web.definirDernieres(pipeline::dernieresMesures);
+        conservation = config.booleen("conservation.active", true)
+                ? new com.medmon.persistance.Conservation(repositories.mesures(), config.reglesConservation(),
+                        java.time.Clock.systemUTC())
+                : null;
     }
 
     private static java.util.Set<String> listeTexte(String valeur) {
@@ -125,7 +133,21 @@ public final class PosteSurveillance implements AutoCloseable {
                         .log(System.Logger.Level.ERROR, "vérification des signaux impossible", e);
             }
         }, 1, 1, TimeUnit.SECONDS);
+        if (conservation != null) {
+            // Thread séparé : une purge longue (premier démarrage sur une grosse base) ne retarde pas la veille.
+            int intervalle = config.entier("conservation.intervalleSecondes", 60, 1, 86_400);
+            tacheConservation.scheduleWithFixedDelay(() -> {
+                try {
+                    conservation.executerUnTour();
+                } catch (RuntimeException e) {
+                    System.getLogger(PosteSurveillance.class.getName())
+                            .log(System.Logger.Level.ERROR, "conservation des mesures : tour en échec", e);
+                }
+            }, 30, intervalle, TimeUnit.SECONDS);
+        }
     }
+
+    public com.medmon.persistance.Conservation conservation() { return conservation; }
 
     public int portWeb() { return web.port(); }
 
@@ -164,6 +186,14 @@ public final class PosteSurveillance implements AutoCloseable {
             champ(sb, "echecsEcriture", e.echecs());
             sb.append("\"dureeDernierLotMs\":").append(String.format(Locale.ROOT, "%.2f", e.dureeDernierLotMs())).append(',');
         }
+        if (conservation != null) {
+            champ(sb, "agregatsMinuteCrees", conservation.totalAgregats());
+            champ(sb, "mesuresPurgees", conservation.totalMesuresSupprimees());
+            champ(sb, "agregatsPurges", conservation.totalAgregatsSupprimes());
+            champ(sb, "echecsConservation", conservation.echecs());
+            var bilan = conservation.dernierBilan();
+            if (bilan != null) champ(sb, "dureeDernierTourConservationMs", bilan.duree().toMillis());
+        }
         champ(sb, "memoireUtiliseeMo", (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024));
         champ(sb, "memoireMaxMo", rt.maxMemory() / (1024 * 1024));
         champ(sb, "threadsSysteme", ManagementFactory.getThreadMXBean().getThreadCount());
@@ -186,6 +216,7 @@ public final class PosteSurveillance implements AutoCloseable {
     @Override
     public void close() {
         veilleSignaux.shutdownNow();
+        tacheConservation.shutdownNow();
         reception.close();
         web.close();
         if (ecritureMesures instanceof EcrivainParLots e) e.close();

@@ -82,6 +82,18 @@ public final class Json {
                 + "}";
     }
 
+    /** Résumé d'une minute (tendance sur plusieurs heures ou jours). */
+    public static String agregat(com.medmon.modele.AgregatMinute a) {
+        return "{\"minute\":" + instant(a.minute())
+                + ",\"min\":" + nombre(a.minimum())
+                + ",\"max\":" + nombre(a.maximum())
+                + ",\"moyenne\":" + nombre(a.moyenne())
+                + ",\"nombre\":" + a.nombre()
+                + "}";
+    }
+
+    public static String agregats(List<com.medmon.modele.AgregatMinute> liste) { return tableau(liste, Json::agregat); }
+
     public static String mesures(List<Mesure> liste) { return tableau(liste, Json::mesure); }
 
     public static String alertes(List<Alerte> liste) { return tableau(liste, Json::alerte); }

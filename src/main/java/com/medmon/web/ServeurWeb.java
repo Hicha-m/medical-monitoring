@@ -43,6 +43,8 @@ import java.util.regex.Pattern;
  *   <li>{@code GET /events} : flux SSE (mesures et alertes)</li>
  *   <li>{@code GET /api/alertes/actives} : alertes en cours (JSON)</li>
  *   <li>{@code GET /api/historique?patient=PAT-001&type=FREQUENCE_CARDIAQUE&minutes=10} : mesures (JSON)</li>
+ *   <li>{@code GET /api/tendance?patient=PAT-001&type=SATURATION_OXYGENE&heures=48} : résumés par minute
+ *       (min, max, moyenne), disponibles après la purge des mesures brutes (ADR 0014)</li>
  * </ul>
  * Une requête = un thread virtuel : les connexions SSE, qui restent ouvertes, ne coûtent presque rien.
  */
@@ -114,6 +116,7 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/events", protege(this::evenements));
         serveur.createContext("/api/alertes/actives", protege(this::alertesActives));
         serveur.createContext("/api/historique", protege(this::historique));
+        serveur.createContext("/api/tendance", protege(this::tendance));
         serveur.createContext("/api/sante", publique(this::sante));   // compteurs seulement, aucune donnée patient
         serveur.createContext("/api/connexion", publique(this::connexion));
         serveur.createContext("/api/deconnexion", publique(this::deconnexion));
@@ -275,6 +278,33 @@ public final class ServeurWeb implements AutoCloseable {
         Instant maintenant = Instant.now();
         repondreJson(ex, 200, Json.mesures(
                 mesures.historique(patient, type, maintenant.minus(Duration.ofMinutes(minutes)), maintenant)));
+    }
+
+    /** Résumés par minute sur plusieurs heures : au plus 30 jours (≈ 43 000 points par paramètre). */
+    private void tendance(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        Map<String, String> p = parametres(ex.getRequestURI().getRawQuery());
+        String patient = p.get("patient");
+        if (patient == null || patient.isBlank()) {
+            repondreJson(ex, 400, Json.erreur("paramètre 'patient' obligatoire"));
+            return;
+        }
+        TypeParametre type;
+        int heures;
+        try {
+            type = TypeParametre.valueOf(p.getOrDefault("type", TypeParametre.FREQUENCE_CARDIAQUE.name()));
+            heures = Integer.parseInt(p.getOrDefault("heures", "24"));
+        } catch (IllegalArgumentException e) {
+            repondreJson(ex, 400, Json.erreur("'type' ou 'heures' invalide"));
+            return;
+        }
+        if (heures < 1 || heures > 30 * 24) {
+            repondreJson(ex, 400, Json.erreur("'heures' doit être entre 1 et " + 30 * 24));
+            return;
+        }
+        Instant maintenant = Instant.now();
+        repondreJson(ex, 200, Json.agregats(
+                mesures.tendance(patient, type, maintenant.minus(Duration.ofHours(heures)), maintenant)));
     }
 
     private void statique(HttpExchange ex) throws IOException {

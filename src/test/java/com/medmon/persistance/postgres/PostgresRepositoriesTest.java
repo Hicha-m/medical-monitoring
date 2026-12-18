@@ -81,7 +81,7 @@ class PostgresRepositoriesTest {
     @BeforeEach
     void vider() throws SQLException {
         try (Connection c = connexionDirecte(); Statement st = c.createStatement()) {
-            st.execute("TRUNCATE mesure, alerte RESTART IDENTITY");
+            st.execute("TRUNCATE mesure, mesure_minute, alerte RESTART IDENTITY");
         }
     }
 
@@ -90,6 +90,28 @@ class PostgresRepositoriesTest {
     }
 
     // ---------- Mesures ----------
+
+    @Test
+    void conservationResumeParMinuteEtPurgeParLots() {
+        List<Mesure> lot = new ArrayList<>();
+        for (int s = 0; s < 600; s++) lot.add(mesure("PAT-1", 60 + (s % 60), T0.plusSeconds(s)));
+        mesures.enregistrerLot(lot);
+        var c = new com.medmon.persistance.Conservation(mesures,
+                new com.medmon.persistance.Conservation.Regles(java.time.Duration.ofHours(1), java.time.Duration.ZERO, 100),
+                java.time.Clock.fixed(T0.plus(java.time.Duration.ofMinutes(65)), java.time.ZoneOffset.UTC));
+
+        var bilan = c.executerUnTour();
+
+        assertEquals(10, bilan.agregatsCrees());
+        assertEquals(300, bilan.mesuresSupprimees(), "les 5 premières minutes ont plus d'une heure");
+        var t = mesures.tendance("PAT-1", FREQUENCE_CARDIAQUE, T0, T0.plus(java.time.Duration.ofHours(1)));
+        assertEquals(10, t.size());
+        assertEquals(T0, t.getFirst().minute());
+        assertEquals(60, t.getFirst().minimum());
+        assertEquals(119, t.getFirst().maximum());
+        assertEquals(60, t.getFirst().nombre());
+        assertEquals(T0.plus(java.time.Duration.ofMinutes(9)), mesures.dernierAgregat());
+    }
 
     @Test
     void initialiserSchemaEstIdempotent() {

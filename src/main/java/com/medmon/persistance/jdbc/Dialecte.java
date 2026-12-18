@@ -16,4 +16,7 @@ public interface Dialecte {
     void ecrireInstant(PreparedStatement ps, int index, Instant instant) throws SQLException;
 
     Instant lireInstant(ResultSet rs, String colonne) throws SQLException;
+
+    /** Expression SQL qui ramène la colonne d'horodatage {@code colonne} au début de sa minute (même type de stockage). */
+    String debutMinute(String colonne);
 }

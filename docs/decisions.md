@@ -35,6 +35,7 @@ pour le serveur. CPU : part des 4 cœurs utilisée par le programme du poste de 
 | D-16 | Algorithme de Nagle sur le flux SSE | activé (défaut du JDK) / désactivé (`web.tcpNoDelay`) | Latence max 45 → 14 ms à 1000 appareils ; p99 17 → 9 ms et max 55 → 25 ms à 2000 × 4 Hz ; neutre à 5000 | Désactivé | Mesuré (§3 bis) |
 | D-18 | Seuils des 5 nouveaux paramètres | — | Plage normale : fiches-ide.fr ; seuils critiques : note 3 du score NEWS2 (SpO2 ≤ 91 %, PAS ≤ 90, FR ≤ 8 ou ≥ 25, T ≤ 35 °C) | Voir `config.properties` | Sources cliniques, ADR 0013 |
 | D-19 | Fréquence des paramètres | tout à 1 Hz / fréquence propre (FC, SpO2 1 s ; FR 4 s ; PA 30 s ; T 60 s) | 1000 patients : 6 000 contre **2 300 mesures/s** (÷ 2,6), p99 2 ms dans les deux cas, CPU 8,6 contre 6,9 %, base 101 contre 39 Go/jour | Fréquence propre | Mesuré (§3 ter) |
+| D-20 | Conservation des mesures | tout garder / purge seule / brutes 24 h + résumé par minute | 1000 patients : 212 o par mesure, **42 Go/jour** sans limite ; résumé 10 min en 1,2 s, purge 500 000 lignes/s ; régime stable ≈ 90 Go (24 h brutes + 30 j de résumés) | Brutes 24 h + résumés 30 j (`conservation.*`) | Mesuré, ADR 0014 |
 | D-17 | Contrôles des mesures | aucun / horloge + plage + débit + attache patient + révocation | Aucun surcoût visible à 5000 appareils (p99 27 ms avant, 29–35 ms après, même machine) | Activés | Mesuré, ADR 0012 |
 
 ## 2. Base de données (D-01, D-04, D-05, D-06)
@@ -170,6 +171,22 @@ Chaque appareil simulé est un moniteur multiparamètre (ADR 0013). Même banc q
 Le serveur tiendrait aussi « tout à 1 Hz ». La vraie différence est ailleurs : 2,6 fois moins de lignes en base
 (195 octets par mesure, index compris : 39 Go par jour au lieu de 101 à 1000 patients), de réseau et d'événements
 envoyés aux écrans, pour une information identique (une tension ne change pas d'une seconde à l'autre).
+
+## 3 quater. Taille de la base dans le temps (D-20)
+
+Mesuré par `scripts/banc-conservation.sql` : une heure de mesures de 1000 patients au rythme réel (8,4 millions de
+lignes, 1,78 Go), puis les requêtes exactes de la conservation.
+
+| Mesure | Résultat |
+| --- | --- |
+| Poids d'une mesure brute (table + clé + index patient/type/date + BRIN) | 212 octets → ≈ 42 Go par jour |
+| Index BRIN sur l'horodatage | 40 Ko |
+| Résumer 10 minutes (60 000 résumés) | 1,2 s |
+| Supprimer 275 000 mesures par lots de 5000 | 0,55 s |
+| Poids d'un résumé par minute | 184 octets → ≈ 1,6 Go par jour |
+
+Sans conservation, le disque d'un VPS de 100 Go est plein en moins de 3 jours. Avec les valeurs par défaut
+(24 h de brutes, 30 jours de résumés), la base se stabilise vers 90 Go à 1000 patients, 9 Go à 100.
 
 ## 4. Choix argumentés (non départagés par une mesure)
 

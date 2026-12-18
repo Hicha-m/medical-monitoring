@@ -40,3 +40,20 @@ CREATE TABLE IF NOT EXISTS journal_audit (
     detail      TEXT    NULL,
     adresse     TEXT    NULL
 );
+
+-- Conservation (ADR 0014). SQLite n'a pas d'index BRIN : index B-tree classique sur l'horodatage.
+CREATE INDEX IF NOT EXISTS idx_mesure_horodatage ON mesure (horodatage);
+
+CREATE TABLE IF NOT EXISTS mesure_minute (
+    patient_id TEXT    NOT NULL,
+    type       TEXT    NOT NULL,
+    minute     INTEGER NOT NULL,
+    chambre    TEXT    NOT NULL,
+    minimum    REAL    NOT NULL,
+    maximum    REAL    NOT NULL,
+    moyenne    REAL    NOT NULL,
+    nombre     INTEGER NOT NULL,
+    PRIMARY KEY (patient_id, type, minute)
+);
+
+CREATE INDEX IF NOT EXISTS idx_mesure_minute_minute ON mesure_minute (minute);
