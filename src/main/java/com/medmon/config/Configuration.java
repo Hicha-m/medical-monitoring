@@ -196,7 +196,20 @@ public final class Configuration {
                 Duration.ofMillis(entier("alertes.delaiConfirmationCritiqueMs", 0, 0, 3_600_000)),
                 Duration.ofMillis(entier("alertes.delaiRetourMs", 0, 0, 3_600_000)),
                 marges,
-                Duration.ofMillis(entier("alertes.delaiPerteSignalMs", 0, 0, 3_600_000)));
+                Duration.ofMillis(entier("alertes.delaiPerteSignalMs", 0, 0, 3_600_000)),
+                dureesParType("alertes.delaiConfirmationMs."),
+                dureesParType("alertes.delaiPerteSignalMs."));
+    }
+
+    /** Délais optionnels par paramètre : &lt;prefixe&gt;&lt;TYPE&gt; en millisecondes. */
+    private Map<TypeParametre, Duration> dureesParType(String prefixe) {
+        Map<TypeParametre, Duration> r = new EnumMap<>(TypeParametre.class);
+        for (TypeParametre t : TypeParametre.values()) {
+            if (props.getProperty(prefixe + t.name()) != null) {
+                r.put(t, Duration.ofMillis(entier(prefixe + t.name(), 0, 3_600_000)));
+            }
+        }
+        return r;
     }
 
     // ------------------------------------------------------------------ validation globale
