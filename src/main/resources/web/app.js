@@ -256,7 +256,15 @@
     setTimeout(() => { zone.textContent = texte; }, 50);
   }
 
+  // Ids d'alertes déjà fermées : une photo /api/alertes/actives arrivée en retard ne doit pas les rouvrir.
+  const alertesFermees = new Set();
+  // Alertes reçues en SSE pendant un chargement de la photo : la photo ne doit pas les effacer.
+  let recuesPendantChargement = null;
+
   function recevoirAlerte(a, annoncerChangement) {
+    if (a.fin == null && alertesFermees.has(a.id)) return;
+    if (a.fin != null) alertesFermees.add(a.id);
+    if (recuesPendantChargement && annoncerChangement) recuesPendantChargement.add(a.id);
     const c = carte(a.chambre, a.patientId);
     if (a.type) parametre(c, a.type, a.libelle, a.unite);
     const nom = (a.libelle || a.type || 'paramètre').toLowerCase();
@@ -328,18 +336,24 @@
   }
 
   async function chargerAlertesActives() {
+    recuesPendantChargement = new Set();
     try {
       const rep = await fetch('/api/alertes/actives', { cache: 'no-store' });
       if (!rep.ok) return;
       const liste = await rep.json();
-      // Resynchronisation complète (utile après une reconnexion : des fins ont pu être manquées).
+      // Resynchronisation complète (utile après une reconnexion : des fins ont pu être manquées),
+      // sans toucher aux alertes reçues en temps réel pendant le chargement, plus récentes que la photo.
       const ids = new Set(liste.map((a) => a.id));
-      for (const id of [...alertesActives.keys()]) if (!ids.has(id)) alertesActives.delete(id);
+      for (const id of [...alertesActives.keys()]) {
+        if (!ids.has(id) && !recuesPendantChargement.has(id)) alertesActives.delete(id);
+      }
       for (const a of liste) recevoirAlerte(a, false);
       for (const c of chambres.values()) majEtatCarte(c);
       majBandeau();
     } catch (e) {
       console.warn('alertes actives indisponibles', e);
+    } finally {
+      recuesPendantChargement = null;
     }
   }
 

@@ -90,6 +90,26 @@ public final class MoteurAlertes {
         return avecId;
     }
 
+    /**
+     * Recharge les alertes restées actives en base (au démarrage), pour que le moteur
+     * les ferme normalement quand le paramètre revient dans la plage.
+     * S'il y en a plusieurs pour un même patient et un même paramètre, seule la plus récente est gardée.
+     *
+     * @return les alertes en trop (doublons plus anciens), à fermer par l'appelant
+     */
+    public List<Alerte> restaurer(List<Alerte> activesEnBase) {
+        List<Alerte> enTrop = new java.util.ArrayList<>();
+        for (Alerte a : activesEnBase) {
+            if (!a.estActive() || a.id() == null) continue;
+            alertesActives.merge(new Cle(a.patientId(), a.type()), a, (deja, nouvelle) -> {
+                boolean nouvellePlusRecente = nouvelle.debut().isAfter(deja.debut());
+                enTrop.add(nouvellePlusRecente ? deja : nouvelle);
+                return nouvellePlusRecente ? nouvelle : deja;
+            });
+        }
+        return enTrop;
+    }
+
     /** Instantané des alertes actuellement actives (pour affichage ou tests). */
     public List<Alerte> alertesActives() {
         return List.copyOf(alertesActives.values());

@@ -151,7 +151,13 @@ class ServeurReceptionTest {
             attendre(() -> serveur.connexionsActives() == 1, "connexion non comptée");
             serveur.close();
             assertEquals(0, serveur.connexionsActives());
-            assertEquals(-1, s.getInputStream().read(), "la connexion doit être fermée par le serveur");
+            // Fin de flux, ou alerte TLS si le serveur a fermé avant la fin de sa poignée de main (TLS 1.3) :
+            // dans les deux cas la connexion est bien fermée par le serveur.
+            try {
+                assertEquals(-1, s.getInputStream().read(), "la connexion doit être fermée par le serveur");
+            } catch (javax.net.ssl.SSLException fermeeEnCoursDeNegociation) {
+                // attendu sous forte charge
+            }
         }
     }
 
