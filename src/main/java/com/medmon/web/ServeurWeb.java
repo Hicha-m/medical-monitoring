@@ -77,6 +77,8 @@ public final class ServeurWeb implements AutoCloseable {
     private static final java.util.Set<String> FICHIERS_PUBLICS = java.util.Set.of(
             "/connexion.html", "/connexion.css", "/connexion.js", "/favicon.svg");
     private static final int TAILLE_MAX_FORMULAIRE = 4096;
+    /** Seuils courants, fournis par le moteur d'alertes (vide tant qu'aucun n'est branché). */
+    private volatile java.util.function.Supplier<Map<TypeParametre, com.medmon.modele.Seuil>> seuils = Map::of;
 
     public ServeurWeb(int port, SSLContext contexte, MesureRepository mesures, AlerteRepository alertes) {
         this(port, contexte, mesures, alertes, new DiffuseurSse());
@@ -109,6 +111,8 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/connexion", publique(this::connexion));
         serveur.createContext("/api/deconnexion", publique(this::deconnexion));
         serveur.createContext("/api/session", protege(this::session));
+        serveur.createContext("/api/alertes/recentes", protege(this::alertesRecentes));
+        serveur.createContext("/api/seuils", protege(this::seuilsCourants));
         serveur.createContext("/", protege(this::statique));
     }
 
@@ -123,6 +127,11 @@ public final class ServeurWeb implements AutoCloseable {
     /** Source du JSON renvoyé par /api/sante (compteurs de fonctionnement, pour la supervision et les bancs). */
     public void definirEtatSante(java.util.function.Supplier<String> source) {
         this.etatSante = Objects.requireNonNull(source, "source");
+    }
+
+    /** Branche la source des seuils affichés par le tableau de bord (ex. {@code moteur::seuils}). */
+    public void definirSeuils(java.util.function.Supplier<Map<TypeParametre, com.medmon.modele.Seuil>> source) {
+        this.seuils = Objects.requireNonNull(source, "source");
     }
 
     /** Diffuseur SSE à brancher sur le pipeline de traitement. */
@@ -192,6 +201,28 @@ public final class ServeurWeb implements AutoCloseable {
     private void sante(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
         repondreJson(ex, 200, etatSante.get());
+    }
+
+    private void alertesRecentes(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        Map<String, String> p = parametres(ex.getRequestURI().getRawQuery());
+        int heures;
+        try {
+            heures = Integer.parseInt(p.getOrDefault("heures", "24"));
+        } catch (NumberFormatException e) {
+            repondreJson(ex, 400, Json.erreur("'heures' doit être un entier"));
+            return;
+        }
+        if (heures < 1 || heures > 168) {
+            repondreJson(ex, 400, Json.erreur("'heures' doit être entre 1 et 168"));
+            return;
+        }
+        repondreJson(ex, 200, Json.alertes(alertes.recentes(Instant.now().minus(Duration.ofHours(heures)))));
+    }
+
+    private void seuilsCourants(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        repondreJson(ex, 200, Json.seuils(seuils.get()));
     }
 
     private void historique(HttpExchange ex) throws IOException {
