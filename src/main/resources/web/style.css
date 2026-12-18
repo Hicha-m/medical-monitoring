@@ -203,6 +203,8 @@ main { padding: 22px 28px 40px; outline: none; }
   background: var(--panneau); border: 1px solid var(--filet); border-radius: var(--rayon);
   padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 10px;
   transition: border-color 0.2s ease, transform 0.15s ease, background 0.2s ease;
+  /* Cartes hors écran ni mises en page ni peintes : indispensable au-delà de quelques centaines de patients. */
+  content-visibility: auto; contain-intrinsic-size: auto 170px;
 }
 .carte:hover { border-color: var(--filet-fort); background: var(--panneau-2); }
 .carte:active { transform: scale(0.995); }
