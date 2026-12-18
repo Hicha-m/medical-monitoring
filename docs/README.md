@@ -10,6 +10,7 @@ Le fil suit la demande du professeur : **analyse, puis conception, puis choix ju
 | [protocole.md](protocole.md) | Format des messages appareil → serveur |
 | [adr/](adr/README.md) | Décisions d'architecture (ADR) : contexte, options, choix, conséquences |
 | [decisions.md](decisions.md) | Tableau de décision chiffré (bancs de performance), référencé par les ADR |
+| [securite-menaces.md](securite-menaces.md) | Fiche des menaces (STRIDE) : chaque attaque, sa parade, le test qui la prouve, ce qui reste ouvert |
 | [bancs/](bancs/) | Protocole et résultats de chaque test de performance, itération par itération |
 
 Les schémas sont écrits en [Mermaid](https://mermaid.js.org/) : GitHub les affiche directement.
