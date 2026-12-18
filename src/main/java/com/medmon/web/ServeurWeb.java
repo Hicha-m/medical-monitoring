@@ -71,8 +71,14 @@ public final class ServeurWeb implements AutoCloseable {
     private final AlerteRepository alertes;
     private volatile boolean demarre;
     private volatile Authentification authentification;
+    /** Acquittements et journal d'audit (null : acquittement serveur indisponible, ex. tests). */
+    private volatile com.medmon.persistance.TraceRepository traces;
 
-    static final String COOKIE_SESSION = "medmon_session";
+    /**
+     * Préfixe {@code __Host-} : le navigateur n'accepte ce cookie que s'il est Secure, posé par ce même hôte,
+     * pour Path=/ et sans Domain. Un sous-domaine ou une page HTTP ne peut ni le lire ni l'écraser.
+     */
+    static final String COOKIE_SESSION = "__Host-medmon_session";
     /** Fichiers servis sans connexion : la page de connexion et ce dont elle a besoin. */
     private static final java.util.Set<String> FICHIERS_PUBLICS = java.util.Set.of(
             "/connexion.html", "/connexion.css", "/connexion.js", "/favicon.svg");
@@ -113,6 +119,9 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/session", protege(this::session));
         serveur.createContext("/api/alertes/recentes", protege(this::alertesRecentes));
         serveur.createContext("/api/seuils", protege(this::seuilsCourants));
+        serveur.createContext("/api/alertes/acquitter", protege(this::acquitter));
+        serveur.createContext("/api/acquittements", protege(this::acquittements));
+        serveur.createContext("/api/audit", protege(this::journalAudit));
         serveur.createContext("/", protege(this::statique));
     }
 
@@ -132,6 +141,11 @@ public final class ServeurWeb implements AutoCloseable {
     /** Branche la source des seuils affichés par le tableau de bord (ex. {@code moteur::seuils}). */
     public void definirSeuils(java.util.function.Supplier<Map<TypeParametre, com.medmon.modele.Seuil>> source) {
         this.seuils = Objects.requireNonNull(source, "source");
+    }
+
+    /** Branche les acquittements partagés et le journal d'audit (à appeler avant {@link #demarrer()}). */
+    public void definirTraces(com.medmon.persistance.TraceRepository traces) {
+        this.traces = Objects.requireNonNull(traces, "traces");
     }
 
     /** Diffuseur SSE à brancher sur le pipeline de traitement. */
@@ -284,6 +298,79 @@ public final class ServeurWeb implements AutoCloseable {
         envoyer(ex, 200, contenu);
     }
 
+    // ---------------------------------------------------------------- acquittement et audit
+
+    /**
+     * POST /api/alertes/acquitter (id=...) : le soignant connecté prend l'alerte en compte. Enregistré en base,
+     * noté au journal d'audit et diffusé à tous les écrans. Exige l'en-tête {@code X-Medmon-Action} : un autre
+     * site ne peut pas l'envoyer sans requête préalable CORS (refusée), en plus du cookie SameSite=Strict.
+     */
+    private void acquitter(HttpExchange ex) throws IOException {
+        if (!ex.getRequestMethod().equals("POST")) {
+            ex.getResponseHeaders().set("Allow", "POST");
+            repondreTexte(ex, 405, "méthode non autorisée");
+            return;
+        }
+        if (!origineAutorisee(ex) || ex.getRequestHeaders().getFirst("X-Medmon-Action") == null) {
+            repondreJson(ex, 403, Json.erreur("requête refusée"));
+            return;
+        }
+        var t = traces;
+        if (t == null) {
+            repondreJson(ex, 503, Json.erreur("acquittement indisponible"));
+            return;
+        }
+        byte[] corps = ex.getRequestBody().readNBytes(TAILLE_MAX_FORMULAIRE + 1);
+        long id;
+        try {
+            id = Long.parseLong(parametres(new String(corps, StandardCharsets.UTF_8)).getOrDefault("id", ""));
+        } catch (NumberFormatException e) {
+            repondreJson(ex, 400, Json.erreur("'id' doit être un entier"));
+            return;
+        }
+        String qui = utilisateur(ex);
+        Instant maintenant = Instant.now();
+        if (!t.acquitter(id, qui, maintenant)) {
+            repondreJson(ex, 409, Json.erreur("alerte inconnue, terminée ou déjà acquittée"));
+            return;
+        }
+        var acquittement = new com.medmon.modele.Acquittement(id, qui, maintenant);
+        noterAudit(ex, qui, "ACQUITTEMENT", "alerte " + id);
+        diffuseur.publierAcquittement(acquittement);
+        repondreJson(ex, 200, Json.acquittement(acquittement));
+    }
+
+    private void acquittements(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        var t = traces;
+        repondreJson(ex, 200, t == null ? "[]"
+                : Json.tableau(java.util.List.copyOf(t.acquittementsActifs().values()), Json::acquittement));
+    }
+
+    private void journalAudit(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        var t = traces;
+        repondreJson(ex, 200, t == null ? "[]" : Json.tableau(t.audit(200), Json::audit));
+    }
+
+    /** Identifiant du soignant connecté, ou « poste » si la connexion n'est pas exigée. */
+    private String utilisateur(HttpExchange ex) {
+        Authentification auth = authentification;
+        return auth == null ? "poste" : auth.session(jetonSession(ex)).orElse("inconnu");
+    }
+
+    /** Journal d'audit : une panne de la base ne doit pas empêcher l'action elle-même. */
+    private void noterAudit(HttpExchange ex, String qui, String action, String detail) {
+        var t = traces;
+        if (t == null) return;
+        try {
+            t.noter(new com.medmon.modele.EntreeAudit(Instant.now(), qui, action, detail,
+                    ex.getRemoteAddress().getAddress().getHostAddress()));
+        } catch (RuntimeException e) {
+            LOG.log(Level.SEVERE, "journal d'audit indisponible : " + action + " " + detail + " par " + qui, e);
+        }
+    }
+
     // ---------------------------------------------------------------- connexion des soignants
 
     /** POST /api/connexion (formulaire identifiant + motdepasse) : ouvre une session et redirige vers /. */
@@ -309,20 +396,28 @@ public final class ServeurWeb implements AutoCloseable {
         }
         Map<String, String> f = parametres(new String(corps, StandardCharsets.UTF_8));
         Authentification.Resultat r = auth.connecter(f.getOrDefault("identifiant", "").strip(),
-                f.getOrDefault("motdepasse", "").toCharArray());
+                f.getOrDefault("motdepasse", "").toCharArray(), ex.getRemoteAddress().getAddress().getHostAddress());
         switch (r) {
             case Authentification.Resultat.Reussie(String jeton) -> {
                 ex.getResponseHeaders().add("Set-Cookie", COOKIE_SESSION + "=" + jeton + "; Path=/; Max-Age="
                         + auth.dureeSession().toSeconds() + "; Secure; HttpOnly; SameSite=Strict");
-                LOG.info(() -> "connexion de « " + f.get("identifiant") + " »");
+                String qui = com.medmon.securite.PourJournal.nettoyer(f.get("identifiant"));
+                LOG.info(() -> "connexion de « " + qui + " »");
+                noterAudit(ex, qui, "CONNEXION", null);
                 rediriger(ex, "/");
             }
             case Authentification.Resultat.Refusee() -> {
-                LOG.warning(() -> "connexion refusée pour « " + f.get("identifiant") + " » depuis "
+                String qui = com.medmon.securite.PourJournal.nettoyer(f.get("identifiant"));
+                LOG.warning(() -> "connexion refusée pour « " + qui + " » depuis "
                         + ex.getRemoteAddress().getAddress().getHostAddress());
+                noterAudit(ex, qui, "CONNEXION_REFUSEE", "identifiants invalides");
                 rediriger(ex, "/connexion.html?erreur=identifiants");
             }
-            case Authentification.Resultat.Bloquee(var reste) -> rediriger(ex, "/connexion.html?erreur=bloque");
+            case Authentification.Resultat.Bloquee(var reste) -> {
+                noterAudit(ex, com.medmon.securite.PourJournal.nettoyer(f.get("identifiant")), "CONNEXION_REFUSEE",
+                        "compte bloqué après trop d'échecs");
+                rediriger(ex, "/connexion.html?erreur=bloque");
+            }
         }
     }
 
@@ -334,7 +429,11 @@ public final class ServeurWeb implements AutoCloseable {
             return;
         }
         Authentification auth = authentification;
-        if (auth != null) auth.deconnecter(jetonSession(ex));
+        if (auth != null) {
+            String qui = auth.session(jetonSession(ex)).orElse(null);
+            auth.deconnecter(jetonSession(ex));
+            if (qui != null) noterAudit(ex, qui, "DECONNEXION", null);
+        }
         ex.getResponseHeaders().add("Set-Cookie", COOKIE_SESSION + "=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict");
         rediriger(ex, "/connexion.html");
     }
@@ -409,6 +508,9 @@ public final class ServeurWeb implements AutoCloseable {
                 h.set("Strict-Transport-Security", "max-age=31536000");   // HTTPS seulement, même plus tard
                 h.set("X-Frame-Options", "DENY");                         // pas d'inclusion dans une autre page
                 h.set("Referrer-Policy", "no-referrer");
+                h.set("Cross-Origin-Opener-Policy", "same-origin");
+                h.set("Cross-Origin-Resource-Policy", "same-origin");
+                h.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
                 t.traiter(ex);
             } catch (IOException e) {
                 LOG.log(Level.FINE, "échange interrompu : " + ex.getRequestURI(), e);

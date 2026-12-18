@@ -81,6 +81,11 @@ public final class DiffuseurSse implements DiffuseurEvenements, AutoCloseable {
         diffuser(evenement("alerte", Json.alerte(alerte)));
     }
 
+    /** Un soignant a pris une alerte en compte : tous les écrans l'affichent aussitôt. */
+    public void publierAcquittement(com.medmon.modele.Acquittement a) {
+        diffuser(evenement("acquittement", Json.acquittement(a)));
+    }
+
     void envoyerPing() {
         diffuser(PING);
     }

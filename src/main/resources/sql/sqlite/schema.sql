@@ -27,3 +27,16 @@ CREATE TABLE IF NOT EXISTS alerte (
 );
 
 CREATE INDEX IF NOT EXISTS idx_alerte_active ON alerte (debut) WHERE fin IS NULL;
+
+-- Acquittement (les ALTER déjà appliqués sont ignorés au démarrage).
+ALTER TABLE alerte ADD COLUMN acquittee_par TEXT NULL;
+ALTER TABLE alerte ADD COLUMN acquittee_a INTEGER NULL;
+
+CREATE TABLE IF NOT EXISTS journal_audit (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    horodatage  INTEGER NOT NULL,
+    utilisateur TEXT    NULL,
+    action      TEXT    NOT NULL,
+    detail      TEXT    NULL,
+    adresse     TEXT    NULL
+);

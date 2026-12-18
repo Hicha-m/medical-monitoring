@@ -73,6 +73,26 @@ class AuthentificationTest {
     }
 
     @Test
+    void pulverisationDepuisUneAdresseBloqueeQuelQueSoitLIdentifiant() {
+        for (int i = 0; i < Authentification.ECHECS_MAX_PAR_ADRESSE; i++) {
+            auth.connecter("inconnu-" + i, "faux".toCharArray(), "10.0.0.66");   // 1 essai par identifiant
+        }
+        assertInstanceOf(Authentification.Resultat.Bloquee.class,
+                auth.connecter("infirmier", "bon-mot-de-passe".toCharArray(), "10.0.0.66"));
+        assertInstanceOf(Authentification.Resultat.Reussie.class,
+                auth.connecter("infirmier", "bon-mot-de-passe".toCharArray(), "10.0.0.7"), "les autres postes passent");
+    }
+
+    @Test
+    void identifiantsInventesEnMasseNEpuisentPasLaMemoire() {
+        for (int i = 0; i < Authentification.ECHECS_SUIVIS_MAX + 500; i++) {
+            auth.connecter("x" + i, "faux".toCharArray());
+        }
+        assertInstanceOf(Authentification.Resultat.Reussie.class,
+                auth.connecter("infirmier", "bon-mot-de-passe".toCharArray()));
+    }
+
+    @Test
     void fichierDesComptes(@TempDir Path dossier) throws Exception {
         Path f = dossier.resolve("config/comptes.properties");
         String mdp = Authentification.creerCompteSiAbsent(f, "infirmier").orElseThrow();

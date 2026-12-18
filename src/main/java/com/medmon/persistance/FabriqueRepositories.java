@@ -12,6 +12,9 @@ public interface FabriqueRepositories extends AutoCloseable {
 
     AlerteRepository alertes();
 
+    /** Acquittements et journal d'audit. */
+    TraceRepository traces();
+
     @Override
     void close();
 }

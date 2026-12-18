@@ -31,3 +31,17 @@ ALTER TABLE alerte ADD COLUMN IF NOT EXISTS gravite TEXT NOT NULL DEFAULT 'AVERT
 
 -- Index partiel : actives() ne lit que les alertes non fermées
 CREATE INDEX IF NOT EXISTS idx_alerte_active ON alerte (debut) WHERE fin IS NULL;
+
+-- Acquittement : quel soignant a pris l'alerte en compte, et quand (partagé par tous les écrans).
+ALTER TABLE alerte ADD COLUMN IF NOT EXISTS acquittee_par TEXT NULL;
+ALTER TABLE alerte ADD COLUMN IF NOT EXISTS acquittee_a TIMESTAMPTZ NULL;
+
+-- Journal d'audit (ajout seulement) : connexions, refus, acquittements. Traçabilité des accès.
+CREATE TABLE IF NOT EXISTS journal_audit (
+    id          BIGSERIAL   PRIMARY KEY,
+    horodatage  TIMESTAMPTZ NOT NULL,
+    utilisateur TEXT        NULL,
+    action      TEXT        NOT NULL,
+    detail      TEXT        NULL,
+    adresse     TEXT        NULL
+);

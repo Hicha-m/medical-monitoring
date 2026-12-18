@@ -20,12 +20,14 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
     private final Dialecte dialecte;
     private final JdbcMesureRepository mesures;
     private final JdbcAlerteRepository alertes;
+    private final JdbcTraceRepository traces;
 
     protected FabriqueJdbc(PoolConnexions pool, Dialecte dialecte) {
         this.pool = pool;
         this.dialecte = dialecte;
         this.mesures = new JdbcMesureRepository(pool, dialecte);
         this.alertes = new JdbcAlerteRepository(pool, dialecte);
+        this.traces = new JdbcTraceRepository(pool, dialecte);
     }
 
     /** Exécute le script de schéma, instruction par instruction (idempotent : CREATE ... IF NOT EXISTS). */
@@ -34,7 +36,16 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
         String script = lireScript(dialecte.scriptSchema());
         pool.avecConnexion("initialiser le schéma", c -> {
             try (Statement st = c.createStatement()) {
-                for (String instruction : instructions(script)) st.execute(instruction);
+                for (String instruction : instructions(script)) {
+                    try {
+                        st.execute(instruction);
+                    } catch (java.sql.SQLException e) {
+                        // Migration d'une base existante : SQLite n'a pas « ADD COLUMN IF NOT EXISTS ».
+                        boolean dejaFaite = instruction.startsWith("ALTER TABLE")
+                                && String.valueOf(e.getMessage()).toLowerCase(java.util.Locale.ROOT).contains("duplicate column");
+                        if (!dejaFaite) throw e;
+                    }
+                }
             }
             return null;
         });
@@ -71,6 +82,9 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
 
     @Override
     public AlerteRepository alertes() { return alertes; }
+
+    @Override
+    public com.medmon.persistance.TraceRepository traces() { return traces; }
 
     @Override
     public void close() { pool.close(); }

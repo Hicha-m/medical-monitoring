@@ -111,6 +111,16 @@ public final class Json {
         return sb.append('}').toString();
     }
 
+    public static String acquittement(com.medmon.modele.Acquittement a) {
+        return "{\"alerteId\":" + a.alerteId() + ",\"par\":" + texte(a.par()) + ",\"a\":" + instant(a.a()) + "}";
+    }
+
+    public static String audit(com.medmon.modele.EntreeAudit e) {
+        return "{\"horodatage\":" + instant(e.horodatage()) + ",\"utilisateur\":" + texte(e.utilisateur())
+                + ",\"action\":" + texte(e.action()) + ",\"detail\":" + texte(e.detail())
+                + ",\"adresse\":" + texte(e.adresse()) + "}";
+    }
+
     public static String erreur(String message) {
         return "{\"erreur\":" + texte(message) + "}";
     }
