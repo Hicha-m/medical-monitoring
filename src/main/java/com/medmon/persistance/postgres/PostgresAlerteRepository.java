@@ -1,0 +1,97 @@
+package com.medmon.persistance.postgres;
+
+import com.medmon.modele.Alerte;
+import com.medmon.modele.NiveauAlerte;
+import com.medmon.modele.TypeParametre;
+import com.medmon.persistance.AlerteRepository;
+import com.medmon.persistance.PersistanceException;
+
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/** Alertes stockées dans la table {@code alerte}. Thread-safe. */
+final class PostgresAlerteRepository implements AlerteRepository {
+    private static final String INSERER = """
+            INSERT INTO alerte (patient_id, chambre, type, niveau, valeur_declenchement, debut, fin)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            RETURNING id""";
+
+    private static final String FERMER = "UPDATE alerte SET fin = ? WHERE id = ?";
+
+    private static final String ACTIVES = """
+            SELECT id, patient_id, chambre, type, niveau, valeur_declenchement, debut, fin
+            FROM alerte
+            WHERE fin IS NULL
+            ORDER BY debut, id""";
+
+    private final PoolConnexions pool;
+
+    PostgresAlerteRepository(PoolConnexions pool) { this.pool = pool; }
+
+    @Override
+    public Alerte ouvrir(Alerte a) {
+        Objects.requireNonNull(a, "alerte");
+        if (a.id() != null) throw new IllegalArgumentException("alerte déjà enregistrée (id=" + a.id() + ")");
+        Objects.requireNonNull(a.patientId(), "patientId");
+        Objects.requireNonNull(a.chambre(), "chambre");
+        Objects.requireNonNull(a.type(), "type");
+        Objects.requireNonNull(a.niveau(), "niveau");
+        Objects.requireNonNull(a.debut(), "debut");
+        long id = pool.avecConnexion("ouvrir une alerte", c -> {
+            try (PreparedStatement ps = c.prepareStatement(INSERER)) {
+                ps.setString(1, a.patientId());
+                ps.setString(2, a.chambre());
+                ps.setString(3, a.type().name());
+                ps.setString(4, a.niveau().name());
+                ps.setDouble(5, a.valeurDeclenchement());
+                Horodatages.ecrire(ps, 6, a.debut());
+                Horodatages.ecrire(ps, 7, a.fin());
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    return rs.getLong(1);
+                }
+            }
+        });
+        return a.avecId(id);
+    }
+
+    @Override
+    public void fermer(Alerte a) {
+        Objects.requireNonNull(a, "alerte");
+        if (a.id() == null) throw new IllegalArgumentException("alerte sans id : elle n'a pas été ouverte");
+        if (a.fin() == null) throw new IllegalArgumentException("alerte sans instant de fin (id=" + a.id() + ")");
+        int lignes = pool.avecConnexion("fermer une alerte", c -> {
+            try (PreparedStatement ps = c.prepareStatement(FERMER)) {
+                Horodatages.ecrire(ps, 1, a.fin());
+                ps.setLong(2, a.id());
+                return ps.executeUpdate();
+            }
+        });
+        if (lignes == 0) throw new PersistanceException("alerte inconnue : id=" + a.id());
+    }
+
+    @Override
+    public List<Alerte> actives() {
+        return pool.avecConnexion("lire les alertes actives", c -> {
+            try (PreparedStatement ps = c.prepareStatement(ACTIVES);
+                 ResultSet rs = ps.executeQuery()) {
+                List<Alerte> resultat = new ArrayList<>();
+                while (rs.next()) {
+                    resultat.add(new Alerte(
+                            rs.getLong("id"),
+                            rs.getString("patient_id"),
+                            rs.getString("chambre"),
+                            TypeParametre.valueOf(rs.getString("type")),
+                            NiveauAlerte.valueOf(rs.getString("niveau")),
+                            rs.getDouble("valeur_declenchement"),
+                            Horodatages.lire(rs, "debut"),
+                            Horodatages.lire(rs, "fin")));
+                }
+                return resultat;
+            }
+        });
+    }
+}
