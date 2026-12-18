@@ -64,6 +64,7 @@ public final class PosteSurveillance implements AutoCloseable {
         for (Alerte doublon : moteur.restaurer(repositories.alertes().actives())) {
             repositories.alertes().fermer(doublon.fermee(Instant.now()));
         }
+        web.definirSeuils(moteur::seuils);
         pipeline = new PipelineTraitement(moteur, ecritureMesures, repositories.alertes(), diffuseur);
 
         reception = new ServeurReception(config.entier("reception.port", 0, 65535), tls, pipeline,

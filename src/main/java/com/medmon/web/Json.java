@@ -96,6 +96,21 @@ public final class Json {
     }
 
     /** Petit objet d'erreur pour les réponses 4xx. */
+    /** Seuils sous forme d'objet : {"FREQUENCE_CARDIAQUE":{"min":60,"max":100,"libelle":...,"unite":...}}. */
+    public static String seuils(java.util.Map<com.medmon.modele.TypeParametre, com.medmon.modele.Seuil> seuils) {
+        StringBuilder sb = new StringBuilder("{");
+        boolean premier = true;
+        for (var s : seuils.values()) {
+            if (!premier) sb.append(',');
+            premier = false;
+            sb.append(texte(s.type().name())).append(":{\"min\":").append(nombre(s.min()))
+              .append(",\"max\":").append(nombre(s.max()))
+              .append(",\"libelle\":").append(texte(s.type().libelle()))
+              .append(",\"unite\":").append(texte(s.type().unite())).append('}');
+        }
+        return sb.append('}').toString();
+    }
+
     public static String erreur(String message) {
         return "{\"erreur\":" + texte(message) + "}";
     }
