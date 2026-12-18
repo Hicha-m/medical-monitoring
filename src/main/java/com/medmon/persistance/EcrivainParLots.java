@@ -121,10 +121,9 @@ public final class EcrivainParLots implements MesureRepository, AutoCloseable {
             file.drainTo(lot, tailleLot - lot.size());
             if (lot.size() >= tailleLot) break;
             long reste = limite - System.nanoTime();
-            if (reste <= 0) break;
-            Mesure m = file.poll(reste, TimeUnit.NANOSECONDS);
-            if (m == null) break;
-            lot.add(m);
+            if (reste <= 0 || arret) break;   // à l'arrêt, on écrit tout de suite ce qu'on a
+            Mesure m = file.poll(Math.min(reste, TimeUnit.MILLISECONDS.toNanos(50)), TimeUnit.NANOSECONDS);
+            if (m != null) lot.add(m);
         }
     }
 

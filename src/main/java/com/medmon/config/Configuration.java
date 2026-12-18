@@ -222,7 +222,7 @@ public final class Configuration {
         verifier(erreurs, () -> entier("db.lots.taille", 1, 100_000));
         verifier(erreurs, () -> entier("db.lots.delaiMaxMs", 1, 60_000));
         verifier(erreurs, () -> entier("db.lots.capaciteFile", 1, 10_000_000));
-        verifier(erreurs, () -> entier("sse.capaciteFileClient", 1, 1_000_000));
+        verifier(erreurs, () -> entier("sse.capaciteFileClient", 0, 1_000_000)); // 0 = synchrone (comparaison D-07)
         verifier(erreurs, () -> entier("sse.pingSecondes", 1, 3600));
         verifier(erreurs, () -> entier("sse.clientsMax", 1, 10_000));
         verifier(erreurs, this::seuils);
