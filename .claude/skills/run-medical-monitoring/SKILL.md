@@ -28,7 +28,9 @@ su postgres -c "psql -c \"CREATE USER medmon PASSWORD 'medmon';\" -c 'CREATE DAT
 ```bash
 D=.claude/skills/run-medical-monitoring/driver.mjs
 node $D up                      # certificat + mvn package si absents, app + 6 appareils simulés en arrière-plan
-node $D inject 199 160 6        # appareil de test chambre 199 : 160 bpm chaque seconde pendant 6 s → alerte HAUTE
+node $D inject 199 160 6        # appareil de test APP-199 (certificat créé au besoin) : 160 bpm → alerte HAUTE critique après 3 s
+node $D ack 199                 # acquitte les alertes de la chambre (enregistré, audité, diffusé)
+node $D audit                   # journal d'audit
 node $D alerts                  # GET /api/alertes/actives
 node $D raw "MESURE|v1|cassé"   # ligne invalide : doit être rejetée sans couper le serveur
 node $D ss target/run/ensemble.png              # vue d'ensemble
@@ -64,7 +66,13 @@ Il vide les tables au départ.
 terminal, `... com.medmon.simulateur.Simulateur`, et ouvrir https://localhost:8443/ en acceptant le certificat.
 Inutile sans écran : préférer le driver.
 
+`up` crée le compte soignant « driver » (mot de passe dans `target/run/compte.txt`) ; `ss`, `alerts` et `ack`
+se connectent avec lui, `ss` par le vrai formulaire de connexion.
+
 ## Pièges
+
+- **Un appareil reste attaché au premier patient annoncé** (`reception.verrouillerPatient`) : réutiliser `inject 199`
+  pour un autre patient est refusé. `reset` vide la base mais pas la mémoire du serveur : faire `down` puis `up`.
 
 - **Les branches divergent.** `claude/mvp` (nouveau design, `e2e/`, `/api/seuils`) et
   `claude/project-thread-np2g43` (alertes fiables, `/api/sante`, niveau `SIGNAL_PERDU`) partent de commits différents.

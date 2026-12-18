@@ -28,4 +28,4 @@ envoyer de fausses mesures pour n'importe quel patient. Et le tableau de bord é
 - Chaque nouvel appareil doit recevoir un certificat. Pour les bancs à 1000 appareils, un certificat commun avec
   `reception.verifierIdentiteAppareil=false`.
 - Les sessions sont en mémoire : un redémarrage du poste oblige à se reconnecter.
-- Pas encore de rôles (infirmier, médecin, administrateur) ni de journal d'audit des consultations.
+- Pas encore de rôles (infirmier, médecin, administrateur). Journal d'audit et durcissement : ADR 0012.

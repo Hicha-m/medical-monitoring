@@ -32,6 +32,8 @@ pour le serveur. CPU : part des 4 cœurs utilisée par le programme du poste de 
 | D-13 | Socle logiciel | Java sans framework / Spring Boot | Démarrage 0,64 s, 105 Mo de RAM au repos, 1,5 Mo de dépendances (pilote PostgreSQL), 4000 lignes | Java sans framework | Consigne du professeur, chiffres à l'appui |
 | D-14 | Temps réel vers la page | SSE / WebSocket / interrogation périodique | SSE : p99 7 ms à 5000 mesures/s | SSE | Argumenté (§4) |
 | D-15 | Interface | HTML + JS / Swing | — | HTML + JS | Décidé avec l'équipe (§4) |
+| D-16 | Algorithme de Nagle sur le flux SSE | activé (défaut du JDK) / désactivé (`web.tcpNoDelay`) | Latence max 45 → 14 ms à 1000 appareils ; p99 17 → 9 ms et max 55 → 25 ms à 2000 × 4 Hz ; neutre à 5000 | Désactivé | Mesuré (§3 bis) |
+| D-17 | Contrôles des mesures | aucun / horloge + plage + débit + attache patient + révocation | Aucun surcoût visible à 5000 appareils (p99 27 ms avant, 29–35 ms après, même machine) | Activés | Mesuré, ADR 0012 |
 
 ## 2. Base de données (D-01, D-04, D-05, D-06)
 
@@ -126,6 +128,30 @@ toute façon que 0,6 % d'un cœur. On garde **une ligne par mesure** :
 - une alerte doit partir tout de suite. Avec un message groupé, la mesure la plus rapide attend les autres ;
 - le serveur tient déjà 5000 messages/s pour 9 % du CPU : le gain ne change rien à la capacité.
 Si un jour le réseau devient le goulot (liaison radio lente, par exemple), le format groupé est prêt et mesuré.
+
+## 3 bis. Les données arrivent-elles le plus vite possible ? (D-16)
+
+Dans tous les essais du §3, la latence **maximale** restait entre 30 et 60 ms alors que la médiane était de 0 à 1 ms.
+Une valeur proche de 40 ms est la signature de l'algorithme de Nagle combiné à l'accusé de réception différé :
+le serveur HTTP du JDK garde un petit événement SSE tant que le précédent n'est pas acquitté, et le navigateur
+retarde cet accusé jusqu'à 40 ms. Essai A/B, même machine (4 cœurs), 20 s après 8 s de chauffe :
+
+| Essai | Mesures/s | Nagle activé p50 / p99 / max | Nagle désactivé p50 / p99 / max |
+| --- | --- | --- | --- |
+| 100 × 1 Hz | 100 | 1 / 3 / 5 ms | 1 / 3 / 5 ms |
+| 1000 × 1 Hz | 1000 | 1 / 5 / **45 ms** | 1 / 4 / **14 ms** |
+| 2000 × 4 Hz | 8000 | 1 / **17** / **55 ms** | 1 / **9** / **25 ms** |
+| 5000 × 1 Hz (40 s après 15 s) | 5000 | 2 / 29 / 81 ms | 2 / 35 / 66 ms |
+
+À 5000 appareils, les paquets se regroupent d'eux-mêmes et la limite vient du CPU de cette machine, plus lente que
+celle du §3 (p99 27 ms avec le code d'avant ce tour, même machine). Les deux lignes « 5000 » à 8 s de chauffe du CSV
+ne sont pas à retenir : 5000 négociations TLS n'étaient pas terminées au début de la mesure.
+
+Le reste du trajet : l'appareil envoie dès la mesure prise (Nagle désactivé aussi côté appareil), le pipeline
+diffuse **avant** d'évaluer les alertes et d'écrire en base, et le navigateur affiche le chiffre à l'arrivée de
+l'événement. Seule la courbe a un intervalle de retard, voulu pour la fluidité ([fluidite-affichage.md](fluidite-affichage.md)).
+Les délais de confirmation des alertes (3 s critique, 10 s sinon) sont un choix clinique contre les fausses alertes,
+pas une lenteur du transport.
 
 ## 4. Choix argumentés (non départagés par une mesure)
 
