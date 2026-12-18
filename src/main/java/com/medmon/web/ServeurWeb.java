@@ -106,23 +106,9 @@ public final class ServeurWeb implements AutoCloseable {
         executeur.shutdownNow();
     }
 
-    /**
-     * Charge un SSLContext serveur depuis un keystore PKCS12.
-     * (Utilitaire local, à remplacer par la classe TLS commune quand elle existera.)
-     */
+    /** Charge un SSLContext serveur depuis un keystore PKCS12 (délègue à {@link com.medmon.reception.ContexteTls}). */
     public static SSLContext chargerContexteSsl(Path keystore, char[] motDePasse) {
-        try (InputStream in = Files.newInputStream(keystore)) {
-            KeyStore ks = KeyStore.getInstance("PKCS12");
-            ks.load(in, motDePasse);
-            KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
-            kmf.init(ks, motDePasse);
-            SSLContext ctx = SSLContext.getInstance("TLS");
-            ctx.init(kmf.getKeyManagers(), null, null);
-            return ctx;
-        } catch (IOException | GeneralSecurityException e) {
-            throw new IllegalStateException("keystore illisible : " + keystore
-                    + " (lancer scripts/generer-certificat.sh ?)", e);
-        }
+        return com.medmon.reception.ContexteTls.serveur(keystore, motDePasse);
     }
 
     // ---------------------------------------------------------------- routes

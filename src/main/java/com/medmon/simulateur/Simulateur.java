@@ -58,19 +58,8 @@ public final class Simulateur {
         for (Thread t : threads) t.join();
     }
 
-    /** Contexte TLS client qui fait confiance aux certificats du truststore PKCS12 donné. */
+    /** Contexte TLS client qui fait confiance au truststore PKCS12 donné (délègue à {@link com.medmon.reception.ContexteTls}). */
     static SSLContext contexteSsl(Path truststore, char[] motDePasse) throws IOException, GeneralSecurityException {
-        KeyStore magasin = KeyStore.getInstance("PKCS12");
-        try (InputStream in = Files.newInputStream(truststore)) {
-            magasin.load(in, motDePasse);
-        } catch (java.nio.file.NoSuchFileException e) {
-            throw new IOException("truststore introuvable : " + truststore
-                    + " (lancer scripts/generer-certificat.sh)", e);
-        }
-        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
-        tmf.init(magasin);
-        SSLContext contexte = SSLContext.getInstance("TLS");
-        contexte.init(null, tmf.getTrustManagers(), null);
-        return contexte;
+        return com.medmon.reception.ContexteTls.client(truststore, motDePasse);
     }
 }

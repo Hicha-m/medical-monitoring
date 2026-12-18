@@ -101,4 +101,16 @@ class MoteurAlertesTest {
         assertTrue(m.evaluer(mesure("P1", 55, 3)).aucunChangement());
         assertEquals(new Seuil(FC, 50, 110), m.seuils().get(FC));
     }
+
+    @Test
+    void restaurerReprendLesAlertesEtSignaleLesDoublons() {
+        MoteurAlertes m = moteur();
+        Alerte ancienne = new Alerte(1L, "P1", "101", FC, NiveauAlerte.HAUTE, 110, Instant.ofEpochMilli(1), null);
+        Alerte recente = new Alerte(2L, "P1", "101", FC, NiveauAlerte.HAUTE, 120, Instant.ofEpochMilli(5), null);
+        assertEquals(java.util.List.of(ancienne), m.restaurer(java.util.List.of(ancienne, recente)));
+        // La mesure suivante dans la plage ferme l'alerte restaurée, avec son id.
+        var r = m.evaluer(mesure("P1", 80, 10));
+        assertEquals(2L, r.fermee().id());
+        assertTrue(m.alertesActives().isEmpty());
+    }
 }
