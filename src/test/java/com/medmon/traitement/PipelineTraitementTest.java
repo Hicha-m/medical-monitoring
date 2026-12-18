@@ -131,6 +131,46 @@ class PipelineTraitementTest {
     }
 
     @Test
+    void alerteOuverteEtFermeePendantUnePanneEstRattrapeeEnBase() {
+        alertes.enPanne = true;
+        envoyer("P1", 70, 110, 90);              // ouverte puis fermée pendant la panne
+        assertEquals(1, pipeline.alertesEnAttenteBase());
+        assertEquals(0, pipeline.rattraperAlertes(), "base toujours en panne : rien n'est écrit");
+
+        alertes.enPanne = false;
+        assertEquals(1, pipeline.rattraperAlertes());
+        assertEquals(0, pipeline.alertesEnAttenteBase());
+        assertEquals(1, alertes.ouvertes.size(), "l'alerte figure dans l'historique de la base");
+        assertEquals(1, alertes.fermees.size(), "avec sa fin");
+        assertEquals(alertes.ouvertes.get(0).id(), alertes.fermees.get(0).id());
+        assertTrue(alertes.actives().isEmpty());
+    }
+
+    @Test
+    void alerteEncoreActiveRattrapeePuisFermeeNormalement() {
+        alertes.enPanne = true;
+        envoyer("P1", 110);
+        alertes.enPanne = false;
+        pipeline.rattraperAlertes();
+        assertEquals(1, alertes.actives().size());
+        Alerte rattrapee = diffuseur.alertes.get(diffuseur.alertes.size() - 1);
+        assertNotNull(rattrapee.id(), "l'écran reçoit l'alerte avec son id");
+        envoyer("P1", 80);
+        assertTrue(alertes.actives().isEmpty(), "la fermeture suit l'id rattrapé");
+    }
+
+    @Test
+    void fermetureEchoueePuisRattrapee() {
+        envoyer("P1", 110);
+        alertes.enPanne = true;
+        envoyer("P1", 80);
+        assertEquals(1, pipeline.alertesEnAttenteBase());
+        alertes.enPanne = false;
+        assertEquals(1, pipeline.rattraperAlertes());
+        assertTrue(alertes.actives().isEmpty());
+    }
+
+    @Test
     void retourDeLaBaseApresPanne() {
         mesures.enPanne = true;
         pipeline.consommer(mesure("P1", 70, 1));
