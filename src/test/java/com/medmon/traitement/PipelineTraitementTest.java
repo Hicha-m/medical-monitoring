@@ -184,4 +184,23 @@ class PipelineTraitementTest {
         assertEquals(nbPatients * 2 * nbMesures, diffuseur.mesures.size());
         assertEquals(nbPatients * 2 * nbMesures, mesures.mesures.size());
     }
+
+    @Test
+    void appareilMuetLeveUneAlerteSignalPerduPuisLaFerme() {
+        MoteurAlertes m = new MoteurAlertes(Map.of(FC, new Seuil(FC, 60, 100)), new ReglesAlerte(
+                java.time.Duration.ZERO, java.time.Duration.ZERO, java.time.Duration.ZERO, Map.of(),
+                java.time.Duration.ofSeconds(10)));
+        PipelineTraitement p = new PipelineTraitement(m, mesures, alertes, diffuseur);
+        p.consommer(mesure("P1", 72, 1));
+        Instant maintenant = Instant.now();
+        assertEquals(0, p.verifierSignaux(maintenant.plusSeconds(5)), "5 s : encore normal");
+        assertEquals(1, p.verifierSignaux(maintenant.plusSeconds(11)));
+        assertEquals(0, p.verifierSignaux(maintenant.plusSeconds(12)), "pas de doublon");
+        assertEquals(1, alertes.actives().size());
+        assertEquals(NiveauAlerte.SIGNAL_PERDU, alertes.actives().get(0).niveau());
+        assertEquals(NiveauAlerte.SIGNAL_PERDU, diffuseur.alertes.get(diffuseur.alertes.size() - 1).niveau());
+
+        p.consommer(mesure("P1", 73, 2));
+        assertTrue(alertes.actives().isEmpty(), "le signal revient : alerte fermée");
+    }
 }

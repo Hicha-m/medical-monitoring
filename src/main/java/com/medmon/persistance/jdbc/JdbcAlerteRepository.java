@@ -1,6 +1,7 @@
 package com.medmon.persistance.jdbc;
 
 import com.medmon.modele.Alerte;
+import com.medmon.modele.Gravite;
 import com.medmon.modele.NiveauAlerte;
 import com.medmon.modele.TypeParametre;
 import com.medmon.persistance.AlerteRepository;
@@ -15,14 +16,14 @@ import java.util.Objects;
 /** Alertes stockées dans la table {@code alerte}, en JDBC pur, quel que soit le SGBD. Thread-safe. */
 final class JdbcAlerteRepository implements AlerteRepository {
     private static final String INSERER = """
-            INSERT INTO alerte (patient_id, chambre, type, niveau, valeur_declenchement, debut, fin)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO alerte (patient_id, chambre, type, niveau, gravite, valeur_declenchement, debut, fin)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             RETURNING id""";
 
     private static final String FERMER = "UPDATE alerte SET fin = ? WHERE id = ?";
 
     private static final String ACTIVES = """
-            SELECT id, patient_id, chambre, type, niveau, valeur_declenchement, debut, fin
+            SELECT id, patient_id, chambre, type, niveau, gravite, valeur_declenchement, debut, fin
             FROM alerte
             WHERE fin IS NULL
             ORDER BY debut, id""";
@@ -50,9 +51,10 @@ final class JdbcAlerteRepository implements AlerteRepository {
                 ps.setString(2, a.chambre());
                 ps.setString(3, a.type().name());
                 ps.setString(4, a.niveau().name());
-                ps.setDouble(5, a.valeurDeclenchement());
-                dialecte.ecrireInstant(ps, 6, a.debut());
-                dialecte.ecrireInstant(ps, 7, a.fin());
+                ps.setString(5, a.gravite().name());
+                ps.setDouble(6, a.valeurDeclenchement());
+                dialecte.ecrireInstant(ps, 7, a.debut());
+                dialecte.ecrireInstant(ps, 8, a.fin());
                 try (ResultSet rs = ps.executeQuery()) {
                     rs.next();
                     return rs.getLong(1);
@@ -90,6 +92,7 @@ final class JdbcAlerteRepository implements AlerteRepository {
                             rs.getString("chambre"),
                             TypeParametre.valueOf(rs.getString("type")),
                             NiveauAlerte.valueOf(rs.getString("niveau")),
+                            Gravite.valueOf(rs.getString("gravite")),
                             rs.getDouble("valeur_declenchement"),
                             dialecte.lireInstant(rs, "debut"),
                             dialecte.lireInstant(rs, "fin")));

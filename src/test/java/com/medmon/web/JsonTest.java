@@ -47,7 +47,7 @@ class JsonTest {
         Alerte a = new Alerte(7L, "PAT-\"1", "101", TypeParametre.FREQUENCE_CARDIAQUE, NiveauAlerte.HAUTE,
                 130, Instant.ofEpochMilli(1000), null);
         assertEquals("{\"id\":7,\"patientId\":\"PAT-\\\"1\",\"chambre\":\"101\",\"type\":\"FREQUENCE_CARDIAQUE\","
-                + "\"libelle\":\"Fréquence cardiaque\",\"unite\":\"bpm\",\"niveau\":\"HAUTE\","
+                + "\"libelle\":\"Fréquence cardiaque\",\"unite\":\"bpm\",\"niveau\":\"HAUTE\",\"gravite\":\"AVERTISSEMENT\","
                 + "\"valeurDeclenchement\":130,\"debut\":1000,\"fin\":null}", Json.alerte(a));
         String fermee = Json.alerte(a.fermee(Instant.ofEpochMilli(5000)));
         assertEquals(true, fermee.endsWith("\"debut\":1000,\"fin\":5000}"));
