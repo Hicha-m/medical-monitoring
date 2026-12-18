@@ -1,0 +1,104 @@
+package com.medmon.traitement;
+
+import com.medmon.modele.Alerte;
+import com.medmon.modele.Mesure;
+import com.medmon.modele.NiveauAlerte;
+import com.medmon.modele.Seuil;
+import com.medmon.modele.TypeParametre;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class MoteurAlertesTest {
+    private static final TypeParametre FC = TypeParametre.FREQUENCE_CARDIAQUE;
+
+    private static MoteurAlertes moteur() {
+        return new MoteurAlertes(Map.of(FC, new Seuil(FC, 60, 100)));
+    }
+
+    private static Mesure mesure(String patient, double valeur, long t) {
+        return new Mesure("APP-" + patient, patient, "101", FC, valeur, Instant.ofEpochMilli(t));
+    }
+
+    @Test
+    void alerteHauteOuvertePuisFermee() {
+        MoteurAlertes m = moteur();
+        assertTrue(m.evaluer(mesure("P1", 70, 1)).aucunChangement());
+
+        ResultatEvaluation r = m.evaluer(mesure("P1", 110, 2));
+        Alerte ouverte = r.alerteOuverte().orElseThrow();
+        assertTrue(r.alerteFermee().isEmpty());
+        assertEquals(NiveauAlerte.HAUTE, ouverte.niveau());
+        assertEquals(110, ouverte.valeurDeclenchement());
+        assertEquals(Instant.ofEpochMilli(2), ouverte.debut());
+        assertTrue(ouverte.estActive());
+
+        assertTrue(m.evaluer(mesure("P1", 115, 3)).aucunChangement(), "pas de doublon");
+
+        r = m.evaluer(mesure("P1", 90, 4));
+        Alerte fermee = r.alerteFermee().orElseThrow();
+        assertTrue(r.alerteOuverte().isEmpty());
+        assertEquals(Instant.ofEpochMilli(4), fermee.fin());
+        assertEquals(Instant.ofEpochMilli(2), fermee.debut());
+        assertTrue(m.alertesActives().isEmpty());
+    }
+
+    @Test
+    void changementDeNiveauFermeEtOuvre() {
+        MoteurAlertes m = moteur();
+        m.evaluer(mesure("P1", 70, 1));
+        m.evaluer(mesure("P1", 110, 2));
+        ResultatEvaluation r = m.evaluer(mesure("P1", 45, 3));
+        assertEquals(NiveauAlerte.HAUTE, r.alerteFermee().orElseThrow().niveau());
+        assertEquals(Instant.ofEpochMilli(3), r.fermee().fin());
+        assertEquals(NiveauAlerte.BASSE, r.alerteOuverte().orElseThrow().niveau());
+        assertEquals(1, m.alertesActives().size());
+    }
+
+    @Test
+    void patientsIndependants() {
+        MoteurAlertes m = moteur();
+        assertTrue(m.evaluer(mesure("P1", 110, 1)).alerteOuverte().isPresent());
+        assertTrue(m.evaluer(mesure("P2", 120, 1)).alerteOuverte().isPresent());
+        assertTrue(m.evaluer(mesure("P2", 80, 2)).alerteFermee().isPresent());
+        assertTrue(m.evaluer(mesure("P1", 111, 2)).aucunChangement(), "P1 toujours en alerte");
+        assertEquals(1, m.alertesActives().size());
+        assertEquals("P1", m.alertesActives().get(0).patientId());
+    }
+
+    @Test
+    void bornesIncluses() {
+        MoteurAlertes m = moteur();
+        assertTrue(m.evaluer(mesure("P1", 60, 1)).aucunChangement());
+        assertTrue(m.evaluer(mesure("P1", 100, 2)).aucunChangement());
+    }
+
+    @Test
+    void typeSansSeuilNeDeclenchePas() {
+        MoteurAlertes m = new MoteurAlertes(Map.of());
+        assertTrue(m.evaluer(mesure("P1", 500, 1)).aucunChangement());
+        assertTrue(m.alertesActives().isEmpty());
+    }
+
+    @Test
+    void idEnregistrePourLaFermeture() {
+        MoteurAlertes m = moteur();
+        Alerte ouverte = m.evaluer(mesure("P1", 110, 1)).ouverte();
+        Alerte avecId = m.enregistrerId(ouverte, 42);
+        assertEquals(42L, avecId.id());
+        assertEquals(42L, m.evaluer(mesure("P1", 80, 2)).fermee().id());
+    }
+
+    @Test
+    void remplacerSeuilsSansRedemarrer() {
+        MoteurAlertes m = moteur();
+        assertTrue(m.evaluer(mesure("P1", 105, 1)).alerteOuverte().isPresent());
+        m.remplacerSeuils(Map.of(FC, new Seuil(FC, 50, 110)));
+        assertTrue(m.evaluer(mesure("P1", 105, 2)).alerteFermee().isPresent());
+        assertTrue(m.evaluer(mesure("P1", 55, 3)).aucunChangement());
+        assertEquals(new Seuil(FC, 50, 110), m.seuils().get(FC));
+    }
+}
