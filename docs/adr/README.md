@@ -17,5 +17,6 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0009](0009-concurrence.md) | Threads virtuels et verrous par patient | Acceptée |
 | [0010](0010-ecriture-par-lots.md) | Écriture des mesures par lots | Acceptée |
 | [0011](0011-appareils-simules.md) | Appareils 100 % simulés | Acceptée (imposée) |
+| [0012](0012-durcissement.md) | Durcissement : contrôles des mesures, acquittement tracé, alertes rejouées après panne | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).
