@@ -1,0 +1,122 @@
+package com.medmon.reception;
+
+import com.medmon.modele.Mesure;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSocket;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * TLS mutuel entre les appareils et le serveur de réception, avec les certificats produits par
+ * scripts/generer-certificat.sh (exécuté dans un dossier temporaire).
+ */
+class TlsMutuelTest {
+    private static final char[] MDP = "changeit".toCharArray();
+
+    @TempDir
+    static Path certs;
+
+    private final List<Mesure> recues = new CopyOnWriteArrayList<>();
+    private ServeurReception serveur;
+
+    @BeforeAll
+    static void genererCertificats() throws Exception {
+        ProcessBuilder pb = new ProcessBuilder("bash", "scripts/generer-certificat.sh", "2").redirectErrorStream(true);
+        pb.environment().put("MEDMON_CERTS_DIR", certs.toString());
+        pb.environment().put("PATH", Path.of(System.getProperty("java.home"), "bin") + ":" + System.getenv("PATH"));
+        Process p = pb.start();
+        String sortie = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertTrue(p.waitFor(120, TimeUnit.SECONDS) && p.exitValue() == 0, "script : " + sortie);
+    }
+
+    @AfterEach
+    void arreter() {
+        if (serveur != null) serveur.close();
+    }
+
+    private void demarrer(boolean verifierIdentite) throws IOException {
+        SSLContext ctx = ContexteTls.serveur(certs.resolve("serveur.p12"), MDP, certs.resolve("autorite.p12"), MDP);
+        serveur = new ServeurReception(0, ctx, recues::add);
+        serveur.exigerCertificatClient(verifierIdentite);
+        serveur.demarrer();
+    }
+
+    private SSLSocket connecter(String certificatAppareil) throws IOException {
+        Path cle = certificatAppareil == null ? null : certs.resolve("appareils").resolve(certificatAppareil + ".p12");
+        SSLContext ctx = ContexteTls.client(certs.resolve("autorite.p12"), MDP, cle, MDP);
+        SSLSocket s = (SSLSocket) ctx.getSocketFactory().createSocket("localhost", serveur.port());
+        s.startHandshake();
+        return s;
+    }
+
+    private static void envoyer(SSLSocket s, String appareilId) throws IOException {
+        OutputStream out = s.getOutputStream();
+        out.write(("MESURE|v1|" + appareilId + "|PAT-001|101|FREQUENCE_CARDIAQUE|72.00|1766080000000\n")
+                .getBytes(StandardCharsets.UTF_8));
+        out.flush();
+    }
+
+    private void attendre(java.util.function.BooleanSupplier condition) throws InterruptedException {
+        long fin = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!condition.getAsBoolean() && System.nanoTime() < fin) Thread.sleep(20);
+    }
+
+    @Test
+    void appareilAvecSonCertificatEstAccepte() throws Exception {
+        demarrer(true);
+        try (SSLSocket s = connecter("APP-101")) {
+            assertEquals("TLSv1.3", s.getSession().getProtocol());
+            envoyer(s, "APP-101");
+            attendre(() -> recues.size() == 1);
+        }
+        assertEquals(1, recues.size());
+    }
+
+    @Test
+    void clientSansCertificatEstRefuse() throws Exception {
+        demarrer(true);
+        try (SSLSocket s = connecter(null)) {
+            envoyer(s, "APP-101");
+            // Selon la version de TLS, le refus arrive au handshake ou à la première lecture.
+            assertThrows(IOException.class, () -> { for (int i = 0; i < 50; i++) { envoyer(s, "APP-101"); Thread.sleep(20); } });
+        } catch (IOException attendue) {
+            // refus pendant la négociation : c'est le comportement voulu
+        }
+        assertTrue(recues.isEmpty(), "aucune mesure ne doit être acceptée sans certificat");
+    }
+
+    @Test
+    void appareilQuiSeFaitPasserPourUnAutreEstRejete() throws Exception {
+        demarrer(true);
+        try (SSLSocket s = connecter("APP-101")) {
+            envoyer(s, "APP-102");
+            envoyer(s, "APP-101");
+            attendre(() -> recues.size() == 1);
+        }
+        assertEquals(1, recues.size());
+        assertEquals("APP-101", recues.get(0).appareilId());
+        assertEquals(1, serveur.usurpationsRefusees());
+    }
+
+    @Test
+    void certificatCommunAccepteQuandLIdentiteNEstPasVerifiee() throws Exception {
+        demarrer(false);
+        try (SSLSocket s = connecter("commun")) {
+            envoyer(s, "APP-150");
+            attendre(() -> recues.size() == 1);
+        }
+        assertEquals(1, recues.size());
+    }
+}

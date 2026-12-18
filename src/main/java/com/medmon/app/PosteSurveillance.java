@@ -8,6 +8,7 @@ import com.medmon.persistance.MesureRepository;
 import com.medmon.persistance.Persistance;
 import com.medmon.reception.ContexteTls;
 import com.medmon.reception.ServeurReception;
+import com.medmon.securite.Authentification;
 import com.medmon.traitement.MoteurAlertes;
 import com.medmon.traitement.PipelineTraitement;
 import com.medmon.web.DiffuseurSse;
@@ -47,8 +48,11 @@ public final class PosteSurveillance implements AutoCloseable {
         repositories.initialiserSchema();
         ecritureMesures = Persistance.ecritureMesures(config, repositories);
 
-        SSLContext tls = ContexteTls.serveur(Path.of(config.texte("tls.keystore")),
-                config.texte("tls.keystore.motdepasse").toCharArray());
+        boolean tlsMutuel = config.texte("reception.certificatClient").equals("obligatoire");
+        SSLContext tls = tlsMutuel
+                ? ContexteTls.serveur(Path.of(config.texte("tls.keystore")), config.texte("tls.keystore.motdepasse").toCharArray(),
+                        Path.of(config.texte("tls.truststore")), config.texte("tls.truststore.motdepasse").toCharArray())
+                : ContexteTls.serveur(Path.of(config.texte("tls.keystore")), config.texte("tls.keystore.motdepasse").toCharArray());
 
         diffuseur = new DiffuseurSse(config.entier("sse.capaciteFileClient", 0, 1_000_000),
                 config.entier("sse.pingSecondes", 1, 3600), config.entier("sse.clientsMax", 1, 10_000));
@@ -68,7 +72,24 @@ public final class PosteSurveillance implements AutoCloseable {
                         config.entier("reception.connexionsMax", 1, 1_000_000),
                         config.entier("reception.delaiInactiviteMs", 0, 3_600_000),
                         config.choix("reception.threads", "virtuels", "systeme").equals("virtuels")));
+        if (tlsMutuel) reception.exigerCertificatClient(config.booleen("reception.verifierIdentiteAppareil", true));
+        if (config.texte("web.connexion").equals("obligatoire")) web.exigerConnexion(authentification(config));
         web.definirEtatSante(this::etatJson);
+    }
+
+    /** Comptes des soignants ; en développement, crée le compte « infirmier » si le fichier n'existe pas. */
+    private static Authentification authentification(Configuration config) {
+        Path fichier = Path.of(config.texte("web.comptes"));
+        if (!config.estEnProduction()) {
+            Authentification.creerCompteSiAbsent(fichier, "infirmier").ifPresent(mdp -> System.out.printf(
+                    "%nCompte de développement créé dans %s :%n  identifiant : infirmier%n  mot de passe : %s%n%n",
+                    fichier, mdp));
+        }
+        if (!java.nio.file.Files.exists(fichier)) {
+            throw new IllegalStateException("aucun compte soignant : créez-en un avec "
+                    + "java -cp ... com.medmon.securite.OutilCompte <identifiant> " + fichier);
+        }
+        return Authentification.depuisFichier(fichier, java.time.Duration.ofHours(config.entier("web.sessionHeures", 1, 168)));
     }
 
     public void demarrer() throws Exception {
@@ -104,6 +125,7 @@ public final class PosteSurveillance implements AutoCloseable {
         champ(sb, "appareilsConnectes", reception.connexionsActives());
         champ(sb, "mesuresRecues", reception.mesuresRecues());
         champ(sb, "lignesRejetees", reception.lignesRejetees());
+        champ(sb, "usurpationsRefusees", reception.usurpationsRefusees());
         champ(sb, "connexionsRefusees", reception.connexionsRefusees());
         champ(sb, "deconnexionsInactivite", reception.deconnexionsInactivite());
         champ(sb, "navigateursConnectes", diffuseur.nombreClients());

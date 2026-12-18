@@ -68,6 +68,12 @@ public final class ServeurReception implements AutoCloseable {
     private volatile SSLServerSocket socketServeur;
     private volatile boolean arrete;
 
+    /** TLS mutuel : chaque appareil doit présenter un certificat signé par l'autorité du service. */
+    private volatile boolean certificatClientExige;
+    /** Le CN du certificat doit être égal à l'appareilId de chaque message (pas d'usurpation). */
+    private volatile boolean identiteVerifiee;
+    private final AtomicLong usurpationsRefusees = new AtomicLong();
+
     public ServeurReception(int port, SSLContext contexteTls, ConsommateurMesures consommateur) {
         this(port, contexteTls, consommateur, Reglages.PAR_DEFAUT);
     }
@@ -82,11 +88,29 @@ public final class ServeurReception implements AutoCloseable {
                 : Executors.newThreadPerTaskExecutor(Thread.ofPlatform().name("reception-", 0).factory());
     }
 
+    /**
+     * Active le TLS mutuel (à appeler avant {@link #demarrer()}) : un appareil sans certificat valide
+     * est refusé pendant la négociation TLS. Le contexte TLS doit avoir été créé avec un truststore.
+     *
+     * @param verifierIdentite si vrai, une ligne dont l'appareilId diffère du CN du certificat est rejetée
+     */
+    public synchronized void exigerCertificatClient(boolean verifierIdentite) {
+        if (socketServeur != null) throw new IllegalStateException("à appeler avant demarrer()");
+        this.certificatClientExige = true;
+        this.identiteVerifiee = verifierIdentite;
+    }
+
+    /** Lignes rejetées parce que l'appareilId ne correspond pas au certificat de l'appareil. */
+    public long usurpationsRefusees() { return usurpationsRefusees.get(); }
+
     /** Ouvre la socket d'écoute puis lance l'acceptation des connexions dans son propre thread (non bloquant). */
     public synchronized void demarrer() throws IOException {
         if (socketServeur != null) throw new IllegalStateException("serveur déjà démarré");
         if (arrete) throw new IllegalStateException("serveur arrêté");
-        socketServeur = (SSLServerSocket) contexteTls.getServerSocketFactory().createServerSocket(portDemande);
+        SSLServerSocket ecoute = (SSLServerSocket) contexteTls.getServerSocketFactory().createServerSocket(portDemande);
+        ecoute.setEnabledProtocols(ContexteTls.PROTOCOLES);
+        ecoute.setNeedClientAuth(certificatClientExige);
+        socketServeur = ecoute;
         Thread accepteur = new Thread(this::boucleAcceptation, "reception-acceptation");
         accepteur.setDaemon(true);
         accepteur.start();
@@ -142,10 +166,16 @@ public final class ServeurReception implements AutoCloseable {
                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
             // Délai d'inactivité : read() lève SocketTimeoutException si l'appareil ne dit plus rien.
             socket.setSoTimeout(reglages.delaiInactiviteMs());
+            // getSession() termine la négociation TLS (refusée si le certificat de l'appareil est invalide).
+            String identite = identiteVerifiee ? ContexteTls.nomCommunDistant(socket.getSession()) : null;
+            if (identiteVerifiee && identite == null) {
+                JOURNAL.log(System.Logger.Level.WARNING, "Appareil sans certificat valide, connexion fermée : " + distante);
+                return;
+            }
             LecteurLignes lignes = new LecteurLignes(lecteur, reglages.tailleMaxLigne());
             String ligne;
             while ((ligne = lignes.lire()) != null) {
-                traiterLigne(ligne, lignes.derniereTropLongue(), distante);
+                traiterLigne(ligne, lignes.derniereTropLongue(), distante, identite);
             }
         } catch (java.net.SocketTimeoutException e) {
             deconnexionsInactivite.incrementAndGet();
@@ -162,7 +192,7 @@ public final class ServeurReception implements AutoCloseable {
         }
     }
 
-    private void traiterLigne(String ligne, boolean tropLongue, SocketAddress distante) {
+    private void traiterLigne(String ligne, boolean tropLongue, SocketAddress distante, String identite) {
         if (tropLongue) {
             lignesRejetees.incrementAndGet();
             JOURNAL.log(System.Logger.Level.WARNING,
@@ -176,6 +206,14 @@ public final class ServeurReception implements AutoCloseable {
         } catch (FormatInvalideException e) {
             lignesRejetees.incrementAndGet();
             JOURNAL.log(System.Logger.Level.WARNING, "Ligne rejetée de " + distante + " : " + e.getMessage());
+            return;
+        }
+        if (identite != null && !identite.equals(mesure.appareilId())) {
+            lignesRejetees.incrementAndGet();
+            if (usurpationsRefusees.incrementAndGet() % 100 == 1) {
+                JOURNAL.log(System.Logger.Level.WARNING, "Ligne rejetée de " + distante + " : le certificat est celui de "
+                        + identite + " mais la mesure se dit de " + mesure.appareilId());
+            }
             return;
         }
         mesuresRecues.incrementAndGet();

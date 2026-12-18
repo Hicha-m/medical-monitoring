@@ -4,3 +4,7 @@ target/
 .idea/
 *.iml
 .vscode/
+certs/
+config/comptes.properties
+*.crt
+*.csr

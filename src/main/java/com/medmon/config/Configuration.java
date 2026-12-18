@@ -227,12 +227,41 @@ public final class Configuration {
         verifier(erreurs, () -> entier("sse.clientsMax", 1, 10_000));
         verifier(erreurs, this::seuils);
         verifier(erreurs, this::reglesAlerte);
+        verifier(erreurs, () -> choix("securite.mode", "developpement", "production"));
+        verifier(erreurs, () -> choix("reception.certificatClient", "obligatoire", "desactive"));
+        verifier(erreurs, () -> booleen("reception.verifierIdentiteAppareil", true));
+        verifier(erreurs, () -> choix("web.connexion", "obligatoire", "desactivee"));
+        verifier(erreurs, () -> texte("web.comptes"));
+        verifier(erreurs, () -> entier("web.sessionHeures", 1, 168));
+        try {
+            if (estEnProduction()) erreurs.addAll(erreursProduction());
+        } catch (RuntimeException ignoree) { /* déjà signalé plus haut */ }
         try {
             if (entier("db.lots.capaciteFile") < entier("db.lots.taille")) {
                 erreurs.add("db.lots.capaciteFile doit être ≥ db.lots.taille");
             }
         } catch (RuntimeException ignoree) { /* déjà signalé plus haut */ }
         return erreurs;
+    }
+
+    public boolean estEnProduction() {
+        return texte("securite.mode", "developpement").equals("production");
+    }
+
+    /** Règles supplémentaires du mode production : pas de secret par défaut, sécurité complète. */
+    private List<String> erreursProduction() {
+        List<String> e = new ArrayList<>();
+        List<String> parDefaut = List.of("changeit", "medmon", "");
+        for (String cle : List.of("tls.keystore.motdepasse", "tls.truststore.motdepasse", "db.motdepasse")) {
+            if (parDefaut.contains(texte(cle, ""))) {
+                e.add(cle + " : mot de passe par défaut interdit en production (passer par MEDMON_"
+                        + cle.toUpperCase().replace('.', '_') + ")");
+            }
+        }
+        if (!texte("reception.certificatClient", "").equals("obligatoire")) e.add("reception.certificatClient doit valoir obligatoire en production");
+        if (!booleen("reception.verifierIdentiteAppareil", true)) e.add("reception.verifierIdentiteAppareil doit valoir true en production");
+        if (!texte("web.connexion", "").equals("obligatoire")) e.add("web.connexion doit valoir obligatoire en production");
+        return e;
     }
 
     /** Lève une exception listant toutes les erreurs de {@link #valider()}, s'il y en a. */

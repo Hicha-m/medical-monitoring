@@ -6,10 +6,14 @@ import com.medmon.persistance.MesureRepository;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsParameters;
+import com.medmon.reception.ContexteTls;
+import com.medmon.securite.Authentification;
 import com.sun.net.httpserver.HttpsServer;
 
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -66,6 +70,13 @@ public final class ServeurWeb implements AutoCloseable {
     private final MesureRepository mesures;
     private final AlerteRepository alertes;
     private volatile boolean demarre;
+    private volatile Authentification authentification;
+
+    static final String COOKIE_SESSION = "medmon_session";
+    /** Fichiers servis sans connexion : la page de connexion et ce dont elle a besoin. */
+    private static final java.util.Set<String> FICHIERS_PUBLICS = java.util.Set.of(
+            "/connexion.html", "/connexion.css", "/connexion.js", "/favicon.svg");
+    private static final int TAILLE_MAX_FORMULAIRE = 4096;
 
     public ServeurWeb(int port, SSLContext contexte, MesureRepository mesures, AlerteRepository alertes) {
         this(port, contexte, mesures, alertes, new DiffuseurSse());
@@ -81,14 +92,32 @@ public final class ServeurWeb implements AutoCloseable {
         } catch (IOException e) {
             throw new IllegalStateException("impossible d'ouvrir le port HTTPS " + port, e);
         }
-        serveur.setHttpsConfigurator(new HttpsConfigurator(Objects.requireNonNull(contexte, "contexte")));
+        serveur.setHttpsConfigurator(new HttpsConfigurator(Objects.requireNonNull(contexte, "contexte")) {
+            @Override
+            public void configure(HttpsParameters parametres) {
+                SSLParameters ssl = getSSLContext().getDefaultSSLParameters();
+                ssl.setProtocols(ContexteTls.PROTOCOLES);   // TLS 1.3 et 1.2 seulement
+                parametres.setSSLParameters(ssl);
+            }
+        });
         executeur = Executors.newVirtualThreadPerTaskExecutor();
         serveur.setExecutor(executeur);
         serveur.createContext("/events", protege(this::evenements));
         serveur.createContext("/api/alertes/actives", protege(this::alertesActives));
         serveur.createContext("/api/historique", protege(this::historique));
-        serveur.createContext("/api/sante", protege(this::sante));
+        serveur.createContext("/api/sante", publique(this::sante));   // compteurs seulement, aucune donnée patient
+        serveur.createContext("/api/connexion", publique(this::connexion));
+        serveur.createContext("/api/deconnexion", publique(this::deconnexion));
+        serveur.createContext("/api/session", protege(this::session));
         serveur.createContext("/", protege(this::statique));
+    }
+
+    /**
+     * Exige la connexion d'un soignant pour tout le tableau de bord et ses données (à appeler avant
+     * {@link #demarrer()}). Sans appel, le tableau de bord est ouvert (démonstration, tests).
+     */
+    public void exigerConnexion(Authentification authentification) {
+        this.authentification = Objects.requireNonNull(authentification, "authentification");
     }
 
     /** Source du JSON renvoyé par /api/sante (compteurs de fonctionnement, pour la supervision et les bancs). */
@@ -219,9 +248,95 @@ public final class ServeurWeb implements AutoCloseable {
         ex.getResponseHeaders().set("Cache-Control", "no-cache");
         if (extension.equals("html")) {
             ex.getResponseHeaders().set("Content-Security-Policy",
-                    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'");
+                    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
         }
         envoyer(ex, 200, contenu);
+    }
+
+    // ---------------------------------------------------------------- connexion des soignants
+
+    /** POST /api/connexion (formulaire identifiant + motdepasse) : ouvre une session et redirige vers /. */
+    private void connexion(HttpExchange ex) throws IOException {
+        if (!ex.getRequestMethod().equals("POST")) {
+            ex.getResponseHeaders().set("Allow", "POST");
+            repondreTexte(ex, 405, "méthode non autorisée");
+            return;
+        }
+        Authentification auth = authentification;
+        if (auth == null) {
+            rediriger(ex, "/");
+            return;
+        }
+        if (!origineAutorisee(ex)) {
+            repondreTexte(ex, 403, "origine refusée");
+            return;
+        }
+        byte[] corps = ex.getRequestBody().readNBytes(TAILLE_MAX_FORMULAIRE + 1);
+        if (corps.length > TAILLE_MAX_FORMULAIRE) {
+            repondreTexte(ex, 413, "formulaire trop long");
+            return;
+        }
+        Map<String, String> f = parametres(new String(corps, StandardCharsets.UTF_8));
+        Authentification.Resultat r = auth.connecter(f.getOrDefault("identifiant", "").strip(),
+                f.getOrDefault("motdepasse", "").toCharArray());
+        switch (r) {
+            case Authentification.Resultat.Reussie(String jeton) -> {
+                ex.getResponseHeaders().add("Set-Cookie", COOKIE_SESSION + "=" + jeton + "; Path=/; Max-Age="
+                        + auth.dureeSession().toSeconds() + "; Secure; HttpOnly; SameSite=Strict");
+                LOG.info(() -> "connexion de « " + f.get("identifiant") + " »");
+                rediriger(ex, "/");
+            }
+            case Authentification.Resultat.Refusee() -> {
+                LOG.warning(() -> "connexion refusée pour « " + f.get("identifiant") + " » depuis "
+                        + ex.getRemoteAddress().getAddress().getHostAddress());
+                rediriger(ex, "/connexion.html?erreur=identifiants");
+            }
+            case Authentification.Resultat.Bloquee(var reste) -> rediriger(ex, "/connexion.html?erreur=bloque");
+        }
+    }
+
+    /** POST /api/deconnexion : ferme la session et renvoie vers la page de connexion. */
+    private void deconnexion(HttpExchange ex) throws IOException {
+        if (!ex.getRequestMethod().equals("POST")) {
+            ex.getResponseHeaders().set("Allow", "POST");
+            repondreTexte(ex, 405, "méthode non autorisée");
+            return;
+        }
+        Authentification auth = authentification;
+        if (auth != null) auth.deconnecter(jetonSession(ex));
+        ex.getResponseHeaders().add("Set-Cookie", COOKIE_SESSION + "=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict");
+        rediriger(ex, "/connexion.html");
+    }
+
+    /** GET /api/session : identifiant du soignant connecté (null si la connexion n'est pas exigée). */
+    private void session(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        Authentification auth = authentification;
+        String id = auth == null ? null : auth.session(jetonSession(ex)).orElse(null);
+        repondreJson(ex, 200, "{\"identifiant\":" + Json.texte(id) + "}");
+    }
+
+    private static String jetonSession(HttpExchange ex) {
+        for (String entete : ex.getRequestHeaders().getOrDefault("Cookie", java.util.List.of())) {
+            for (String morceau : entete.split(";")) {
+                String m = morceau.strip();
+                if (m.startsWith(COOKIE_SESSION + "=")) return m.substring(COOKIE_SESSION.length() + 1);
+            }
+        }
+        return null;
+    }
+
+    /** Refuse un formulaire posté depuis un autre site (en-tête Origin d'un autre hôte). */
+    private static boolean origineAutorisee(HttpExchange ex) {
+        String origine = ex.getRequestHeaders().getFirst("Origin");
+        String hote = ex.getRequestHeaders().getFirst("Host");
+        if (origine == null || origine.equals("null")) return origine == null;
+        return hote != null && origine.equals("https://" + hote);
+    }
+
+    private static void rediriger(HttpExchange ex, String destination) throws IOException {
+        ex.getResponseHeaders().set("Location", destination);
+        envoyer(ex, 303, new byte[0]);
     }
 
     // ---------------------------------------------------------------- utilitaires HTTP
@@ -231,11 +346,38 @@ public final class ServeurWeb implements AutoCloseable {
         void traiter(HttpExchange ex) throws IOException;
     }
 
-    /** Journalise les erreurs et garantit la fermeture de l'échange. */
-    private static HttpHandler protege(Traitement t) {
+    /** Route réservée aux soignants connectés (si la connexion est exigée). */
+    private HttpHandler protege(Traitement t) {
+        return publique(ex -> {
+            if (authentification != null && !FICHIERS_PUBLICS.contains(ex.getRequestURI().getPath())
+                    && authentification.session(jetonSession(ex)).isEmpty()) {
+                refuserSansSession(ex);
+                return;
+            }
+            t.traiter(ex);
+        });
+    }
+
+    /** Page ou fichier HTML : redirection vers la connexion ; API et flux SSE : 401. */
+    private static void refuserSansSession(HttpExchange ex) throws IOException {
+        String chemin = ex.getRequestURI().getPath();
+        if (chemin.equals("/") || chemin.endsWith(".html")) {
+            ex.getResponseHeaders().set("Location", "/connexion.html");
+            envoyer(ex, 303, new byte[0]);
+        } else {
+            repondreJson(ex, 401, Json.erreur("connexion requise"));
+        }
+    }
+
+    /** Journalise les erreurs, ajoute les en-têtes de sécurité et garantit la fermeture de l'échange. */
+    private static HttpHandler publique(Traitement t) {
         return ex -> {
             try (ex) {
-                ex.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+                var h = ex.getResponseHeaders();
+                h.set("X-Content-Type-Options", "nosniff");
+                h.set("Strict-Transport-Security", "max-age=31536000");   // HTTPS seulement, même plus tard
+                h.set("X-Frame-Options", "DENY");                         // pas d'inclusion dans une autre page
+                h.set("Referrer-Policy", "no-referrer");
                 t.traiter(ex);
             } catch (IOException e) {
                 LOG.log(Level.FINE, "échange interrompu : " + ex.getRequestURI(), e);
