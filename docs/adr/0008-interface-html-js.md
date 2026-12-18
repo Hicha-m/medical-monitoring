@@ -20,3 +20,6 @@ CSP stricte : aucun script ni style en ligne.
 
 ## Conséquences
 - Rien à installer côté navigateur. À 1000 patients, l'affichage doit se limiter aux cartes visibles.
+
+## Mesures
+Voir le [tableau de décision](../decisions.md), D-15.
