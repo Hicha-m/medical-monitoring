@@ -45,3 +45,22 @@ CREATE TABLE IF NOT EXISTS journal_audit (
     detail      TEXT        NULL,
     adresse     TEXT        NULL
 );
+
+-- Conservation (ADR 0014) : les mesures brutes sont purgées après quelques heures, il reste un résumé par minute.
+-- Index BRIN sur l'horodatage : quelques dizaines de Ko pour des centaines de millions de lignes, presque gratuit
+-- à l'insertion (les mesures arrivent dans l'ordre du temps). Sert l'agrégation et la purge, qui lisent par date.
+CREATE INDEX IF NOT EXISTS idx_mesure_horodatage_brin ON mesure USING BRIN (horodatage);
+
+CREATE TABLE IF NOT EXISTS mesure_minute (
+    patient_id TEXT             NOT NULL,
+    type       TEXT             NOT NULL,
+    minute     TIMESTAMPTZ      NOT NULL,
+    chambre    TEXT             NOT NULL,
+    minimum    DOUBLE PRECISION NOT NULL,
+    maximum    DOUBLE PRECISION NOT NULL,
+    moyenne    DOUBLE PRECISION NOT NULL,
+    nombre     INTEGER          NOT NULL,
+    PRIMARY KEY (patient_id, type, minute)
+);
+
+CREATE INDEX IF NOT EXISTS idx_mesure_minute_minute ON mesure_minute USING BRIN (minute);

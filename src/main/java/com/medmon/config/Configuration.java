@@ -218,6 +218,18 @@ public final class Configuration {
      * Vérifie toutes les clés lues par le programme du poste de surveillance et renvoie
      * la liste des erreurs (vide si tout va bien). Appelée au démarrage : on corrige tout d'un coup.
      */
+    /** Durées de conservation des mesures brutes et des résumés par minute (ADR 0014). */
+    public com.medmon.persistance.Conservation.Regles reglesConservation() {
+        try {
+            return new com.medmon.persistance.Conservation.Regles(
+                    Duration.ofHours(entier("conservation.mesuresBrutesHeures", 24, 1, 8760)),
+                    Duration.ofDays(entier("conservation.agregatsJours", 30, 0, 36_500)),
+                    entier("conservation.lotSuppression", 5000, 1, 1_000_000));
+        } catch (IllegalArgumentException e) {
+            throw new ConfigurationInvalideException("conservation : " + e.getMessage());
+        }
+    }
+
     public List<String> valider() {
         List<String> erreurs = new ArrayList<>();
         verifier(erreurs, () -> entier("reception.port", 0, 65535));
@@ -249,6 +261,9 @@ public final class Configuration {
         verifier(erreurs, () -> choix("web.connexion", "obligatoire", "desactivee"));
         verifier(erreurs, () -> texte("web.comptes"));
         verifier(erreurs, () -> entier("web.sessionHeures", 1, 168));
+        verifier(erreurs, () -> booleen("conservation.active", true));
+        verifier(erreurs, () -> entier("conservation.intervalleSecondes", 60, 1, 86_400));
+        verifier(erreurs, this::reglesConservation);
         try {
             if (estEnProduction()) erreurs.addAll(erreursProduction());
         } catch (RuntimeException ignoree) { /* déjà signalé plus haut */ }

@@ -19,5 +19,6 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0011](0011-appareils-simules.md) | Appareils 100 % simulés | Acceptée (imposée) |
 | [0012](0012-durcissement.md) | Durcissement : contrôles des mesures, acquittement tracé, alertes rejouées après panne | Acceptée |
 | [0013](0013-parametres-vitaux.md) | Six paramètres vitaux, chacun à sa fréquence | Acceptée |
+| [0014](0014-conservation.md) | Conservation : mesures brutes 24 h, puis résumé par minute | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).
