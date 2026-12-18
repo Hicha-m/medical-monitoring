@@ -229,4 +229,29 @@ class ServeurWebTest {
         assertEquals("DENY", h.firstValue("X-Frame-Options").orElseThrow());
         assertTrue(h.firstValue("Content-Security-Policy").orElseThrow().contains("frame-ancestors 'none'"));
     }
+
+    private HttpResponse<String> acquitter(long id, boolean avecEnTete) throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(uri("/api/alertes/acquitter")).timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString("id=" + id));
+        if (avecEnTete) b.header("X-Medmon-Action", "1");
+        return client.send(b.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test
+    void acquittementPartageEtTrace() throws Exception {
+        var traces = new com.medmon.persistance.memoire.MemoireTraces(alertes);
+        serveur.definirTraces(traces);
+        Alerte a = alertes.ouvrir(new Alerte(null, "PAT-001", "101", TypeParametre.FREQUENCE_CARDIAQUE,
+                NiveauAlerte.HAUTE, 130, Instant.now(), null));
+
+        assertEquals(403, acquitter(a.id(), false).statusCode(), "sans l'en-tête, refus (protection CSRF)");
+        HttpResponse<String> r = acquitter(a.id(), true);
+        assertEquals(200, r.statusCode(), r.body());
+        assertEquals(409, acquitter(a.id(), true).statusCode(), "le premier acquittement fait foi");
+        assertEquals(409, acquitter(999, true).statusCode(), "alerte inconnue");
+
+        assertTrue(get("/api/acquittements").body().contains("\"alerteId\":" + a.id()));
+        assertEquals("ACQUITTEMENT", traces.audit(10).get(0).action());
+    }
 }
