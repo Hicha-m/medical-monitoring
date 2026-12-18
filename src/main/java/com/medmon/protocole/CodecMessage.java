@@ -16,6 +16,12 @@ public final class CodecMessage {
     public static final String ENTETE = "MESURE";
     public static final String VERSION = "v1";
     private static final String SEP = "|";
+    /**
+     * Identifiants (appareil, patient, chambre) : lettres, chiffres, '-' et '_', 32 caractères au plus.
+     * Rien d'autre n'entre dans le système : pas de balise HTML (affichage), de saut de ligne (journaux)
+     * ni de caractère de contrôle, quelle que soit la façon dont ils seront réutilisés plus loin.
+     */
+    public static final java.util.regex.Pattern IDENTIFIANT = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{1,32}");
 
     private CodecMessage() {}
 
@@ -33,6 +39,9 @@ public final class CodecMessage {
         if (!VERSION.equals(p[1])) throw new FormatInvalideException("version non supportée : " + p[1]);
         for (int i = 2; i <= 4; i++) {
             if (p[i].isBlank()) throw new FormatInvalideException("champ " + i + " vide");
+            if (!IDENTIFIANT.matcher(p[i]).matches()) {
+                throw new FormatInvalideException("champ " + i + " : caractères interdits ou plus de 32 caractères");
+            }
         }
         TypeParametre type;
         try {

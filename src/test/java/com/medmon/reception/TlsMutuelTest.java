@@ -47,9 +47,14 @@ class TlsMutuelTest {
     }
 
     private void demarrer(boolean verifierIdentite) throws IOException {
+        demarrer(verifierIdentite, ControlesMesures.PAR_DEFAUT);
+    }
+
+    private void demarrer(boolean verifierIdentite, ControlesMesures controles) throws IOException {
         SSLContext ctx = ContexteTls.serveur(certs.resolve("serveur.p12"), MDP, certs.resolve("autorite.p12"), MDP);
         serveur = new ServeurReception(0, ctx, recues::add);
         serveur.exigerCertificatClient(verifierIdentite);
+        serveur.appliquerControles(controles);
         serveur.demarrer();
     }
 
@@ -63,7 +68,7 @@ class TlsMutuelTest {
 
     private static void envoyer(SSLSocket s, String appareilId) throws IOException {
         OutputStream out = s.getOutputStream();
-        out.write(("MESURE|v1|" + appareilId + "|PAT-001|101|FREQUENCE_CARDIAQUE|72.00|1766080000000\n")
+        out.write(("MESURE|v1|" + appareilId + "|PAT-001|101|FREQUENCE_CARDIAQUE|72.00|" + System.currentTimeMillis() + "\n")
                 .getBytes(StandardCharsets.UTF_8));
         out.flush();
     }
@@ -95,6 +100,19 @@ class TlsMutuelTest {
             // refus pendant la négociation : c'est le comportement voulu
         }
         assertTrue(recues.isEmpty(), "aucune mesure ne doit être acceptée sans certificat");
+    }
+
+    @Test
+    void appareilRevoqueEstRefuseMalgreSonCertificatValide() throws Exception {
+        demarrer(true, new ControlesMesures(5_000, 30_000, 20, true, java.util.Set.of("APP-101")));
+        try (SSLSocket s = connecter("APP-101")) {
+            for (int i = 0; i < 50; i++) { envoyer(s, "APP-101"); Thread.sleep(20); }
+        } catch (IOException attendue) {
+            // le serveur a fermé la connexion : c'est le comportement voulu
+        }
+        attendre(() -> serveur.appareilsRevoquesRefuses() == 1);
+        assertTrue(recues.isEmpty(), "un appareil révoqué ne doit rien pouvoir envoyer");
+        assertEquals(1, serveur.appareilsRevoquesRefuses());
     }
 
     @Test

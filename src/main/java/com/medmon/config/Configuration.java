@@ -213,6 +213,9 @@ public final class Configuration {
         verifier(erreurs, () -> entier("reception.connexionsMax", 1, 1_000_000));
         verifier(erreurs, () -> entier("reception.tailleMaxLigne", 64, 1_000_000));
         verifier(erreurs, () -> entier("reception.delaiInactiviteMs", 0, 3_600_000));
+        verifier(erreurs, () -> entier("reception.avanceMaxMs", 0, 3_600_000));
+        verifier(erreurs, () -> entier("reception.retardMaxMs", 0, 86_400_000));
+        verifier(erreurs, () -> entier("reception.mesuresMaxParSeconde", 0, 1_000_000));
         verifier(erreurs, () -> choix("reception.threads", "virtuels", "systeme"));
         verifier(erreurs, () -> choix("db.type", "postgresql", "sqlite", "memoire"));
         verifier(erreurs, () -> texte("db.url"));

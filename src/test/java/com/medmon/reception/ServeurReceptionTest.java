@@ -63,6 +63,7 @@ class ServeurReceptionTest {
 
     private ServeurReception demarrer(com.medmon.traitement.ConsommateurMesures consommateur) throws IOException {
         serveur = new ServeurReception(0, contexteServeur, consommateur);
+        serveur.appliquerControles(ControlesMesures.AUCUN);   // ici on teste le transport, pas les contrôles
         serveur.demarrer();
         return serveur;
     }
@@ -75,7 +76,7 @@ class ServeurReceptionTest {
 
     private static String ligne(String appareil, int i) {
         return CodecMessage.encoder(new Mesure(appareil, "PAT-" + appareil, "101",
-                TypeParametre.FREQUENCE_CARDIAQUE, 60 + i % 40, Instant.ofEpochMilli(1766080000000L + i)));
+                TypeParametre.FREQUENCE_CARDIAQUE, 60 + i % 40, Instant.now()));
     }
 
     private static void attendre(BooleanSupplier condition, String message) throws InterruptedException {
@@ -178,6 +179,7 @@ class ServeurReceptionTest {
     void appareilMuetEstDeconnecteApresLeDelaiDInactivite() throws Exception {
         serveur = new ServeurReception(0, contexteServeur, m -> {},
                 new ServeurReception.Reglages(1024, 100, 300, true));
+        serveur.appliquerControles(ControlesMesures.AUCUN);   // ici on teste le transport, pas les contrôles
         serveur.demarrer();
         try (SSLSocket s = connecter()) {
             attendre(() -> serveur.connexionsActives() == 1, "connexion non comptée");
@@ -190,6 +192,7 @@ class ServeurReceptionTest {
     void refuseAuDelaDuNombreMaximalDeConnexions() throws Exception {
         serveur = new ServeurReception(0, contexteServeur, m -> {},
                 new ServeurReception.Reglages(1024, 2, 0, true));
+        serveur.appliquerControles(ControlesMesures.AUCUN);   // ici on teste le transport, pas les contrôles
         serveur.demarrer();
         try (SSLSocket a = connecter(); SSLSocket b = connecter()) {
             attendre(() -> serveur.connexionsActives() == 2, "connexions non comptées");
@@ -211,6 +214,7 @@ class ServeurReceptionTest {
         Queue<Mesure> recues = new ConcurrentLinkedQueue<>();
         serveur = new ServeurReception(0, contexteServeur, recues::add,
                 new ServeurReception.Reglages(1024, 100, 0, false));
+        serveur.appliquerControles(ControlesMesures.AUCUN);   // ici on teste le transport, pas les contrôles
         serveur.demarrer();
         try (SSLSocket s = connecter()) {
             Writer w = new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8);

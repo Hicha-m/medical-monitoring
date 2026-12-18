@@ -73,9 +73,21 @@ public final class PosteSurveillance implements AutoCloseable {
                         config.entier("reception.connexionsMax", 1, 1_000_000),
                         config.entier("reception.delaiInactiviteMs", 0, 3_600_000),
                         config.choix("reception.threads", "virtuels", "systeme").equals("virtuels")));
+        reception.appliquerControles(new com.medmon.reception.ControlesMesures(
+                config.entier("reception.avanceMaxMs", 0, 3_600_000),
+                config.entier("reception.retardMaxMs", 0, 86_400_000),
+                config.entier("reception.mesuresMaxParSeconde", 0, 1_000_000),
+                config.booleen("reception.verrouillerPatient", true),
+                listeTexte(config.texte("reception.appareilsRevoques", ""))));
         if (tlsMutuel) reception.exigerCertificatClient(config.booleen("reception.verifierIdentiteAppareil", true));
         if (config.texte("web.connexion").equals("obligatoire")) web.exigerConnexion(authentification(config));
         web.definirEtatSante(this::etatJson);
+    }
+
+    private static java.util.Set<String> listeTexte(String valeur) {
+        java.util.Set<String> r = new java.util.HashSet<>();
+        for (String s : valeur.split(",")) if (!s.isBlank()) r.add(s.strip());
+        return r;
     }
 
     /** Comptes des soignants ; en développement, crée le compte « infirmier » si le fichier n'existe pas. */
@@ -128,6 +140,10 @@ public final class PosteSurveillance implements AutoCloseable {
         champ(sb, "lignesRejetees", reception.lignesRejetees());
         champ(sb, "usurpationsRefusees", reception.usurpationsRefusees());
         champ(sb, "connexionsRefusees", reception.connexionsRefusees());
+        champ(sb, "mesuresInvraisemblables", reception.mesuresInvraisemblables());
+        champ(sb, "mesuresLimitees", reception.mesuresLimitees());
+        champ(sb, "incoherencesPatient", reception.incoherencesPatient());
+        champ(sb, "appareilsRevoquesRefuses", reception.appareilsRevoquesRefuses());
         champ(sb, "deconnexionsInactivite", reception.deconnexionsInactivite());
         champ(sb, "navigateursConnectes", diffuseur.nombreClients());
         champ(sb, "navigateursTropLents", diffuseur.clientsTropLents());
