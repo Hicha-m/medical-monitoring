@@ -74,6 +74,15 @@ public final class ServeurReception implements AutoCloseable {
     private volatile boolean identiteVerifiee;
     private final AtomicLong usurpationsRefusees = new AtomicLong();
 
+    /** Contrôles de vraisemblance (horloge, plage, débit, attache appareil → patient, révocation). */
+    private volatile ControlesMesures controles = ControlesMesures.PAR_DEFAUT;
+    private final ControlesMesures.Attaches attaches = new ControlesMesures.Attaches();
+    private volatile java.time.Clock horloge = java.time.Clock.systemUTC();
+    private final AtomicLong mesuresInvraisemblables = new AtomicLong();
+    private final AtomicLong mesuresLimitees = new AtomicLong();
+    private final AtomicLong incoherencesPatient = new AtomicLong();
+    private final AtomicLong appareilsRevoquesRefuses = new AtomicLong();
+
     public ServeurReception(int port, SSLContext contexteTls, ConsommateurMesures consommateur) {
         this(port, contexteTls, consommateur, Reglages.PAR_DEFAUT);
     }
@@ -99,6 +108,27 @@ public final class ServeurReception implements AutoCloseable {
         this.certificatClientExige = true;
         this.identiteVerifiee = verifierIdentite;
     }
+
+    /** Remplace les contrôles de vraisemblance (à appeler avant {@link #demarrer()}). */
+    public synchronized void appliquerControles(ControlesMesures nouveaux) {
+        if (socketServeur != null) throw new IllegalStateException("à appeler avant demarrer()");
+        this.controles = Objects.requireNonNull(nouveaux, "controles");
+    }
+
+    /** Pour les tests : horloge de référence du contrôle d'horodatage. */
+    void utiliserHorloge(java.time.Clock h) { this.horloge = Objects.requireNonNull(h); }
+
+    /** Mesures refusées : valeur hors plage physiologique ou horodatage trop éloigné de l'horloge du serveur. */
+    public long mesuresInvraisemblables() { return mesuresInvraisemblables.get(); }
+
+    /** Mesures jetées parce qu'un appareil dépassait son débit maximal. */
+    public long mesuresLimitees() { return mesuresLimitees.get(); }
+
+    /** Mesures refusées parce que l'appareil annonçait un autre patient (ou une autre chambre) que le sien. */
+    public long incoherencesPatient() { return incoherencesPatient.get(); }
+
+    /** Connexions refusées parce que l'appareil est révoqué. */
+    public long appareilsRevoquesRefuses() { return appareilsRevoquesRefuses.get(); }
 
     /** Lignes rejetées parce que l'appareilId ne correspond pas au certificat de l'appareil. */
     public long usurpationsRefusees() { return usurpationsRefusees.get(); }
@@ -172,10 +202,17 @@ public final class ServeurReception implements AutoCloseable {
                 JOURNAL.log(System.Logger.Level.WARNING, "Appareil sans certificat valide, connexion fermée : " + distante);
                 return;
             }
+            ControlesMesures c = controles;
+            if (c.estRevoque(identite)) {
+                appareilsRevoquesRefuses.incrementAndGet();
+                JOURNAL.log(System.Logger.Level.WARNING, "Appareil révoqué " + identite + ", connexion fermée : " + distante);
+                return;
+            }
+            ControlesMesures.Debit debit = new ControlesMesures.Debit(c.mesuresMaxParSeconde());
             LecteurLignes lignes = new LecteurLignes(lecteur, reglages.tailleMaxLigne());
             String ligne;
             while ((ligne = lignes.lire()) != null) {
-                traiterLigne(ligne, lignes.derniereTropLongue(), distante, identite);
+                traiterLigne(ligne, lignes.derniereTropLongue(), distante, identite, c, debit);
             }
         } catch (java.net.SocketTimeoutException e) {
             deconnexionsInactivite.incrementAndGet();
@@ -192,7 +229,8 @@ public final class ServeurReception implements AutoCloseable {
         }
     }
 
-    private void traiterLigne(String ligne, boolean tropLongue, SocketAddress distante, String identite) {
+    private void traiterLigne(String ligne, boolean tropLongue, SocketAddress distante, String identite,
+                              ControlesMesures c, ControlesMesures.Debit debit) {
         if (tropLongue) {
             lignesRejetees.incrementAndGet();
             JOURNAL.log(System.Logger.Level.WARNING,
@@ -205,7 +243,17 @@ public final class ServeurReception implements AutoCloseable {
             mesure = CodecMessage.decoder(ligne);
         } catch (FormatInvalideException e) {
             lignesRejetees.incrementAndGet();
-            JOURNAL.log(System.Logger.Level.WARNING, "Ligne rejetée de " + distante + " : " + e.getMessage());
+            JOURNAL.log(System.Logger.Level.WARNING, "Ligne rejetée de " + distante + " : "
+                    + com.medmon.securite.PourJournal.nettoyer(e.getMessage()));
+            return;
+        }
+        // Le débit est compté avant tout autre contrôle : un flot de lignes refusées coûte aussi.
+        if (!debit.accepter()) {
+            lignesRejetees.incrementAndGet();
+            if (mesuresLimitees.incrementAndGet() % 1000 == 1) {
+                JOURNAL.log(System.Logger.Level.WARNING, "Débit dépassé par " + mesure.appareilId() + " (" + distante
+                        + ") : plus de " + c.mesuresMaxParSeconde() + " mesures/s, mesures jetées");
+            }
             return;
         }
         if (identite != null && !identite.equals(mesure.appareilId())) {
@@ -213,6 +261,27 @@ public final class ServeurReception implements AutoCloseable {
             if (usurpationsRefusees.incrementAndGet() % 100 == 1) {
                 JOURNAL.log(System.Logger.Level.WARNING, "Ligne rejetée de " + distante + " : le certificat est celui de "
                         + identite + " mais la mesure se dit de " + mesure.appareilId());
+            }
+            return;
+        }
+        if (c.estRevoque(mesure.appareilId())) {   // sans TLS mutuel, l'identité n'est connue que par le message
+            lignesRejetees.incrementAndGet();
+            appareilsRevoquesRefuses.incrementAndGet();
+            return;
+        }
+        var invraisemblable = c.verifier(mesure, horloge);
+        if (invraisemblable.isPresent()) {
+            lignesRejetees.incrementAndGet();
+            if (mesuresInvraisemblables.incrementAndGet() % 100 == 1) {
+                JOURNAL.log(System.Logger.Level.WARNING, "Mesure refusée de " + mesure.appareilId() + " : " + invraisemblable.get());
+            }
+            return;
+        }
+        if (c.verrouillerPatient() && !attaches.coherente(mesure)) {
+            lignesRejetees.incrementAndGet();
+            if (incoherencesPatient.incrementAndGet() % 100 == 1) {
+                JOURNAL.log(System.Logger.Level.WARNING, "Mesure refusée : " + mesure.appareilId()
+                        + " est attaché à un autre patient que " + mesure.patientId());
             }
             return;
         }
