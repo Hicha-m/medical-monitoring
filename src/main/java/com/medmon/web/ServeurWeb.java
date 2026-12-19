@@ -43,6 +43,8 @@ import java.util.regex.Pattern;
  *   <li>{@code GET /events} : flux SSE (mesures et alertes)</li>
  *   <li>{@code GET /api/alertes/actives} : alertes en cours (JSON)</li>
  *   <li>{@code GET /api/historique?patient=PAT-001&type=FREQUENCE_CARDIAQUE&minutes=10} : mesures (JSON)</li>
+ *   <li>{@code GET /api/tendance?patient=PAT-001&type=SATURATION_OXYGENE&heures=48} : résumés par minute
+ *       (min, max, moyenne), disponibles après la purge des mesures brutes (ADR 0014)</li>
  * </ul>
  * Une requête = un thread virtuel : les connexions SSE, qui restent ouvertes, ne coûtent presque rien.
  */
@@ -71,6 +73,8 @@ public final class ServeurWeb implements AutoCloseable {
     private final AlerteRepository alertes;
     private volatile boolean demarre;
     private volatile Authentification authentification;
+    /** Adresses des mandataires inverses (Caddy...) dont on croit l'en-tête X-Forwarded-For. Vide = aucun. */
+    private volatile java.util.Set<String> proxysDeConfiance = java.util.Set.of();
     /** Acquittements et journal d'audit (null : acquittement serveur indisponible, ex. tests). */
     private volatile com.medmon.persistance.TraceRepository traces;
     private volatile java.util.function.Supplier<java.util.List<com.medmon.modele.Mesure>> dernieres = java.util.List::of;
@@ -114,6 +118,7 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/events", protege(this::evenements));
         serveur.createContext("/api/alertes/actives", protege(this::alertesActives));
         serveur.createContext("/api/historique", protege(this::historique));
+        serveur.createContext("/api/tendance", protege(this::tendance));
         serveur.createContext("/api/sante", publique(this::sante));   // compteurs seulement, aucune donnée patient
         serveur.createContext("/api/connexion", publique(this::connexion));
         serveur.createContext("/api/deconnexion", publique(this::deconnexion));
@@ -131,6 +136,25 @@ public final class ServeurWeb implements AutoCloseable {
      * Exige la connexion d'un soignant pour tout le tableau de bord et ses données (à appeler avant
      * {@link #demarrer()}). Sans appel, le tableau de bord est ouvert (démonstration, tests).
      */
+    /**
+     * Derrière un mandataire inverse (HTTPS public avec Let's Encrypt), toutes les requêtes viennent de son adresse :
+     * le blocage par adresse après des échecs de connexion bloquerait tout le monde, et l'audit ne verrait qu'une IP.
+     * Pour ces seules adresses, l'adresse du client est lue dans X-Forwarded-For (dernière entrée, ajoutée par le
+     * mandataire lui-même ; les précédentes peuvent être forgées par le client).
+     */
+    public void definirProxysDeConfiance(java.util.Set<String> adresses) {
+        this.proxysDeConfiance = java.util.Set.copyOf(adresses);
+    }
+
+    String adresseClient(HttpExchange ex) {
+        String directe = ex.getRemoteAddress().getAddress().getHostAddress();
+        if (!proxysDeConfiance.contains(directe)) return directe;
+        String transmise = ex.getRequestHeaders().getFirst("X-Forwarded-For");
+        if (transmise == null || transmise.isBlank()) return directe;
+        String derniere = transmise.substring(transmise.lastIndexOf(',') + 1).strip();
+        return derniere.matches("[0-9A-Fa-f:.]{2,45}") ? derniere : directe;
+    }
+
     public void exigerConnexion(Authentification authentification) {
         this.authentification = Objects.requireNonNull(authentification, "authentification");
     }
@@ -277,6 +301,33 @@ public final class ServeurWeb implements AutoCloseable {
                 mesures.historique(patient, type, maintenant.minus(Duration.ofMinutes(minutes)), maintenant)));
     }
 
+    /** Résumés par minute sur plusieurs heures : au plus 30 jours (≈ 43 000 points par paramètre). */
+    private void tendance(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        Map<String, String> p = parametres(ex.getRequestURI().getRawQuery());
+        String patient = p.get("patient");
+        if (patient == null || patient.isBlank()) {
+            repondreJson(ex, 400, Json.erreur("paramètre 'patient' obligatoire"));
+            return;
+        }
+        TypeParametre type;
+        int heures;
+        try {
+            type = TypeParametre.valueOf(p.getOrDefault("type", TypeParametre.FREQUENCE_CARDIAQUE.name()));
+            heures = Integer.parseInt(p.getOrDefault("heures", "24"));
+        } catch (IllegalArgumentException e) {
+            repondreJson(ex, 400, Json.erreur("'type' ou 'heures' invalide"));
+            return;
+        }
+        if (heures < 1 || heures > 30 * 24) {
+            repondreJson(ex, 400, Json.erreur("'heures' doit être entre 1 et " + 30 * 24));
+            return;
+        }
+        Instant maintenant = Instant.now();
+        repondreJson(ex, 200, Json.agregats(
+                mesures.tendance(patient, type, maintenant.minus(Duration.ofHours(heures)), maintenant)));
+    }
+
     private void statique(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
         String chemin = ex.getRequestURI().getPath();   // déjà décodé : "%2e%2e" devient ".." et est refusé
@@ -378,7 +429,7 @@ public final class ServeurWeb implements AutoCloseable {
         if (t == null) return;
         try {
             t.noter(new com.medmon.modele.EntreeAudit(Instant.now(), qui, action, detail,
-                    ex.getRemoteAddress().getAddress().getHostAddress()));
+                    adresseClient(ex)));
         } catch (RuntimeException e) {
             LOG.log(Level.SEVERE, "journal d'audit indisponible : " + action + " " + detail + " par " + qui, e);
         }
@@ -409,7 +460,7 @@ public final class ServeurWeb implements AutoCloseable {
         }
         Map<String, String> f = parametres(new String(corps, StandardCharsets.UTF_8));
         Authentification.Resultat r = auth.connecter(f.getOrDefault("identifiant", "").strip(),
-                f.getOrDefault("motdepasse", "").toCharArray(), ex.getRemoteAddress().getAddress().getHostAddress());
+                f.getOrDefault("motdepasse", "").toCharArray(), adresseClient(ex));
         switch (r) {
             case Authentification.Resultat.Reussie(String jeton) -> {
                 ex.getResponseHeaders().add("Set-Cookie", COOKIE_SESSION + "=" + jeton + "; Path=/; Max-Age="
@@ -422,7 +473,7 @@ public final class ServeurWeb implements AutoCloseable {
             case Authentification.Resultat.Refusee() -> {
                 String qui = com.medmon.securite.PourJournal.nettoyer(f.get("identifiant"));
                 LOG.warning(() -> "connexion refusée pour « " + qui + " » depuis "
-                        + ex.getRemoteAddress().getAddress().getHostAddress());
+                        + adresseClient(ex));
                 noterAudit(ex, qui, "CONNEXION_REFUSEE", "identifiants invalides");
                 rediriger(ex, "/connexion.html?erreur=identifiants");
             }

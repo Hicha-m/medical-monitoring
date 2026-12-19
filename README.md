@@ -11,7 +11,7 @@ Java 21, Maven, sans framework. Seule dépendance d'exécution : le pilote JDBC 
 
 ```bash
 ./scripts/generer-certificat.sh          # autorité, certificat du serveur et des 6 appareils (certs/)
-docker compose up -d postgres            # base PostgreSQL (medmon / medmon)
+docker compose -f docker-compose.dev.yml up -d   # base PostgreSQL (medmon / medmon)
 mvn package                              # compile et lance les tests
 
 # 1) le programme du poste de surveillance
@@ -44,6 +44,18 @@ Le simulateur sert aussi https://localhost:8444/ : contrôle complet des patient
 fausses alertes, pannes de capteur et de réseau, attaques), bibliothèque de 29 scénarios avec leur résultat attendu
 et éditeur de scénarios. Comptes administrateurs séparés des soignants (`config/admins.properties`, le mot de passe
 du compte `admin` s'affiche au premier lancement). Mode d'emploi : [docs/regie-simulation.md](docs/regie-simulation.md).
+
+## Déployer (VPS, Docker)
+
+```bash
+cp deploiement/env.exemple .env && nano .env          # mots de passe, nom public, premier compte
+docker compose up -d --build                          # poste (mode production) + PostgreSQL
+docker compose --profile simulateur up -d             # + appareils simulés
+docker compose --profile domaine up -d                # + HTTPS public Let's Encrypt (Caddy)
+```
+
+Guide complet (pare-feu, certificats, comptes, sauvegardes) : [docs/deploiement.md](docs/deploiement.md).
+Les mesures brutes sont gardées 24 h, puis résumées par minute pendant 30 jours (ADR 0014).
 
 ## Parcours de test de A à Z
 

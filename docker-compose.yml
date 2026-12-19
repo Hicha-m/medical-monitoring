@@ -1,13 +1,126 @@
+# Déploiement complet de medical-monitoring (VPS ou poste de service). Guide : docs/deploiement.md
+#
+#   cp deploiement/env.exemple .env   puis remplir les mots de passe
+#   docker compose up -d --build                         poste + base
+#   docker compose --profile simulateur up -d            + appareils simulés (démonstration)
+#   docker compose --profile domaine up -d               + HTTPS public Let's Encrypt (Caddy) sur 443
+#   docker compose run --rm poste compte <identifiant>   crée un compte soignant
+#
+# Tous les secrets viennent du fichier .env (jamais versionné). La base n'est exposée sur aucun port.
+
+x-image: &image
+  image: medical-monitoring:${MEDMON_VERSION:-local}
+  build: .
+
 services:
+  # Crée une fois les certificats manquants (autorité, serveur, appareils simulés), puis s'arrête.
+  certificats:
+    <<: *image
+    command: ["certificats"]
+    healthcheck: { disable: true }
+    user: "0"   # écrit dans des volumes neufs ; ne garde pas la main
+    environment:
+      MEDMON_TLS_MOTDEPASSE: ${MEDMON_TLS_MOTDEPASSE:?à définir dans .env}
+      MEDMON_NOM_PUBLIC: ${MEDMON_NOM_PUBLIC:-}
+      MEDMON_APPAREILS: ${MEDMON_SIMULATEUR_NOMBREAPPAREILS:-20}
+    volumes:
+      - autorite:/autorite        # clé de l'autorité : seulement ici
+      - certs:/certs
+      - appareils:/appareils
+    restart: "no"
+
   postgres:
     image: postgres:16
     environment:
       POSTGRES_DB: medmon
       POSTGRES_USER: medmon
-      POSTGRES_PASSWORD: medmon
-    ports:
-      - "5432:5432"
+      POSTGRES_PASSWORD: ${MEDMON_DB_MOTDEPASSE:?à définir dans .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U medmon -d medmon"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    networks: [interne]
+
+  poste:
+    <<: *image
+    command: ["poste"]
+    depends_on:
+      certificats: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+    environment:
+      MEDMON_SECURITE_MODE: production
+      MEDMON_TLS_MOTDEPASSE: ${MEDMON_TLS_MOTDEPASSE}
+      MEDMON_DB_URL: jdbc:postgresql://postgres:5432/medmon?reWriteBatchedInserts=true
+      MEDMON_DB_MOTDEPASSE: ${MEDMON_DB_MOTDEPASSE}
+      MEDMON_COMPTE_INITIAL: ${MEDMON_COMPTE_INITIAL:-}
+      MEDMON_COMPTE_INITIAL_MOTDEPASSE: ${MEDMON_COMPTE_INITIAL_MOTDEPASSE:-}
+      MEDMON_WEB_PROXYSDECONFIANCE: 172.28.0.10   # Caddy (profil domaine), seul autorisé à transmettre l'IP client
+      MEDMON_CONSERVATION_MESURESBRUTESHEURES: ${MEDMON_CONSERVATION_MESURESBRUTESHEURES:-24}
+      MEDMON_CONSERVATION_AGREGATSJOURS: ${MEDMON_CONSERVATION_AGREGATSJOURS:-30}
+      MEDMON_RECEPTION_APPAREILSREVOQUES: ${MEDMON_RECEPTION_APPAREILSREVOQUES:-}
+      JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError}
+    ports:
+      - "${MEDMON_ADRESSE_WEB:-0.0.0.0}:8443:8443"            # tableau de bord (HTTPS)
+      - "${MEDMON_ADRESSE_RECEPTION:-0.0.0.0}:9443:9443"      # appareils (TLS mutuel)
+    volumes:
+      - certs:/certs:ro
+      - comptes:/app/donnees
+    restart: unless-stopped
+    networks: [interne]
+
+  simulateur:
+    <<: *image
+    profiles: [simulateur]
+    command: ["simulateur"]
+    healthcheck: { disable: true }
+    depends_on:
+      poste: { condition: service_healthy }
+    environment:
+      MEDMON_TLS_MOTDEPASSE: ${MEDMON_TLS_MOTDEPASSE}
+      MEDMON_SIMULATEUR_HOTE: poste
+      MEDMON_SIMULATEUR_NOMBREAPPAREILS: ${MEDMON_SIMULATEUR_NOMBREAPPAREILS:-20}
+      MEDMON_SIMULATEUR_CERTIFICATS: individuels
+    volumes:
+      - certs:/certs:ro
+      - appareils:/appareils:ro
+    restart: unless-stopped
+    networks: [interne]
+
+  # HTTPS public avec un vrai certificat (Let's Encrypt, renouvelé tout seul). Exige un nom de domaine
+  # (MEDMON_NOM_PUBLIC) qui pointe vers le VPS et les ports 80 et 443 ouverts.
+  caddy:
+    image: caddy:2
+    profiles: [domaine]
+    depends_on:
+      poste: { condition: service_healthy }
+    environment:
+      MEDMON_NOM_PUBLIC: ${MEDMON_NOM_PUBLIC:-}   # obligatoire avec ce profil : le nom de domaine
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploiement/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certs:/certs:ro
+      - caddy-donnees:/data
+    restart: unless-stopped
+    networks:
+      interne:
+        ipv4_address: 172.28.0.10
+
+networks:
+  interne:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+
 volumes:
+  autorite:
+  certs:
+  appareils:
+  comptes:
   pgdata:
+  caddy-donnees:
