@@ -51,6 +51,20 @@ Chaque `ss` imprime le nombre de cartes, l'état « Temps réel » et les erreur
 Après une modification du code Java ou du front (les fichiers web sont dans le jar) :
 `node $D down && mvn -q -B package -DskipTests && node $D up`. `up` ne recompile que si le jar manque.
 
+## Régie de la simulation (panneau admin, port 8444)
+
+Le simulateur sert https://localhost:8444/ (mot de passe du compte `admin` affiché dans `target/run/sim.log` au premier
+lancement, stocké dans `config/admins.properties`). Provoquer un cas sans navigateur :
+
+```bash
+C=$(curl -sk -c - -d 'identifiant=admin&motdepasse=<mdp>' https://localhost:8444/api/connexion | awk '/medmon_regie/{print $6"="$7}')
+curl -sk -b "$C" -H 'X-Medmon-Action: 1' --data-urlencode 'script=0 FC 0 en 5s' -d cibles=PAT-003 https://localhost:8444/api/executer
+curl -sk -b "$C" -H 'X-Medmon-Action: 1' -d scenario=arret-cardiaque -d cibles=PAT-001 https://localhost:8444/api/executer
+```
+
+Jouer toute la bibliothèque et comparer à l'attendu : `NODE_TLS_REJECT_UNAUTHORIZED=0 node e2e/scenarios-regie.js <mdp infirmier> <mdp admin>`
+(~32 min, la dégradation lente dure 30 min ; `SCENARIOS=a,b` pour un sous-ensemble). Syntaxe : `docs/regie-simulation.md`.
+
 ## Tests
 
 ```bash

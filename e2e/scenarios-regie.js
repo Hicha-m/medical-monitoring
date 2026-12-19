@@ -75,7 +75,7 @@ async function jouer(patient, s, chambre) {
   // Compteurs globaux : attribués seulement au couloir qui joue les scénarios de rejet (les autres n'en produisent pas).
   if (patient === COULOIR_COMPTEURS) for (const k of COMPTEURS) if ((sante1[k] || 0) - (sante0[k] || 0)) deltas[k] = sante1[k] - sante0[k];
   const r = { patient, chambre, s, debut, fin, alertes, deltas };
-  console.log(`${patient} ${s.id} : ${alertes.length} alerte(s) ${JSON.stringify(deltas)}`);
+  console.log(`${patient} ${s.id} : ${alertes.length} alerte(s) ${JSON.stringify(deltas)} ${alertes.map((a) => decrireAlerte(a, debut)).join(" ; ")}`);
   return r;
 }
 

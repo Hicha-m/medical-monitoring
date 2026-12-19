@@ -38,7 +38,7 @@ import java.util.logging.Logger;
 /**
  * Panneau de régie de la simulation (HTTPS), servi par le simulateur et non par le poste de surveillance :
  * il fabrique les constantes des patients simulés, il n'a donc rien à faire dans le programme de l'hôpital
- * (aucune porte dérobée capable d'inventer des mesures dans le serveur). Voir docs/adr/0014-regie-simulation.md.
+ * (aucune porte dérobée capable d'inventer des mesures dans le serveur). Voir docs/adr/0015-regie-simulation.md.
  * <ul>
  *   <li>Comptes <b>administrateurs</b> séparés des soignants (fichier {@code simulateur.regie.comptes}), même
  *       mécanisme (PBKDF2, session, anti force brute), cookie de nom différent ;</li>

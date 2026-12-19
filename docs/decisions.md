@@ -36,6 +36,8 @@ pour le serveur. CPU : part des 4 cœurs utilisée par le programme du poste de 
 | D-18 | Seuils des 5 nouveaux paramètres | — | Plage normale : fiches-ide.fr ; seuils critiques : note 3 du score NEWS2 (SpO2 ≤ 91 %, PAS ≤ 90, FR ≤ 8 ou ≥ 25, T ≤ 35 °C) | Voir `config.properties` | Sources cliniques, ADR 0013 |
 | D-19 | Fréquence des paramètres | tout à 1 Hz / fréquence propre (FC, SpO2 1 s ; FR 4 s ; PA 30 s ; T 60 s) | 1000 patients : 6 000 contre **2 300 mesures/s** (÷ 2,6), p99 2 ms dans les deux cas, CPU 8,6 contre 6,9 %, base 101 contre 39 Go/jour | Fréquence propre | Mesuré (§3 ter) |
 | D-17 | Contrôles des mesures | aucun / horloge + plage + débit + attache patient + révocation | Aucun surcoût visible à 5000 appareils (p99 27 ms avant, 29–35 ms après, même machine) | Activés | Mesuré, ADR 0012 |
+| D-21 | Où mettre le panneau de régie | dans le poste (rôle admin) / dans le simulateur (comptes séparés) / fichiers en ligne de commande | Dans le poste, les mesures inventées ne passeraient ni par le TLS mutuel ni par les contrôles, et la porte resterait en production | **Simulateur, port 8444, 127.0.0.1** | Argumenté, ADR 0014 |
+| D-22 | Bruit de la fréquence respiratoire simulée | base 13–18, bruit ±1 / base 14–18, bruit ±0,6 | Patients sans épisode : **0,27** fausse alerte FR par patient et par heure (270/h à 1000 patients) contre **0,001** | base 14–18, ±0,6 | Mesuré, `PatientsStablesTest` |
 
 ## 2. Base de données (D-01, D-04, D-05, D-06)
 
