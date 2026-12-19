@@ -1,0 +1,3 @@
+mode,mesures,mesures_par_s,ms_par_mesure,cpu_ms_par_mesure
+connexion-persistante,20000,155167,0.01,0.01
+connexion-par-mesure,1000,22.71,44.03,6.37

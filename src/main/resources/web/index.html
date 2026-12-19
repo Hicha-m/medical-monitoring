@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>MedMon · Poste de surveillance</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="evitement" href="#contenu">Aller au contenu</a>
+
+  <div class="app">
+    <!-- ============================== Navigation latérale -->
+    <nav class="lateral" aria-label="Navigation principale">
+      <div class="marque">
+        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+          <rect x="1" y="1" width="30" height="30" rx="9" />
+          <polyline points="5,17 10,17 12.5,10.5 16,23 18.5,13 20.5,17 27,17" />
+        </svg>
+        <span class="marque-nom">MedMon</span>
+      </div>
+
+      <p class="menu-titre">Surveillance</p>
+      <ul class="menu">
+        <li>
+          <a href="#ensemble" data-vue="ensemble" aria-current="page">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="2.5" width="6" height="6" rx="1.5"/><rect x="11.5" y="2.5" width="6" height="6" rx="1.5"/><rect x="2.5" y="11.5" width="6" height="6" rx="1.5"/><rect x="11.5" y="11.5" width="6" height="6" rx="1.5"/></svg>
+            Vue d'ensemble
+          </a>
+        </li>
+        <li>
+          <a href="#journal" data-vue="journal">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a5 5 0 0 0-5 5v3.2L3.5 14h13L15 10.7V7.5a5 5 0 0 0-5-5Z"/><path d="M8 16.5a2 2 0 0 0 4 0"/></svg>
+            Journal des alertes
+            <span id="badge-alertes" class="badge" hidden>0</span>
+          </a>
+        </li>
+      </ul>
+
+      <div class="lateral-pied">
+        <p class="menu-titre">Poste</p>
+        <p class="service">Service de cardiologie<span>Poste de surveillance 1</span></p>
+        <form id="session" class="session" method="post" action="/api/deconnexion" hidden>
+          <span class="session-nom"><span class="lecteur-seul">Connecté : </span><span id="session-nom"></span></span>
+          <button type="submit" class="session-sortir">Se déconnecter</button>
+        </form>
+        <div id="connexion" class="connexion attente" role="status">
+          <span class="pastille" aria-hidden="true"></span>
+          <span class="texte">Connexion…</span>
+        </div>
+      </div>
+    </nav>
+
+    <!-- ============================== Contenu -->
+    <div class="principal">
+      <header class="entete">
+        <div>
+          <h1 id="titre-vue">Vue d'ensemble</h1>
+          <p class="sous-titre" id="date-jour"></p>
+        </div>
+        <div class="entete-droite">
+          <div class="segments" id="filtres" role="group" aria-label="Filtrer les chambres">
+            <button type="button" data-filtre="toutes" aria-pressed="true">Toutes</button>
+            <button type="button" data-filtre="alerte" aria-pressed="false">En alerte <span class="compte" id="compte-alerte">0</span></button>
+            <button type="button" data-filtre="silence" aria-pressed="false">Silencieuses <span class="compte" id="compte-silence">0</span></button>
+          </div>
+          <time id="horloge" class="horloge">--:--:--</time>
+        </div>
+      </header>
+
+      <!-- Annonces pour les lecteurs d'écran. -->
+      <div id="annonce-alerte" class="lecteur-seul" aria-live="assertive" aria-atomic="true"></div>
+      <div id="annonce-info" class="lecteur-seul" aria-live="polite" aria-atomic="true"></div>
+
+      <main id="contenu" tabindex="-1">
+        <!-- ---------------------------- Vue d'ensemble -->
+        <section id="vue-ensemble" class="vue" aria-labelledby="titre-vue">
+          <div class="kpis">
+            <article class="kpi">
+              <h2>Patients surveillés</h2>
+              <p class="kpi-valeur" id="kpi-patients">0</p>
+              <p class="kpi-detail" id="kpi-patients-detail">En attente des appareils</p>
+            </article>
+            <article class="kpi" id="kpi-alertes-bloc">
+              <h2>Alertes actives</h2>
+              <p class="kpi-valeur" id="kpi-alertes">0</p>
+              <div class="repartition" aria-hidden="true">
+                <span class="r-haute" id="rep-haute"></span><span class="r-basse" id="rep-basse"></span><span class="r-normal" id="rep-normal"></span>
+              </div>
+              <p class="kpi-detail"><span class="puce haute"></span><span id="kpi-hautes">0</span> hautes <span class="puce basse"></span><span id="kpi-basses">0</span> basses</p>
+            </article>
+            <article class="kpi">
+              <h2>Appareils en ligne</h2>
+              <p class="kpi-valeur"><span id="kpi-appareils">0</span><span class="kpi-total" id="kpi-appareils-total"> / 0</span></p>
+              <div class="jauge" aria-hidden="true"><span id="kpi-jauge"></span></div>
+              <p class="kpi-detail" id="kpi-appareils-detail">—</p>
+            </article>
+            <article class="kpi">
+              <h2>Mesures reçues</h2>
+              <p class="kpi-valeur"><span id="kpi-debit">0</span><span class="kpi-total"> / min</span></p>
+              <canvas id="kpi-sparkline" class="sparkline" role="img" aria-label="Débit de mesures sur les 5 dernières minutes"></canvas>
+            </article>
+          </div>
+
+          <section id="bandeau" class="bandeau" aria-labelledby="bandeau-titre" hidden>
+            <h2 id="bandeau-titre" class="bandeau-titre"></h2>
+            <ul id="liste-alertes" class="liste-alertes"></ul>
+          </section>
+
+          <h2 class="lecteur-seul">Chambres surveillées</h2>
+          <div id="grille" class="grille">
+            <p id="vide" class="vide">En attente des premières mesures des appareils…</p>
+          </div>
+          <p id="filtre-vide" class="vide" hidden>Aucune chambre ne correspond à ce filtre.</p>
+        </section>
+
+        <!-- ---------------------------- Journal -->
+        <section id="vue-journal" class="vue" hidden>
+          <div class="panneau">
+            <div class="panneau-entete">
+              <h2>Alertes des dernières 24 heures</h2>
+              <p class="panneau-note" id="journal-resume"></p>
+            </div>
+            <div class="tableau-defilant">
+              <table class="tableau">
+                <thead>
+                  <tr>
+                    <th scope="col">Début</th>
+                    <th scope="col">Chambre</th>
+                    <th scope="col">Patient</th>
+                    <th scope="col">Paramètre</th>
+                    <th scope="col">Niveau</th>
+                    <th scope="col" class="num">Valeur</th>
+                    <th scope="col" class="num">Durée</th>
+                    <th scope="col">Statut</th>
+                  </tr>
+                </thead>
+                <tbody id="journal-corps"></tbody>
+              </table>
+            </div>
+            <p id="journal-vide" class="vide">Aucune alerte sur les dernières 24 heures.</p>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- ============================== Détail d'un patient -->
+  <div id="voile" class="voile" hidden></div>
+  <aside id="detail" class="tiroir" role="dialog" aria-modal="true" aria-labelledby="detail-titre" hidden>
+    <header class="tiroir-entete">
+      <div>
+        <p class="surtitre">Chambre <span id="detail-chambre"></span></p>
+        <h2 id="detail-titre"></h2>
+        <p class="tiroir-ident" id="detail-appareil"></p>
+      </div>
+      <button type="button" id="detail-fermer" class="bouton-icone" aria-label="Fermer le détail">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>
+      </button>
+    </header>
+
+    <div id="detail-alerte" class="detail-alerte" hidden>
+      <div>
+        <p class="detail-alerte-titre" id="detail-alerte-titre"></p>
+        <p class="detail-alerte-texte" id="detail-alerte-texte"></p>
+      </div>
+      <button type="button" id="detail-acquitter" class="bouton">Acquitter</button>
+    </div>
+
+    <div id="detail-valeurs" class="detail-valeurs"></div>
+
+    <section class="detail-graphe">
+      <div class="detail-graphe-entete">
+        <h3>Tendance</h3>
+        <div class="segments petits" id="detail-plages" role="group" aria-label="Période affichée">
+          <button type="button" data-minutes="10" aria-pressed="true">10 min</button>
+          <button type="button" data-minutes="30" aria-pressed="false">30 min</button>
+          <button type="button" data-minutes="60" aria-pressed="false">1 h</button>
+          <button type="button" data-minutes="360" aria-pressed="false">6 h</button>
+        </div>
+      </div>
+      <canvas id="detail-canvas" class="detail-canvas" role="img" aria-label="Tendance du paramètre"></canvas>
+      <p class="legende"><span class="legende-zone"></span> Plage normale <span class="legende-alerte"></span> Période en alerte</p>
+      <dl class="stats" id="detail-stats"></dl>
+    </section>
+
+    <section class="detail-historique">
+      <h3>Alertes de ce patient (24 h)</h3>
+      <ul id="detail-alertes" class="detail-liste"></ul>
+    </section>
+  </aside>
+
+  <!-- ============================== Modèles -->
+  <template id="modele-carte">
+    <article class="carte" tabindex="0" role="button">
+      <header class="carte-entete">
+        <span class="carte-chambre"><span class="lecteur-seul">Chambre </span><span class="chambre-numero"></span></span>
+        <span class="carte-ident"><span class="patient"></span><span class="appareil"></span></span>
+        <span class="etat">En attente</span>
+      </header>
+      <div class="parametres"></div>
+      <footer class="carte-pied">
+        <span class="derniere-bloc">Dernière mesure <time class="derniere">—</time></span>
+        <span class="silence" hidden>
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5 15 14H1z"/><path d="M8 6v3.5M8 11.5v.5"/></svg>
+          Appareil silencieux
+        </span>
+      </footer>
+    </article>
+  </template>
+
+  <template id="modele-parametre">
+    <section class="parametre">
+      <canvas class="trace" role="img"></canvas>
+      <div class="lecture">
+        <p class="lecture-entete"><span class="libelle"></span><span class="unite"></span></p>
+        <p class="valeur">—</p>
+        <p class="plage"></p>
+      </div>
+    </section>
+  </template>
+
+  <script src="app.js"></script>
+</body>
+</html>

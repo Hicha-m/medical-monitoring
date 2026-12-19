@@ -1,0 +1,246 @@
+package com.medmon.traitement;
+
+import com.medmon.modele.Alerte;
+import com.medmon.modele.Mesure;
+import com.medmon.modele.NiveauAlerte;
+import com.medmon.modele.Seuil;
+import com.medmon.modele.TypeParametre;
+import com.medmon.traitement.Fakes.FauxAlerteRepository;
+import com.medmon.traitement.Fakes.FauxDiffuseur;
+import com.medmon.traitement.Fakes.FauxMesureRepository;
+import com.medmon.traitement.Fakes.Journal;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.Collectors;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class PipelineTraitementTest {
+    private static final TypeParametre FC = TypeParametre.FREQUENCE_CARDIAQUE;
+
+    private Journal journal;
+    private FauxDiffuseur diffuseur;
+    private FauxMesureRepository mesures;
+    private FauxAlerteRepository alertes;
+    private MoteurAlertes moteur;
+    private PipelineTraitement pipeline;
+
+    @BeforeEach
+    void preparer() {
+        journal = new Journal();
+        diffuseur = new FauxDiffuseur(journal);
+        mesures = new FauxMesureRepository(journal);
+        alertes = new FauxAlerteRepository(journal);
+        moteur = new MoteurAlertes(Map.of(FC, new Seuil(FC, 60, 100)));
+        pipeline = new PipelineTraitement(moteur, mesures, alertes, diffuseur);
+    }
+
+    private static Mesure mesure(String patient, double valeur, long t) {
+        return new Mesure("APP-" + patient, patient, "101", FC, valeur, Instant.ofEpochMilli(t));
+    }
+
+    private void envoyer(String patient, double... valeurs) {
+        long t = 1;
+        for (double v : valeurs) pipeline.consommer(mesure(patient, v, t++));
+    }
+
+    @Test
+    void sequenceHauteOuvertePuisFermee() {
+        envoyer("P1", 70, 110, 115, 90);
+
+        assertEquals(1, alertes.ouvertes.size());
+        assertEquals(1, alertes.fermees.size());
+        Alerte fermee = alertes.fermees.get(0);
+        assertEquals(alertes.ouvertes.get(0).id(), fermee.id(), "la fermeture porte l'id de la base");
+        assertEquals(NiveauAlerte.HAUTE, fermee.niveau());
+        assertEquals(Instant.ofEpochMilli(4), fermee.fin());
+
+        assertEquals(2, diffuseur.alertes.size());
+        assertNotNull(diffuseur.alertes.get(0).id(), "l'alerte diffusée porte son id");
+        assertTrue(diffuseur.alertes.get(0).estActive());
+        assertFalse(diffuseur.alertes.get(1).estActive());
+        assertEquals(4, diffuseur.mesures.size());
+        assertEquals(4, mesures.mesures.size());
+    }
+
+    @Test
+    void sequenceHauteFermeePuisBasseOuverte() {
+        envoyer("P1", 70, 110, 45);
+
+        assertEquals(List.of(NiveauAlerte.HAUTE, NiveauAlerte.BASSE),
+                alertes.ouvertes.stream().map(Alerte::niveau).toList());
+        assertEquals(1, alertes.fermees.size());
+        assertEquals(NiveauAlerte.HAUTE, alertes.fermees.get(0).niveau());
+        assertEquals(1, alertes.actives().size());
+        assertEquals(NiveauAlerte.BASSE, alertes.actives().get(0).niveau());
+        // Fermeture diffusée avant la nouvelle ouverture.
+        List<String> evtAlertes = journal.evenements.stream().filter(e -> e.startsWith("diffusion-alerte")).toList();
+        assertEquals(List.of("diffusion-alerte HAUTE ouverte", "diffusion-alerte HAUTE fermee",
+                "diffusion-alerte BASSE ouverte"), evtAlertes);
+    }
+
+    @Test
+    void deuxPatientsIndependants() {
+        pipeline.consommer(mesure("P1", 110, 1));
+        pipeline.consommer(mesure("P2", 50, 1));
+        pipeline.consommer(mesure("P1", 80, 2));
+        pipeline.consommer(mesure("P2", 40, 2));
+
+        assertEquals(2, alertes.ouvertes.size());
+        assertEquals(1, alertes.fermees.size());
+        assertEquals("P1", alertes.fermees.get(0).patientId());
+        assertEquals(1, alertes.actives().size());
+        assertEquals("P2", alertes.actives().get(0).patientId());
+        assertEquals(NiveauAlerte.BASSE, alertes.actives().get(0).niveau());
+    }
+
+    @Test
+    void diffusionAvantEnregistrement() {
+        pipeline.consommer(mesure("P1", 110, 1));
+        assertEquals(List.of("diffusion-mesure 110.0", "base-ouvrir HAUTE", "diffusion-alerte HAUTE ouverte",
+                "enregistrement-mesure 110.0"), journal.evenements);
+
+        journal.evenements.clear();
+        pipeline.consommer(mesure("P1", 80, 2));
+        assertEquals(List.of("diffusion-mesure 80.0", "base-fermer HAUTE", "diffusion-alerte HAUTE fermee",
+                "enregistrement-mesure 80.0"), journal.evenements);
+    }
+
+    @Test
+    void diffusionContinueSiLaBaseEchoue() {
+        mesures.enPanne = true;
+        alertes.enPanne = true;
+
+        assertDoesNotThrow(() -> envoyer("P1", 70, 110, 90));
+
+        assertEquals(3, diffuseur.mesures.size(), "toutes les mesures sont diffusées");
+        assertEquals(2, diffuseur.alertes.size(), "ouverture et fermeture diffusées malgré la panne");
+        assertTrue(diffuseur.alertes.get(0).estActive());
+        assertFalse(diffuseur.alertes.get(1).estActive());
+        assertTrue(mesures.mesures.isEmpty());
+    }
+
+    @Test
+    void alerteOuverteEtFermeePendantUnePanneEstRattrapeeEnBase() {
+        alertes.enPanne = true;
+        envoyer("P1", 70, 110, 90);              // ouverte puis fermée pendant la panne
+        assertEquals(1, pipeline.alertesEnAttenteBase());
+        assertEquals(0, pipeline.rattraperAlertes(), "base toujours en panne : rien n'est écrit");
+
+        alertes.enPanne = false;
+        assertEquals(1, pipeline.rattraperAlertes());
+        assertEquals(0, pipeline.alertesEnAttenteBase());
+        assertEquals(1, alertes.ouvertes.size(), "l'alerte figure dans l'historique de la base");
+        assertEquals(1, alertes.fermees.size(), "avec sa fin");
+        assertEquals(alertes.ouvertes.get(0).id(), alertes.fermees.get(0).id());
+        assertTrue(alertes.actives().isEmpty());
+    }
+
+    @Test
+    void alerteEncoreActiveRattrapeePuisFermeeNormalement() {
+        alertes.enPanne = true;
+        envoyer("P1", 110);
+        alertes.enPanne = false;
+        pipeline.rattraperAlertes();
+        assertEquals(1, alertes.actives().size());
+        Alerte rattrapee = diffuseur.alertes.get(diffuseur.alertes.size() - 1);
+        assertNotNull(rattrapee.id(), "l'écran reçoit l'alerte avec son id");
+        envoyer("P1", 80);
+        assertTrue(alertes.actives().isEmpty(), "la fermeture suit l'id rattrapé");
+    }
+
+    @Test
+    void fermetureEchoueePuisRattrapee() {
+        envoyer("P1", 110);
+        alertes.enPanne = true;
+        envoyer("P1", 80);
+        assertEquals(1, pipeline.alertesEnAttenteBase());
+        alertes.enPanne = false;
+        assertEquals(1, pipeline.rattraperAlertes());
+        assertTrue(alertes.actives().isEmpty());
+    }
+
+    @Test
+    void retourDeLaBaseApresPanne() {
+        mesures.enPanne = true;
+        pipeline.consommer(mesure("P1", 70, 1));
+        mesures.enPanne = false;
+        pipeline.consommer(mesure("P1", 72, 2));
+        assertEquals(1, mesures.mesures.size());
+        assertEquals(2, diffuseur.mesures.size());
+    }
+
+    @Test
+    void concurrentSansAlerteEnDouble() throws Exception {
+        int nbPatients = 8;
+        int nbMesures = 2000;
+        ExecutorService pool = Executors.newFixedThreadPool(16);
+        CountDownLatch depart = new CountDownLatch(1);
+        List<Future<?>> taches = new ArrayList<>();
+        try {
+            // Plusieurs threads par patient, valeurs aléatoires dans / hors plage.
+            for (int p = 0; p < nbPatients; p++) {
+                String patient = "P" + p;
+                for (int fil = 0; fil < 2; fil++) {
+                    taches.add(pool.submit(() -> {
+                        depart.await();
+                        ThreadLocalRandom r = ThreadLocalRandom.current();
+                        for (int i = 0; i < nbMesures; i++) {
+                            double[] choix = {45, 80, 120};
+                            pipeline.consommer(mesure(patient, choix[r.nextInt(3)], System.nanoTime()));
+                        }
+                        return null;
+                    }));
+                }
+            }
+            depart.countDown();
+            for (Future<?> f : taches) f.get();
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // Au plus une alerte active par patient, en base comme dans le moteur.
+        Map<String, Long> activesParPatient = alertes.actives().stream()
+                .collect(Collectors.groupingBy(Alerte::patientId, Collectors.counting()));
+        activesParPatient.values().forEach(n -> assertEquals(1L, n));
+        assertEquals(moteur.alertesActives().size(), alertes.actives().size());
+
+        // Chaque fermeture porte un id valide, jamais deux fois le même.
+        List<Long> idsFermes = alertes.fermees.stream().map(Alerte::id).toList();
+        assertEquals(idsFermes.size(), idsFermes.stream().distinct().count(), "fermeture en double");
+        assertEquals(alertes.ouvertes.size(), alertes.fermees.size() + alertes.actives().size());
+
+        // Toutes les mesures diffusées et enregistrées.
+        assertEquals(nbPatients * 2 * nbMesures, diffuseur.mesures.size());
+        assertEquals(nbPatients * 2 * nbMesures, mesures.mesures.size());
+    }
+
+    @Test
+    void appareilMuetLeveUneAlerteSignalPerduPuisLaFerme() {
+        MoteurAlertes m = new MoteurAlertes(Map.of(FC, new Seuil(FC, 60, 100)), new ReglesAlerte(
+                java.time.Duration.ZERO, java.time.Duration.ZERO, java.time.Duration.ZERO, Map.of(),
+                java.time.Duration.ofSeconds(10)));
+        PipelineTraitement p = new PipelineTraitement(m, mesures, alertes, diffuseur);
+        p.consommer(mesure("P1", 72, 1));
+        Instant maintenant = Instant.now();
+        assertEquals(0, p.verifierSignaux(maintenant.plusSeconds(5)), "5 s : encore normal");
+        assertEquals(1, p.verifierSignaux(maintenant.plusSeconds(11)));
+        assertEquals(0, p.verifierSignaux(maintenant.plusSeconds(12)), "pas de doublon");
+        assertEquals(1, alertes.actives().size());
+        assertEquals(NiveauAlerte.SIGNAL_PERDU, alertes.actives().get(0).niveau());
+        assertEquals(NiveauAlerte.SIGNAL_PERDU, diffuseur.alertes.get(diffuseur.alertes.size() - 1).niveau());
+
+        p.consommer(mesure("P1", 73, 2));
+        assertTrue(alertes.actives().isEmpty(), "le signal revient : alerte fermée");
+    }
+}

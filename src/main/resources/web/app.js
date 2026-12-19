@@ -1,0 +1,1099 @@
+/*
+ * MedMon · tableau de bord du poste de surveillance (HTML + JS vanilla, sans dépendance).
+ *
+ * Données :
+ *   - /events (SSE)            : événements « mesure », « mesures » (lot) et « alerte » en temps réel ;
+ *   - /api/seuils              : plages normales par paramètre ;
+ *   - /api/alertes/recentes    : alertes des dernières 24 h (journal, resynchronisation) ;
+ *   - /api/historique          : mesures d'un patient (courbes, vue détail) ;
+ *   - /api/acquittements       : alertes déjà prises en compte (partagé entre tous les écrans, événement « acquittement ») ;
+ *   - /api/session             : soignant connecté.
+ * Tout est générique par type de paramètre : libellé et unité viennent des événements.
+ */
+(() => {
+  'use strict';
+
+  // ------------------------------------------------------------------ réglages
+  const FENETRE_CARTE_MS = 60 * 1000;        // courbe des cartes : dernière minute
+  const SILENCE_MS = 5000;                   // appareil silencieux au-delà
+  const IMAGE_MIN_MS = 1000 / 30;            // rendu continu plafonné à 30 images/s
+  const RETARD_MIN_MS = 100, RETARD_MAX_MS = 2000;  // retard de la courbe = intervalle estimé, borné
+  const RECONNEXION_MAX_MS = 30000;
+  const SEAU_DEBIT_MS = 10000;               // débit de mesures : seaux de 10 s
+  const NB_SEAUX_DEBIT = 30;                 // sur 5 minutes
+
+  const css = getComputedStyle(document.documentElement);
+  const couleur = (nom) => css.getPropertyValue(nom).trim();
+  const C = {
+    vital: couleur('--vital'), haute: couleur('--haute'), basse: couleur('--basse'),
+    silence: couleur('--silence'), filet: couleur('--filet'), texte3: couleur('--texte-3'),
+  };
+  /**
+   * Présentation de chaque paramètre, sur le modèle des moniteurs de chevet : couleur de trace conventionnelle
+   * (FC verte, SpO2 cyan, respiration jaune, température violette), décimales, et place dans la carte.
+   * courbe : tracé de la dernière minute (paramètres continus) ; sinon une case chiffrée compacte.
+   * La diastolique s'affiche dans la case de la systolique (« PA 120/78 »).
+   */
+  const PARAMETRES = {
+    FREQUENCE_CARDIAQUE: { abr: 'FC', couleur: C.vital, dec: 0, ordre: 1, courbe: true },
+    SATURATION_OXYGENE: { abr: 'SpO₂', couleur: '#4fd1ff', dec: 0, ordre: 2, courbe: true },
+    PRESSION_SYSTOLIQUE: { abr: 'PA', couleur: '#e8ecea', dec: 0, ordre: 3 },
+    PRESSION_DIASTOLIQUE: { abr: 'PAD', couleur: '#e8ecea', dec: 0, ordre: 4, dansSystolique: true },
+    FREQUENCE_RESPIRATOIRE: { abr: 'FR', couleur: '#e9de6a', dec: 0, ordre: 5 },
+    TEMPERATURE: { abr: 'T°', couleur: '#c3a5ff', dec: 1, ordre: 6 },
+  };
+  const infoType = (type) => PARAMETRES[type] || { abr: null, couleur: '#6fb6ff', dec: 1, ordre: 99 };
+  const couleurType = (type) => infoType(type).couleur;
+
+  const $ = (id) => document.getElementById(id);
+
+  // ------------------------------------------------------------------ état
+  /** chambre -> { chambre, patientId, appareilId, el, derniere, parametres: Map(type -> p) } */
+  const chambres = new Map();
+  /** id -> alerte (actives et terminées, 24 h) */
+  const alertes = new Map();
+  /** Ids d'alertes fermées : une photo serveur arrivée en retard ne doit pas les rouvrir. */
+  const fermees = new Set();
+  /** Alertes reçues en direct pendant un chargement de la photo serveur. */
+  let recuesPendantChargement = null;
+  /** id d'alerte -> { par, a } : acquittements enregistrés par le serveur, identiques sur tous les écrans. */
+  const acquittees = new Map();
+  let seuils = {};
+  const debit = { seaux: new Array(NB_SEAUX_DEBIT).fill(0), seauCourant: Math.floor(Date.now() / SEAU_DEBIT_MS) };
+  let filtre = 'toutes';
+  let vue = 'ensemble';
+  const detail = { chambre: null, type: null, minutes: 10, series: new Map(), retourFocus: null };
+
+  // ------------------------------------------------------------------ formats
+  const fmtHeure = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const fmtHeureCourte = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const fmtDate = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  // Formateurs créés une fois : toLocaleString à chaque appel coûte cher à des milliers de mesures/s.
+  const formatsNombre = [0, 1, 2].map((d) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const nombre = (v, dec = 0) => (v == null || Number.isNaN(v) ? '—' : formatsNombre[dec].format(v));
+  const valeurAffichee = (v, type) => nombre(v, infoType(type).dec);
+
+  function duree(ms) {
+    const s = Math.max(0, Math.floor(ms / 1000));
+    if (s < 60) return `${s} s`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m} min ${String(s % 60).padStart(2, '0')}`;
+    return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
+  }
+  const comparerChambres = (a, b) => a.localeCompare(b, 'fr', { numeric: true });
+
+  // ------------------------------------------------------------------ alertes : requêtes d'état
+  const estActive = (a) => a.fin == null;
+  /*
+   * Index des alertes actives par patient, reconstruit seulement quand les alertes changent :
+   * les cartes le consultent à chaque image, un balayage de toutes les alertes coûterait trop cher
+   * avec des centaines de patients.
+   */
+  let indexActives = null;
+  const invaliderActives = () => { indexActives = null; };
+  const AUCUNE = [];
+  function activesDe(patientId) {
+    if (!indexActives) {
+      indexActives = new Map();
+      for (const a of alertes.values()) {
+        if (!estActive(a)) continue;
+        if (!indexActives.has(a.patientId)) indexActives.set(a.patientId, []);
+        indexActives.get(a.patientId).push(a);
+      }
+    }
+    return indexActives.get(patientId) || AUCUNE;
+  }
+  const activeDe = (patientId, type) => activesDe(patientId).find((a) => a.type === type);
+  const toutesActives = () => [...alertes.values()].filter(estActive).sort((a, b) => a.debut - b.debut);
+
+  /** Une alerte pas encore enregistrée en base (panne) arrive sans id : clé provisoire, remplacée au rattrapage. */
+  const cleProvisoire = (a) => `p:${a.patientId}|${a.type}|${a.niveau}|${a.debut}`;
+  const cleAlerte = (a) => (a.id == null ? cleProvisoire(a) : a.id);
+
+  const estClinique = (a) => a.niveau === 'HAUTE' || a.niveau === 'BASSE';
+  /** Libellé d'une alerte : « Critique · haute », « Basse », « Signal perdu »... */
+  function libelleNiveau(a) {
+    if (a.niveau === 'SIGNAL_PERDU') return 'Signal perdu';
+    const n = a.niveau === 'HAUTE' ? 'haute' : 'basse';
+    return a.gravite === 'CRITIQUE' ? `Critique · ${n}` : n.replace(/^./, (x) => x.toUpperCase());
+  }
+  const classesAlerte = (a) => `${a.niveau}${a.gravite === 'CRITIQUE' && estClinique(a) ? ' CRITIQUE' : ''}`;
+  const texteAcquittement = (id) => {
+    const q = acquittees.get(id);
+    return q ? `acquittée par ${q.par} à ${fmtHeureCourte.format(q.a)}` : '';
+  };
+
+  // ------------------------------------------------------------------ canvas
+  /*
+   * Taille des canvas suivie par ResizeObserver : lire getBoundingClientRect à chaque image forcerait
+   * le navigateur à recalculer la mise en page de toute la grille (mesuré : 40 % du temps à 1000 cartes).
+   */
+  const tailles = new WeakMap();
+  const observateurTaille = 'ResizeObserver' in window ? new ResizeObserver((entrees) => {
+    for (const e of entrees) {
+      tailles.set(e.target, { width: e.contentRect.width, height: e.contentRect.height });
+      if (e.target.id === 'detail-canvas') planifierRedessin('detail');
+    }
+  }) : null;
+  function preparer(canvas) {
+    let r = tailles.get(canvas);
+    if (!r && observateurTaille) {
+      // Taille inconnue : l'observateur la donnera avant le prochain affichage, on dessinera alors.
+      // (getBoundingClientRect ici, pour 1000 cartes créées d'un coup, coûtait une mise en page complète chacune.)
+      tailles.set(canvas, r = { width: 0, height: 0 });
+      observateurTaille.observe(canvas);
+    } else if (!r) {
+      r = canvas.getBoundingClientRect();
+    }
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, r.width, r.height);
+    return { ctx, w: r.width, h: r.height };
+  }
+
+  function alpha(hex, a) {
+    const n = parseInt(hex.replace('#', ''), 16);
+    return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+  }
+
+  /** Bornes verticales : la plage normale reste visible, les valeurs ne sortent jamais du cadre. */
+  function bornesY(type, valeurs) {
+    const s = seuils[type];
+    // Marges proportionnelles à la plage : 15 bpm conviennent à la FC, pas à la température (36–38 °C).
+    const marge = s ? Math.max((s.max - s.min) * 0.4, 1) : 5;
+    let lo = s ? s.min - marge : Infinity, hi = s ? s.max + marge : -Infinity;
+    for (const v of valeurs) { if (v < lo) lo = v - marge / 3; if (v > hi) hi = v + marge / 3; }
+    if (!Number.isFinite(lo)) { lo = 0; hi = 1; }
+    return { lo, hi };
+  }
+
+  /**
+   * Trace une série temporelle façon moniteur : zone normale en pointillés, ligne lumineuse,
+   * point brillant sur la dernière valeur. Utilisé par les cartes et par la vue détail.
+   */
+  function tracerSerie(canvas, { type, points, debut, fin, couleurLigne, periodesAlerte = [], axes = false, tRendu = null }) {
+    const { ctx, w, h } = preparer(canvas);
+    if (w < 10 || h < 10) return;   // pas encore mis en page
+    const marge = axes ? { g: 34, d: 8, h: 8, b: 22 } : { g: 2, d: 6, h: 6, b: 6 };
+    const lw = w - marge.g - marge.d, lh = h - marge.h - marge.b;
+    const { lo, hi } = bornesY(type, points.map((p) => p.v));
+    const X = (t) => marge.g + ((t - debut) / (fin - debut)) * lw;
+    const Y = (v) => marge.h + (1 - (v - lo) / (hi - lo)) * lh;
+
+    // Périodes en alerte (vue détail).
+    for (const p of periodesAlerte) {
+      const x0 = Math.max(marge.g, X(p.debut)), x1 = Math.min(marge.g + lw, X(p.fin ?? fin));
+      if (x1 <= x0) continue;
+      ctx.fillStyle = alpha(p.niveau === 'HAUTE' ? C.haute : C.basse, 0.13);
+      ctx.fillRect(x0, marge.h, x1 - x0, lh);
+    }
+
+    // Plage normale.
+    const s = seuils[type];
+    if (s) {
+      const y0 = Y(s.max), y1 = Y(s.min);
+      ctx.fillStyle = alpha(C.vital, 0.05);
+      ctx.fillRect(marge.g, y0, lw, y1 - y0);
+      ctx.setLineDash([3, 4]);
+      ctx.strokeStyle = alpha(C.vital, 0.28);
+      ctx.lineWidth = 1;
+      for (const y of [y0, y1]) { ctx.beginPath(); ctx.moveTo(marge.g, y); ctx.lineTo(marge.g + lw, y); ctx.stroke(); }
+      ctx.setLineDash([]);
+    }
+
+    // Axes (vue détail).
+    if (axes) {
+      ctx.fillStyle = C.texte3;
+      ctx.font = '11px ui-monospace, Menlo, monospace';
+      ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+      // Pas des graduations : 4 à 6 lignes quelle que soit l'échelle du paramètre.
+      const pas = [0.5, 1, 2, 5, 10, 20, 40, 50, 100].find((x) => (hi - lo) / x <= 6) || 100;
+      ctx.strokeStyle = C.filet; ctx.lineWidth = 1;
+      for (let v = Math.ceil(lo / pas) * pas; v <= hi; v += pas) {
+        ctx.fillText(nombre(v, pas < 1 ? 1 : 0), marge.g - 6, Y(v));
+        ctx.beginPath(); ctx.moveTo(marge.g, Y(v)); ctx.lineTo(marge.g + lw, Y(v)); ctx.stroke();
+      }
+      ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      const nbTicks = 5;
+      for (let i = 0; i <= nbTicks; i++) {
+        const t = debut + ((fin - debut) * i) / nbTicks;
+        ctx.textAlign = i === 0 ? 'left' : i === nbTicks ? 'right' : 'center';
+        ctx.fillText((fin - debut < 10 * 60000 ? fmtHeure : fmtHeureCourte).format(t), X(t), marge.h + lh + 6);
+      }
+    }
+
+    const visibles = pointsVisibles(points, debut, fin, tRendu);
+    if (visibles.length === 0) return;
+    // La courbe entre par le bord gauche (point juste avant « debut ») : on la coupe à la zone de tracé.
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(marge.g, 0, lw, h);
+    ctx.clip();
+
+    // Remplissage léger sous la courbe.
+    ctx.beginPath();
+    visibles.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(p.v)) : ctx.moveTo(X(p.t), Y(p.v))));
+    ctx.lineTo(X(visibles.at(-1).t), marge.h + lh);
+    ctx.lineTo(X(visibles[0].t), marge.h + lh);
+    ctx.closePath();
+    const degrade = ctx.createLinearGradient(0, marge.h, 0, marge.h + lh);
+    degrade.addColorStop(0, alpha(couleurLigne, 0.18));
+    degrade.addColorStop(1, alpha(couleurLigne, 0));
+    ctx.fillStyle = degrade;
+    ctx.fill();
+
+    // Ligne lumineuse.
+    ctx.beginPath();
+    visibles.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(p.v)) : ctx.moveTo(X(p.t), Y(p.v))));
+    ctx.strokeStyle = couleurLigne;
+    ctx.lineWidth = axes ? 1.8 : 1.6;
+    ctx.lineJoin = 'round';
+    ctx.shadowColor = alpha(couleurLigne, 0.6);
+    ctx.shadowBlur = 6;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Dernière valeur.
+    const d = visibles.at(-1);
+    ctx.beginPath();
+    ctx.arc(X(d.t), Y(d.v), 3, 0, Math.PI * 2);
+    ctx.fillStyle = couleurLigne;
+    ctx.shadowColor = couleurLigne; ctx.shadowBlur = 10;
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.restore();
+  }
+
+  /**
+   * Points à tracer sur [debut, fin]. Avec tRendu (rendu continu), on garde le dernier point
+   * avant « debut » pour que la courbe sorte proprement à gauche, et on termine par un point
+   * interpolé exactement à tRendu : la tête de la courbe avance alors à chaque image au lieu
+   * de sauter d'une mesure à l'autre.
+   */
+  function pointsVisibles(points, debut, fin, tRendu) {
+    if (tRendu == null) return points.filter((p) => p.t >= debut && p.t <= fin);
+    const res = [];
+    let avant = null;
+    for (const p of points) {
+      if (p.t < debut) { avant = p; continue; }
+      if (p.t <= tRendu) { if (!res.length && avant) res.push(avant); res.push(p); continue; }
+      // Premier point après tRendu : on interpole entre le précédent et lui.
+      const prec = res.at(-1) || avant;
+      if (prec) {
+        if (!res.length) res.push(prec);
+        const k = (tRendu - prec.t) / (p.t - prec.t);
+        res.push({ t: tRendu, v: prec.v + (p.v - prec.v) * k });
+      }
+      break;
+    }
+    return res;
+  }
+
+  function sparkline(canvas, valeurs) {
+    const { ctx, w, h } = preparer(canvas);
+    const max = Math.max(1, ...valeurs);
+    const pas = w / (valeurs.length - 1);
+    ctx.beginPath();
+    valeurs.forEach((v, i) => {
+      const x = i * pas, y = h - 2 - (v / max) * (h - 6);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.strokeStyle = alpha(C.vital, 0.85);
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+    ctx.fillStyle = alpha(C.vital, 0.08);
+    ctx.fill();
+  }
+
+  // ------------------------------------------------------------------ rendu continu
+  /*
+   * Les événements SSE ne font que mettre à jour l'état (points, dernière valeur, carte « sale »).
+   * Une seule boucle requestAnimationFrame, plafonnée à 30 images/s et en pause quand l'onglet est
+   * caché, applique les changements au DOM et redessine uniquement les cartes visibles à l'écran.
+   * Le coût de la page dépend donc du nombre de cartes affichées, pas du débit de mesures :
+   * 1 000 patients à 4 Hz (4 000 événements/s) ne déclenchent pas 4 000 redessins par seconde.
+   */
+  const cartesSales = new Set();
+  const cartesALecran = new Set();
+  const observateur = 'IntersectionObserver' in window ? new IntersectionObserver((entrees) => {
+    for (const e of entrees) {
+      const c = chambres.get(e.target.dataset.chambre);
+      if (!c) continue;
+      if (e.isIntersecting) cartesALecran.add(c); else cartesALecran.delete(c);
+    }
+  }, { rootMargin: '100px' }) : null;
+  let derniereImage = 0, derniereMajGlobale = 0;
+  const statsRendu = { images: 0, msDessin: 0, mesures: 0 };   // lu par le parcours de test (window.medmonRendu)
+  window.medmonRendu = statsRendu;
+
+  function boucleRendu(ts) {
+    requestAnimationFrame(boucleRendu);
+    if (document.hidden || ts - derniereImage < IMAGE_MIN_MS - 2) return;
+    derniereImage = ts;
+    const t0 = performance.now();
+    // Bandeau, indicateurs et journal : au plus 4 fois par seconde (à 1000 patients les alertes
+    // changent sans arrêt, reconstruire la liste à chaque image coûtait une mise en page à chaque fois).
+    if (alertesSales && ts - derniereMajGlobale >= 250) { derniereMajGlobale = ts; appliquerAlertesGlobales(); }
+    // Seules les cartes visibles reçoivent leurs nouveaux chiffres ; les autres attendent d'apparaître.
+    for (const c of cartesSales) {
+      if (observateur && !cartesALecran.has(c) && detail.chambre !== c.chambre) continue;
+      appliquerCarte(c);
+      cartesSales.delete(c);
+    }
+    if (vue === 'ensemble') {
+      const maintenant = Date.now();
+      for (const c of (observateur ? cartesALecran : chambres.values())) {
+        if (c.el.hidden) continue;
+        for (const p of c.parametres.values()) dessinerParametreCarte(c, p, maintenant);
+      }
+    }
+    // Détail : rendu continu sur les fenêtres courtes ; au-delà de 10 min un pixel vaut plusieurs
+    // secondes, le redessin à chaque mesure (planifierRedessin) suffit.
+    if (detail.chambre && detail.minutes <= 10) dessinerDetail(false);
+    statsRendu.images++;
+    statsRendu.msDessin += performance.now() - t0;
+  }
+
+  /** Applique au DOM l'état d'une carte modifiée par des mesures depuis la dernière image. */
+  function appliquerCarte(c) {
+    for (const p of c.parametres.values()) {
+      if (p.points.length) p.valeurEl.textContent = texteValeur(c, p);
+    }
+    if (c.derniereHorodatage) c.el.querySelector('.derniere').textContent = fmtHeure.format(c.derniereHorodatage);
+    majEtatCarte(c);
+    if (detail.chambre === c.chambre) majValeursDetail();
+  }
+
+  // ------------------------------------------------------------------ redessins groupés (détail)
+  const aRedessiner = new Set();
+  let redessinPrevu = false;
+  function planifierRedessin(cle) {
+    aRedessiner.add(cle);
+    if (!redessinPrevu) {
+      redessinPrevu = true;
+      requestAnimationFrame(() => {
+        redessinPrevu = false;
+        for (const k of aRedessiner) {
+          if (k === 'detail') dessinerDetail(true);
+          else { const c = chambres.get(k); if (c) for (const p of c.parametres.values()) dessinerParametreCarte(c, p); }
+        }
+        aRedessiner.clear();
+      });
+    }
+  }
+
+  // ------------------------------------------------------------------ cartes
+  function carte(chambre, patientId, appareilId) {
+    let c = chambres.get(chambre);
+    if (c) {
+      if (patientId && c.patientId !== patientId) { c.patientId = patientId; c.el.querySelector('.patient').textContent = patientId; }
+      if (appareilId && c.appareilId !== appareilId) { c.appareilId = appareilId; c.el.querySelector('.appareil').textContent = appareilId; }
+      return c;
+    }
+    const el = $('modele-carte').content.firstElementChild.cloneNode(true);
+    el.dataset.chambre = chambre;
+    el.querySelector('.chambre-numero').textContent = chambre;
+    el.querySelector('.patient').textContent = patientId || '—';
+    el.querySelector('.appareil').textContent = appareilId || '';
+    el.setAttribute('aria-label', `Chambre ${chambre}, ouvrir le détail`);
+    el.addEventListener('click', () => ouvrirDetail(chambre));
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ouvrirDetail(chambre); }
+    });
+    // derniere : réception de la dernière mesure ; historiqueCharge : on sait si l'appareil a parlé récemment.
+    c = { chambre, patientId, appareilId, el, derniere: 0, historiqueCharge: false, parametres: new Map() };
+    chambres.set(chambre, c);
+
+    // Insertion triée par numéro de chambre.
+    const grille = $('grille');
+    const suivante = [...chambres.keys()].filter((k) => k !== chambre && comparerChambres(k, chambre) > 0)
+        .sort(comparerChambres)[0];
+    grille.insertBefore(el, suivante ? chambres.get(suivante).el : null);
+    observateur?.observe(el);
+    $('vide').hidden = true;
+    return c;
+  }
+
+  /** Chiffre affiché : « 120/78 » pour la tension (systolique et diastolique du même brassard). */
+  function texteValeur(c, p) {
+    const v = valeurAffichee(p.points.at(-1).v, p.type);
+    if (p.type !== 'PRESSION_SYSTOLIQUE') return v;
+    const d = c.parametres.get('PRESSION_DIASTOLIQUE');
+    return d?.points.length ? `${v}/${valeurAffichee(d.points.at(-1).v, d.type)}` : v;
+  }
+
+  function parametre(c, type, libelle, unite) {
+    let p = c.parametres.get(type);
+    if (p) return p;
+    const info = infoType(type);
+    const el = $('modele-parametre').content.firstElementChild.cloneNode(true);
+    el.dataset.ordre = info.ordre;
+    el.style.setProperty('--couleur-param', info.couleur);   // CSSOM : permis par la CSP (style-src 'self')
+    el.querySelector('.libelle').textContent = abreviation(type, libelle);
+    el.querySelector('.unite').textContent = unite || '';
+    el.querySelector('.trace').setAttribute('aria-label', `Courbe ${libelle || type} de la dernière minute`);
+    // Paramètres continus : courbe ; paramètres ponctuels : case compacte sur une ligne commune.
+    let conteneur = c.el.querySelector('.parametres');
+    if (!info.courbe) {
+      el.classList.add('compact');
+      conteneur = c.el.querySelector('.secondaires') || c.el.querySelector('.parametres').insertAdjacentElement(
+          'afterend', Object.assign(document.createElement('div'), { className: 'secondaires' }));
+    }
+    if (info.dansSystolique) el.hidden = true;
+    const suivant = [...conteneur.children].find((x) => Number(x.dataset.ordre) > info.ordre);
+    conteneur.insertBefore(el, suivant || null);
+    // intervalle : écart moyen entre deux mesures (ms), sert à régler le retard de la courbe.
+    p = { type, libelle: libelle || type, unite: unite || '', points: [], intervalle: 1000, el,
+          canvas: el.querySelector('.trace'), valeurEl: el.querySelector('.valeur'), plageEl: el.querySelector('.plage') };
+    c.parametres.set(type, p);
+    majPlage(p);
+    chargerHistoriqueCarte(c, p);
+    return p;
+  }
+
+  function abreviation(type, libelle) {
+    return infoType(type).abr || libelle || type;
+  }
+
+  function majPlage(p) {
+    const s = seuils[p.type];
+    p.plageEl.textContent = s ? `${nombre(s.min, infoType(p.type).dec)}–${nombre(s.max, infoType(p.type).dec)}` : '';
+  }
+
+  async function chargerHistoriqueCarte(c, p) {
+    const liste = await lireJson(`/api/historique?patient=${encodeURIComponent(c.patientId)}&type=${p.type}&minutes=1`);
+    if (!liste) return;
+    const deja = new Set(p.points.map((x) => x.t));
+    for (const m of liste) if (!deja.has(m.horodatage)) p.points.push({ t: m.horodatage, v: m.valeur });
+    p.points.sort((a, b) => a.t - b.t);
+    // Une carte créée au chargement (par une alerte) apprend ici depuis quand l'appareil se tait.
+    if (p.points.length) {
+      const t = p.points.at(-1).t;
+      if (t > c.derniere) {
+        c.derniere = t;
+        c.el.querySelector('.derniere').textContent = fmtHeure.format(t);
+        if (p.valeurEl.textContent === '—') p.valeurEl.textContent = texteValeur(c, p);
+      }
+    }
+    c.historiqueCharge = true;
+    majEtatCarte(c);
+    planifierRedessin(c.chambre);
+  }
+
+  /** Retard d'affichage de la courbe : un intervalle de mesure, pour avoir toujours le point suivant. */
+  const retardCourbe = (p) => Math.min(RETARD_MAX_MS, Math.max(RETARD_MIN_MS, p.intervalle * 1.1));
+
+  function dessinerParametreCarte(c, p, maintenant = Date.now()) {
+    if (!infoType(p.type).courbe && PARAMETRES[p.type]) return;   // case chiffrée, pas de courbe
+    const active = activeDe(c.patientId, p.type);
+    const silencieuse = c.el.classList.contains('silencieuse');
+    const coul = silencieuse || active?.niveau === 'SIGNAL_PERDU' ? C.silence
+        : active ? (active.niveau === 'HAUTE' ? C.haute : C.basse) : couleurType(p.type);
+    // La fenêtre glisse en continu ; la courbe a un intervalle de retard sur le chiffre affiché.
+    const fin = maintenant - retardCourbe(p);
+    tracerSerie(p.canvas, { type: p.type, points: p.points, debut: fin - FENETRE_CARTE_MS, fin, couleurLigne: coul, tRendu: fin });
+  }
+
+  function majEtatCarte(c) {
+    const actives = activesDe(c.patientId);
+    const cliniques = actives.filter(estClinique);
+    const niveau = cliniques.some((a) => a.niveau === 'HAUTE') ? 'HAUTE' : cliniques.length ? 'BASSE' : null;
+    const critique = cliniques.some((a) => a.gravite === 'CRITIQUE');
+    const signalPerdu = actives.some((a) => a.niveau === 'SIGNAL_PERDU');
+    const silencieuse = signalPerdu || ((c.derniere > 0 || c.historiqueCharge) && Date.now() - c.derniere > SILENCE_MS);
+    const toutesAcquittees = actives.length > 0 && actives.every((a) => acquittees.has(a.id));
+    // Rien n'a changé depuis la dernière fois : on ne touche pas au DOM (évite des recalculs de mise en page).
+    let signature = `${niveau}|${critique}|${signalPerdu}|${silencieuse}|${toutesAcquittees}`;
+    for (const p of c.parametres.values()) signature += `|${p.type}:${activeDe(c.patientId, p.type)?.niveau}`;
+    if (signature === c.signature) return;
+    c.signature = signature;
+    c.el.classList.toggle('HAUTE', niveau === 'HAUTE');
+    c.el.classList.toggle('BASSE', niveau === 'BASSE');
+    c.el.classList.toggle('CRITIQUE', critique);
+    c.el.classList.toggle('SIGNAL_PERDU', signalPerdu);
+    c.el.classList.toggle('acquittee', toutesAcquittees);
+    c.el.classList.toggle('silencieuse', silencieuse);
+    c.el.querySelector('.silence').hidden = !silencieuse;
+    const gravite = critique ? 'critique ' : '';
+    c.el.querySelector('.etat').textContent = niveau === 'HAUTE' ? `Alerte ${gravite}haute`
+        : niveau === 'BASSE' ? `Alerte ${gravite}basse` : signalPerdu ? 'Signal perdu' : silencieuse ? 'Hors ligne' : 'Normal';
+    for (const p of c.parametres.values()) {
+      const a = activeDe(c.patientId, p.type)
+          || (p.type === 'PRESSION_SYSTOLIQUE' ? activeDe(c.patientId, 'PRESSION_DIASTOLIQUE') : undefined);
+      p.el.classList.toggle('HAUTE', a?.niveau === 'HAUTE');
+      p.el.classList.toggle('BASSE', a?.niveau === 'BASSE');
+    }
+    appliquerFiltre(c);
+  }
+
+  function appliquerFiltre(c) {
+    const enAlerte = c.el.classList.contains('HAUTE') || c.el.classList.contains('BASSE') || c.el.classList.contains('SIGNAL_PERDU');
+    const silencieuse = c.el.classList.contains('silencieuse');
+    c.el.hidden = (filtre === 'alerte' && !enAlerte) || (filtre === 'silence' && !silencieuse);
+  }
+
+  // ------------------------------------------------------------------ événements reçus
+  function recevoirMesure(m) {
+    const c = carte(m.chambre, m.patientId, m.appareilId);
+    const p = parametre(c, m.type, m.libelle, m.unite);
+    const precedent = p.points.at(-1);
+    if (precedent && m.horodatage <= precedent.t) {
+      // Mesure en retard (reconnexion) : insertion à sa place, la courbe reste ordonnée.
+      const i = p.points.findIndex((x) => x.t >= m.horodatage);
+      if (p.points[i].t !== m.horodatage) p.points.splice(i, 0, { t: m.horodatage, v: m.valeur });
+    } else {
+      if (precedent) {
+        const ecart = m.horodatage - precedent.t;
+        if (ecart > 0 && ecart < 10000) p.intervalle = p.intervalle * 0.8 + ecart * 0.2;
+      }
+      p.points.push({ t: m.horodatage, v: m.valeur });
+    }
+    const limite = Date.now() - FENETRE_CARTE_MS - RETARD_MAX_MS - 5000;
+    while (p.points.length && p.points[0].t < limite) p.points.shift();
+    c.derniere = Date.now();
+    c.derniereHorodatage = Math.max(c.derniereHorodatage || 0, m.horodatage);
+    compterMesure();
+    cartesSales.add(c);   // DOM mis à jour à la prochaine image
+    if (detail.chambre === c.chambre) {
+      const serie = detail.series.get(m.type);
+      if (serie) serie.points.push({ t: m.horodatage, v: m.valeur });
+      if (detail.minutes > 10) planifierRedessin('detail');
+    }
+  }
+
+  function recevoirAlerte(a, enDirect) {
+    const cle = cleAlerte(a);
+    if (a.fin == null && fermees.has(cle)) return;
+    if (a.fin != null) fermees.add(cle);
+    if (recuesPendantChargement && enDirect) recuesPendantChargement.add(cle);
+    // Alerte rattrapée en base après une panne : elle remplace sa version provisoire (sans id).
+    const provisoire = a.id != null ? alertes.get(cleProvisoire(a)) : undefined;
+    if (provisoire) alertes.delete(cleProvisoire(a));
+    const avant = alertes.get(cle) || provisoire;
+    alertes.set(cle, a);
+    invaliderActives();
+    const c = carte(a.chambre, a.patientId);
+    if (a.type) parametre(c, a.type, a.libelle, a.unite);
+    if (enDirect) {
+      const nom = (a.libelle || a.type).toLowerCase();
+      if (a.fin == null && !avant) {
+        annoncer('annonce-alerte', a.niveau === 'SIGNAL_PERDU'
+            ? `Signal perdu, chambre ${a.chambre}, ${nom}`
+            : `Alerte ${libelleNiveau(a).toLowerCase()}, chambre ${a.chambre}, ${nom} ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`);
+      } else if (a.fin != null && avant && avant.fin == null) {
+        annoncer('annonce-info', `Fin d'alerte, chambre ${a.chambre}, ${nom}`);
+      }
+    }
+    majEtatCarte(c);
+    planifierRedessin(c.chambre);
+    majAlertesGlobales();
+  }
+
+  function annoncer(id, texte) {
+    const zone = $(id);
+    zone.textContent = '';
+    setTimeout(() => { zone.textContent = texte; }, 50);
+  }
+
+  /** Mesures reçues par seconde sur la dernière minute (débit affiché), en anneau de 60 cases. */
+  const parSeconde = { cases: new Array(60).fill(0), seconde: Math.floor(Date.now() / 1000) };
+  function tournerSecondes() {
+    const s = Math.floor(Date.now() / 1000);
+    for (let i = 0, n = Math.min(60, s - parSeconde.seconde); i < n; i++) parSeconde.cases[(parSeconde.seconde + 1 + i) % 60] = 0;
+    parSeconde.seconde = s;
+  }
+  function compterMesure() {
+    statsRendu.mesures++;
+    tournerSecondes();
+    parSeconde.cases[parSeconde.seconde % 60]++;
+    tournerSeaux();
+    debit.seaux[debit.seaux.length - 1]++;
+  }
+  function tournerSeaux() {
+    const courant = Math.floor(Date.now() / SEAU_DEBIT_MS);
+    const ecart = Math.min(NB_SEAUX_DEBIT, courant - debit.seauCourant);
+    for (let i = 0; i < ecart; i++) { debit.seaux.shift(); debit.seaux.push(0); }
+    debit.seauCourant = courant;
+  }
+
+  // ------------------------------------------------------------------ bandeau, indicateurs, journal
+  /** Les vues globales (bandeau, indicateurs, journal) sont reconstruites par la boucle de rendu, au plus 4 fois/s. */
+  let alertesSales = false;
+  function majAlertesGlobales() { alertesSales = true; }
+  function appliquerAlertesGlobales() {
+    alertesSales = false;
+    majBandeau();
+    majIndicateurs();
+    majBadge();
+    if (vue === 'journal') majJournal();
+    if (detail.chambre) majDetailAlertes();
+  }
+
+  function majBandeau() {
+    const actives = toutesActives();
+    const bandeau = $('bandeau');
+    bandeau.hidden = actives.length === 0;
+    $('bandeau-titre').textContent = `${actives.length} alerte${actives.length > 1 ? 's' : ''} en cours`;
+    const liste = $('liste-alertes');
+    liste.replaceChildren(...actives.map((a) => {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `${classesAlerte(a)}${acquittees.has(a.id) ? ' acquittee' : ''}`;
+      if (acquittees.has(a.id)) b.title = texteAcquittement(a.id);
+      b.dataset.chambre = a.chambre;
+      b.innerHTML = '<span class="niveau"></span><span class="quoi"></span><span class="duree"></span>';
+      b.querySelector('.niveau').textContent = libelleNiveau(a);
+      b.querySelector('.quoi').textContent = a.niveau === 'SIGNAL_PERDU'
+          ? `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} · aucune mesure`
+          : `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`;
+      b.querySelector('.duree').dataset.debut = a.debut;
+      b.querySelector('.duree').textContent = duree(Date.now() - a.debut);
+      b.addEventListener('click', () => ouvrirDetail(a.chambre));
+      li.appendChild(b);
+      return li;
+    }));
+  }
+
+  function majBadge() {
+    const n = toutesActives().filter((a) => !acquittees.has(a.id)).length;
+    const badge = $('badge-alertes');
+    badge.hidden = n === 0;
+    badge.textContent = n;
+    document.title = n ? `(${n}) MedMon · Poste de surveillance` : 'MedMon · Poste de surveillance';
+  }
+
+  function majIndicateurs() {
+    const toutes = [...chambres.values()];
+    const total = toutes.length;
+    const enLigne = toutes.filter((c) => Date.now() - c.derniere <= SILENCE_MS).length;
+    const actives = toutesActives();
+    const hautes = actives.filter((a) => a.niveau === 'HAUTE').length;
+    const basses = actives.filter((a) => a.niveau === 'BASSE').length;
+    const enAlerte = new Set(actives.map((a) => a.chambre)).size;
+
+    $('kpi-patients').textContent = total;
+    $('kpi-patients-detail').textContent = total ? `${total - enAlerte} stables · ${enAlerte} en alerte` : 'En attente des appareils';
+    $('kpi-alertes').textContent = actives.length;
+    $('kpi-alertes-bloc').classList.toggle('actif', actives.length > 0);
+    $('kpi-hautes').textContent = hautes;
+    $('kpi-basses').textContent = basses;
+    $('rep-haute').style.flexGrow = hautes;
+    $('rep-basse').style.flexGrow = basses;
+    $('rep-normal').style.flexGrow = Math.max(0, total - enAlerte);
+    $('kpi-appareils').textContent = enLigne;
+    $('kpi-appareils-total').textContent = ` / ${total}`;
+    $('kpi-jauge').style.width = total ? `${(enLigne / total) * 100}%` : '0';
+    $('kpi-appareils-detail').textContent = total - enLigne ? `${total - enLigne} silencieux` : total ? 'Tous connectés' : '—';
+    $('compte-alerte').textContent = enAlerte;
+    $('compte-silence').textContent = total - enLigne;
+
+    tournerSeaux();
+    tournerSecondes();
+    $('kpi-debit').textContent = parSeconde.cases.reduce((a, b) => a + b, 0);
+    sparkline($('kpi-sparkline'), debit.seaux.slice(0, -1));
+  }
+
+  function majJournal() {
+    const liste = [...alertes.values()].sort((a, b) => b.debut - a.debut);
+    const corps = $('journal-corps');
+    corps.replaceChildren(...liste.map((a) => {
+      const tr = document.createElement('tr');
+      tr.tabIndex = 0;
+      tr.dataset.chambre = a.chambre;
+      const cellules = [
+        [fmtHeure.format(a.debut), 'heure'],
+        [a.chambre, ''],
+        [a.patientId, ''],
+        [a.libelle || a.type, ''],
+        [null, 'niveau'],
+        [`${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`, 'num'],
+        [duree((a.fin ?? Date.now()) - a.debut), 'num'],
+        [null, 'col-statut'],
+      ];
+      for (const [texte, classe] of cellules) {
+        const td = document.createElement('td');
+        if (classe) td.className = classe;
+        if (classe === 'niveau') {
+          const s = document.createElement('span'); s.className = `pilule ${classesAlerte(a)}`; s.textContent = libelleNiveau(a); td.appendChild(s);
+        } else if (classe === 'col-statut') {
+          const s = document.createElement('span');
+          s.className = `statut ${a.fin == null ? 'active' : 'terminee'}`;
+          s.textContent = a.fin == null ? (acquittees.has(a.id) ? `En cours · ${texteAcquittement(a.id)}` : 'En cours') : `Terminée à ${fmtHeure.format(a.fin)}`;
+          td.appendChild(s);
+        } else td.textContent = texte;
+        tr.appendChild(td);
+      }
+      tr.addEventListener('click', () => ouvrirDetail(a.chambre));
+      tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') ouvrirDetail(a.chambre); });
+      return tr;
+    }));
+    $('journal-vide').hidden = liste.length > 0;
+    const actives = liste.filter(estActive).length;
+    $('journal-resume').textContent = liste.length ? `${liste.length} alerte${liste.length > 1 ? 's' : ''}, dont ${actives} en cours` : '';
+  }
+
+  // ------------------------------------------------------------------ vue détail
+  function ouvrirDetail(chambre) {
+    const c = chambres.get(chambre);
+    if (!c) return;
+    detail.retourFocus = document.activeElement;
+    detail.chambre = chambre;
+    detail.series = new Map();
+    $('detail-chambre').textContent = chambre;
+    $('detail-titre').textContent = c.patientId || '—';
+    $('detail-appareil').textContent = `Appareil ${c.appareilId || '—'}`;
+    $('voile').hidden = false;
+    $('detail').hidden = false;
+    $('detail-fermer').focus();
+    construireTuiles(c);
+    majDetailAlertes();
+    chargerSeriesDetail();
+  }
+
+  function fermerDetail() {
+    if (!detail.chambre) return;
+    detail.chambre = null;
+    $('voile').hidden = true;
+    $('detail').hidden = true;
+    if (detail.retourFocus && document.contains(detail.retourFocus)) detail.retourFocus.focus();
+  }
+
+  function construireTuiles(c) {
+    const conteneur = $('detail-valeurs');
+    const types = [...c.parametres.values()].sort((a, b) => infoType(a.type).ordre - infoType(b.type).ordre);
+    if (!detail.type || !c.parametres.has(detail.type)) detail.type = types[0]?.type;
+    conteneur.replaceChildren(...types.map((p) => {
+      // Chaque case choisit la courbe affichée en dessous.
+      const t = document.createElement('button');
+      t.type = 'button';
+      t.className = 'tuile';
+      t.dataset.type = p.type;
+      t.setAttribute('aria-pressed', String(p.type === detail.type));
+      t.addEventListener('click', () => {
+        detail.type = p.type;
+        for (const x of conteneur.children) x.setAttribute('aria-pressed', String(x.dataset.type === p.type));
+        planifierRedessin('detail');
+      });
+      t.innerHTML = '<p class="lecture-entete"><span class="libelle"></span><span class="unite"></span></p><p class="valeur"></p><p class="plage"></p>';
+      t.querySelector('.libelle').textContent = p.libelle;
+      t.querySelector('.unite').textContent = p.unite;
+      const s = seuils[p.type];
+      const dec = infoType(p.type).dec;
+      t.querySelector('.plage').textContent = s ? `Plage normale ${nombre(s.min, dec)}–${nombre(s.max, dec)} ${p.unite}` : '';
+      return t;
+    }));
+    majValeursDetail();
+  }
+
+  function majValeursDetail() {
+    const c = chambres.get(detail.chambre);
+    if (!c) return;
+    for (const t of $('detail-valeurs').children) {
+      const p = c.parametres.get(t.dataset.type);
+      const a = activeDe(c.patientId, t.dataset.type);
+      t.querySelector('.valeur').textContent = p?.points.length ? valeurAffichee(p.points.at(-1).v, p.type) : '—';
+      t.classList.toggle('HAUTE', a?.niveau === 'HAUTE');
+      t.classList.toggle('BASSE', a?.niveau === 'BASSE');
+      t.classList.toggle('SIGNAL_PERDU', a?.niveau === 'SIGNAL_PERDU');
+    }
+  }
+
+  function majDetailAlertes() {
+    const c = chambres.get(detail.chambre);
+    if (!c) return;
+    const actives = activesDe(c.patientId);
+    const bloc = $('detail-alerte');
+    const a = actives.find((x) => !acquittees.has(x.id)) || actives[0];
+    bloc.hidden = !a;
+    if (a) {
+      bloc.className = `detail-alerte ${classesAlerte(a)}`;
+      $('detail-alerte-titre').textContent = a.niveau === 'SIGNAL_PERDU'
+          ? `Signal perdu · ${a.libelle || a.type}` : `Alerte ${libelleNiveau(a).toLowerCase()} · ${a.libelle || a.type}`;
+      $('detail-alerte-texte').textContent = (a.niveau === 'SIGNAL_PERDU'
+          ? `Plus aucune mesure depuis ${fmtHeure.format(a.debut)} (dernière valeur ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}), depuis ${duree(Date.now() - a.debut)}`
+          : `Déclenchée à ${fmtHeure.format(a.debut)} à ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}, en cours depuis ${duree(Date.now() - a.debut)}`)
+          + (acquittees.has(a.id) ? ` · ${texteAcquittement(a.id)}` : '');
+      const bouton = $('detail-acquitter');
+      const deja = actives.every((x) => acquittees.has(x.id));
+      bouton.disabled = deja || actives.every((x) => x.id == null);
+      bouton.textContent = deja ? 'Acquittée' : 'Acquitter';
+    }
+    const liste = [...alertes.values()].filter((x) => x.patientId === c.patientId).sort((x, y) => y.debut - x.debut);
+    const ul = $('detail-alertes');
+    if (!liste.length) {
+      const li = document.createElement('li'); li.className = 'aucune'; li.textContent = 'Aucune alerte sur les dernières 24 heures.';
+      ul.replaceChildren(li);
+    } else {
+      ul.replaceChildren(...liste.map((x) => {
+        const li = document.createElement('li');
+        li.innerHTML = '<span class="heure"></span><span class="pilule"></span><span class="quoi"></span><span class="fin"></span>';
+        li.querySelector('.heure').textContent = fmtHeure.format(x.debut);
+        li.querySelector('.pilule').className = `pilule ${classesAlerte(x)}`;
+        li.querySelector('.pilule').textContent = libelleNiveau(x);
+        li.querySelector('.quoi').textContent = `${abreviation(x.type, x.libelle)} ${valeurAffichee(x.valeurDeclenchement, x.type)} ${x.unite || ''}`;
+        li.querySelector('.fin').textContent = x.fin == null ? `en cours · ${duree(Date.now() - x.debut)}` : `durée ${duree(x.fin - x.debut)}`;
+        return li;
+      }));
+    }
+    majValeursDetail();
+    planifierRedessin('detail');
+  }
+
+  async function chargerSeriesDetail() {
+    const c = chambres.get(detail.chambre);
+    if (!c) return;
+    const chambreDemandee = detail.chambre, minutes = detail.minutes;
+    for (const p of c.parametres.values()) {
+      const liste = await lireJson(`/api/historique?patient=${encodeURIComponent(c.patientId)}&type=${p.type}&minutes=${minutes}`);
+      if (detail.chambre !== chambreDemandee || detail.minutes !== minutes) return;   // l'utilisateur a changé d'avis
+      detail.series.set(p.type, { type: p.type, unite: p.unite, points: (liste || []).map((m) => ({ t: m.horodatage, v: m.valeur })) });
+    }
+    planifierRedessin('detail');
+  }
+
+  function dessinerDetail(avecStats = true) {
+    const c = chambres.get(detail.chambre);
+    if (!c) return;
+    const type = c.parametres.has(detail.type) ? detail.type : [...c.parametres.keys()][0];
+    const serie = detail.series.get(type);
+    const canvas = $('detail-canvas');
+    if (!serie) { preparer(canvas); return; }
+    const p = c.parametres.get(type);
+    const continu = detail.minutes <= 10;
+    const fin = Date.now() - (continu ? retardCourbe(p) : 0), debutPeriode = fin - detail.minutes * 60000;
+    // Si l'historique est plus court que la période choisie, on cadre sur les données disponibles
+    // (au moins 1 minute) plutôt que d'écraser la courbe contre le bord droit.
+    const premier = serie.points.find((p) => p.t >= debutPeriode)?.t;
+    const debut = premier ? Math.max(debutPeriode, Math.min(premier - 5000, fin - 60000)) : debutPeriode;
+    const periodes = [...alertes.values()].filter((a) => a.patientId === c.patientId && a.type === serie.type);
+    tracerSerie(canvas, {
+      type: serie.type, points: serie.points, debut, fin, axes: true, periodesAlerte: periodes,
+      couleurLigne: couleurType(serie.type), tRendu: continu ? fin : null,
+    });
+    if (!avecStats) return;
+    // Statistiques sur la période affichée.
+    const vals = serie.points.filter((p) => p.t >= debutPeriode).map((p) => p.v);
+    const s = seuils[serie.type];
+    const hors = s ? vals.filter((v) => v < s.min || v > s.max).length : 0;
+    const stats = vals.length ? [
+      ['Minimum', `${valeurAffichee(Math.min(...vals), serie.type)} ${serie.unite}`],
+      ['Maximum', `${valeurAffichee(Math.max(...vals), serie.type)} ${serie.unite}`],
+      ['Moyenne', `${nombre(vals.reduce((a, b) => a + b, 0) / vals.length, 1)} ${serie.unite}`],
+      ['Hors plage', `${nombre((hors / vals.length) * 100, 0)} %`],
+    ] : [['Mesures', 'aucune sur la période']];
+    $('detail-stats').replaceChildren(...stats.map(([dt, dd]) => {
+      const div = document.createElement('div');
+      const t = document.createElement('dt'); t.textContent = dt;
+      const d = document.createElement('dd'); d.textContent = dd;
+      div.append(t, d);
+      return div;
+    }));
+  }
+
+  /**
+   * Acquittement enregistré par le serveur (qui, quand), noté au journal d'audit et diffusé à tous les écrans :
+   * l'infirmière du poste voisin voit tout de suite que l'alerte est prise en compte.
+   */
+  async function acquitterDetail() {
+    const c = chambres.get(detail.chambre);
+    if (!c) return;
+    let ok = 0;
+    for (const a of activesDe(c.patientId)) {
+      if (a.id == null || acquittees.has(a.id)) continue;
+      try {
+        const r = await fetch('/api/alertes/acquitter', {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Medmon-Action': '1' },
+          body: `id=${encodeURIComponent(a.id)}`,
+        });
+        if (r.status === 401) { location.href = '/connexion.html'; return; }
+        if (r.ok) { recevoirAcquittement(await r.json()); ok++; }
+      } catch (e) { console.error('acquittement impossible', e); }
+    }
+    annoncer('annonce-info', ok ? `Alerte acquittée, chambre ${c.chambre}` : `Acquittement impossible, chambre ${c.chambre}`);
+  }
+
+  function recevoirAcquittement(q) {
+    acquittees.set(q.alerteId, { par: q.par, a: q.a });
+    const a = alertes.get(q.alerteId);
+    if (a) { const c = chambres.get(a.chambre); if (c) majEtatCarte(c); }
+    majAlertesGlobales();
+  }
+
+  /**
+   * Photo des dernières valeurs de chaque patient (tenue en mémoire par le serveur) : la tension et la température,
+   * mesurées toutes les 30 s ou chaque minute, s'affichent dès l'ouverture au lieu d'attendre leur prochaine mesure.
+   */
+  async function chargerDernieres() {
+    const liste = await lireJson('/api/dernieres');
+    if (!liste) return;
+    for (const m of liste) {
+      const c = carte(m.chambre, m.patientId, m.appareilId);
+      const p = parametre(c, m.type, m.libelle, m.unite);
+      if (!p.points.some((x) => x.t === m.horodatage)) {
+        p.points.push({ t: m.horodatage, v: m.valeur });
+        p.points.sort((a, b) => a.t - b.t);
+      }
+      c.derniereHorodatage = Math.max(c.derniereHorodatage || 0, m.horodatage);
+      c.derniere = Math.max(c.derniere, m.horodatage);
+      cartesSales.add(c);
+    }
+  }
+
+  async function chargerAcquittements() {
+    const liste = await lireJson('/api/acquittements');
+    if (!liste) return;
+    acquittees.clear();
+    for (const q of liste) recevoirAcquittement(q);
+  }
+
+  async function chargerSession() {
+    const s = await lireJson('/api/session');
+    const bloc = $('session');
+    if (!bloc || !s || !s.identifiant) return;
+    $('session-nom').textContent = s.identifiant;
+    bloc.hidden = false;
+  }
+
+  // ------------------------------------------------------------------ navigation
+  function changerVue(nouvelle) {
+    vue = nouvelle === 'journal' ? 'journal' : 'ensemble';
+    $('vue-ensemble').hidden = vue !== 'ensemble';
+    $('vue-journal').hidden = vue !== 'journal';
+    $('filtres').hidden = vue !== 'ensemble';
+    $('titre-vue').textContent = vue === 'journal' ? 'Journal des alertes' : "Vue d'ensemble";
+    for (const a of document.querySelectorAll('.menu a')) {
+      if (a.dataset.vue === vue) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    }
+    if (vue === 'journal') majJournal();
+  }
+
+  function changerFiltre(f) {
+    filtre = f;
+    for (const b of document.querySelectorAll('#filtres button')) b.setAttribute('aria-pressed', String(b.dataset.filtre === f));
+    for (const c of chambres.values()) appliquerFiltre(c);
+    const visibles = [...chambres.values()].filter((c) => !c.el.hidden).length;
+    $('filtre-vide').hidden = visibles > 0 || chambres.size === 0;
+  }
+
+  // ------------------------------------------------------------------ réseau
+  async function lireJson(url) {
+    try {
+      const rep = await fetch(url, { cache: 'no-store' });
+      if (rep.status === 401) { location.href = '/connexion.html'; return null; }   // session expirée
+      return rep.ok ? await rep.json() : null;
+    } catch (e) {
+      console.warn('requête impossible', url, e);
+      return null;
+    }
+  }
+
+  async function chargerSeuils() {
+    seuils = (await lireJson('/api/seuils')) || {};
+    for (const c of chambres.values()) for (const p of c.parametres.values()) majPlage(p);
+  }
+
+  /** Photo serveur des alertes (24 h) : resynchronise après chargement ou reconnexion. */
+  async function chargerAlertes() {
+    recuesPendantChargement = new Set();
+    try {
+      const liste = await lireJson('/api/alertes/recentes?heures=24');
+      if (!liste) return;
+      const ids = new Set(liste.map(cleAlerte));
+      for (const [id, a] of [...alertes]) {
+        if (!ids.has(id) && !recuesPendantChargement.has(id) && a.fin == null) { alertes.delete(id); invaliderActives(); }
+      }
+      for (const a of liste) recevoirAlerte(a, false);
+      for (const c of chambres.values()) majEtatCarte(c);
+      majAlertesGlobales();
+    } finally {
+      recuesPendantChargement = null;
+    }
+  }
+
+  let source = null;
+  let delai = 1000;
+  let minuterie = null;
+
+  function etatConnexion(classe, texte) {
+    const el = $('connexion');
+    el.className = `connexion ${classe}`;
+    el.querySelector('.texte').textContent = texte;
+  }
+
+  function connecter() {
+    clearTimeout(minuterie);
+    if (source) source.close();
+    etatConnexion('attente', 'Connexion…');
+    source = new EventSource('/events');
+    source.addEventListener('open', () => {
+      delai = 1000;
+      etatConnexion('ok', 'Temps réel');
+      chargerSeuils();
+      chargerAlertes();
+      chargerAcquittements();
+      chargerDernieres();
+    });
+    source.addEventListener('mesure', (e) => lire(e, recevoirMesure));
+    // Mesures regroupées par le serveur (une cinquantaine de ms) : un seul événement pour toutes.
+    source.addEventListener('mesures', (e) => lire(e, (liste) => { for (const m of liste) recevoirMesure(m); }));
+    source.addEventListener('alerte', (e) => lire(e, (a) => recevoirAlerte(a, true)));
+    source.addEventListener('acquittement', (e) => lire(e, recevoirAcquittement));
+    source.addEventListener('error', () => {
+      if (source.readyState === EventSource.CLOSED) {
+        etatConnexion('perdue', 'Connexion perdue');
+        minuterie = setTimeout(connecter, delai);
+        delai = Math.min(delai * 2, RECONNEXION_MAX_MS);
+      } else {
+        etatConnexion('attente', 'Reconnexion…');
+      }
+    });
+  }
+
+  function lire(evenement, traiter) {
+    try { traiter(JSON.parse(evenement.data)); } catch (e) { console.error('événement illisible', e, evenement.data); }
+  }
+
+  // ------------------------------------------------------------------ horloge (1 s)
+  function tic() {
+    const maintenant = new Date();
+    $('horloge').textContent = fmtHeure.format(maintenant);
+    $('date-jour').textContent = fmtDate.format(maintenant).replace(/^./, (x) => x.toUpperCase());
+    for (const c of chambres.values()) majEtatCarte(c);
+    for (const el of document.querySelectorAll('#liste-alertes .duree')) el.textContent = duree(Date.now() - Number(el.dataset.debut));
+    majIndicateurs();
+    if (detail.chambre) { majDetailAlertes(); }
+    if (vue === 'journal') majJournal();
+  }
+
+  // ------------------------------------------------------------------ démarrage
+  for (const a of document.querySelectorAll('.menu a')) {
+    a.addEventListener('click', () => changerVue(a.dataset.vue));
+  }
+  window.addEventListener('hashchange', () => changerVue(location.hash.slice(1)));
+  for (const b of document.querySelectorAll('#filtres button')) b.addEventListener('click', () => changerFiltre(b.dataset.filtre));
+  for (const b of document.querySelectorAll('#detail-plages button')) {
+    b.addEventListener('click', () => {
+      detail.minutes = Number(b.dataset.minutes);
+      for (const x of document.querySelectorAll('#detail-plages button')) x.setAttribute('aria-pressed', String(x === b));
+      chargerSeriesDetail();
+    });
+  }
+  $('detail-fermer').addEventListener('click', fermerDetail);
+  $('voile').addEventListener('click', fermerDetail);
+  $('detail-acquitter').addEventListener('click', acquitterDetail);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fermerDetail(); });
+  window.addEventListener('resize', () => planifierRedessin('detail'));
+
+  changerVue(location.hash.slice(1));
+  tic();
+  setInterval(tic, 1000);
+  requestAnimationFrame(boucleRendu);
+  chargerSession();
+  chargerSeuils().then(connecter);
+})();
