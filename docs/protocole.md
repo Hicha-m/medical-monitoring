@@ -27,3 +27,19 @@ Encodage et décodage : `com.medmon.protocole.CodecMessage`.
 - Plus compact que JSON pour un message envoyé chaque seconde par chaque appareil.
 - La version dans chaque ligne permet d'ajouter des champs sans casser les anciens appareils.
 - Une connexion persistante évite de refaire la négociation TLS à chaque mesure, contrairement à une requête HTTP par mesure.
+
+## Messages du SIH (admissions, sorties)
+
+Sur la même connexion TLS mutuelle, et **seulement avec le certificat `CN=SIH`** (`reception.sourcesAdmission`),
+trois messages d'une ligne (ADR 0017), dates en millisecondes depuis 1970 (UTC). Champs `clé=valeur` séparés par `;`, valeurs où `% ; = |` et les caractères
+de contrôle sont échappés en `%XX`, puis vérifiées (lettres, chiffres, ponctuation simple, 160 caractères au plus).
+
+```
+ADMISSION|v1|sejour=SB2K9Q1-17;unite=USC;chambre=104;lit=A;appareil=APP-104;pathologie=COLECTOMIE;motif=Suites de colectomie pour cancer du côlon;medecin=...;entree=Urgences;admission=1766160660000;sortiePrevue=1766510040000;ipp=416196626;nom=Brunet;prenom=Simon;sexe=M;naissance=1966-02-02;nir=166026924932588;groupe=A+;taille=177;poids=60.1;tel=06 39 98 71 57;adresse=...;cp=69003;ville=Lyon;allergies=...;atcd=...;traitement=...;medecinTraitant=...;prevenir=...;lien=Sœur;telPrevenir=...
+SORTIE|v1|sejour=SB2K9Q1-17;motif=RETOUR_DOMICILE;date=1766510040000
+RECENSEMENT|v1|etape=debut;unite=USC      (puis une ADMISSION par séjour en cours, puis etape=fin)
+```
+
+Une admission d'un séjour déjà connu le met à jour (changement d'appareil, de chambre) ; un séjour clos n'est
+jamais rouvert. À chaque connexion, le SIH renvoie les sorties récentes puis un recensement : les séjours en
+cours absents du recensement sont clos (« sortie non transmise »).
