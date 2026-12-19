@@ -91,6 +91,7 @@ public final class PosteSurveillance implements AutoCloseable {
                 listeTexte(config.texte("reception.appareilsRevoques", ""))));
         if (tlsMutuel) reception.exigerCertificatClient(config.booleen("reception.verifierIdentiteAppareil", true));
         if (config.texte("web.connexion").equals("obligatoire")) web.exigerConnexion(authentification(config));
+        web.definirProxysDeConfiance(listeTexte(config.texte("web.proxysDeConfiance", "")));
         web.definirEtatSante(this::etatJson);
         web.definirTraces(repositories.traces());
         web.definirDernieres(pipeline::dernieresMesures);
