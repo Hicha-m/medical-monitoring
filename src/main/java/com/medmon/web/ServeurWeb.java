@@ -129,6 +129,7 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/acquittements", protege(this::acquittements));
         serveur.createContext("/api/audit", protege(this::journalAudit));
         serveur.createContext("/api/dernieres", protege(this::dernieres));
+        serveur.createContext("/api/sejours", protege(this::sejours));
         serveur.createContext("/", protege(this::statique));
     }
 
@@ -172,6 +173,13 @@ public final class ServeurWeb implements AutoCloseable {
     /** Branche les acquittements partagés et le journal d'audit (à appeler avant {@link #demarrer()}). */
     public void definirTraces(com.medmon.persistance.TraceRepository traces) {
         this.traces = Objects.requireNonNull(traces, "traces");
+    }
+
+    private volatile java.util.function.Supplier<String> sejours = () -> "[]";
+
+    /** Source du JSON des séjours en cours (identité, pathologie, seuils du patient), ex. {@code registre::json}. */
+    public void definirSejours(java.util.function.Supplier<String> source) {
+        this.sejours = Objects.requireNonNull(source, "source");
     }
 
     /** Source des dernières mesures de chaque patient et paramètre (ex. {@code pipeline::dernieresMesures}). */
@@ -409,6 +417,12 @@ public final class ServeurWeb implements AutoCloseable {
     private void dernieres(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
         repondreJson(ex, 200, Json.mesures(dernieres.get()));
+    }
+
+    /** GET /api/sejours : patients hospitalisés (identité, motif, seuils adaptés). Données de santé : session exigée. */
+    private void sejours(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        repondreJson(ex, 200, sejours.get());
     }
 
     private void journalAudit(HttpExchange ex) throws IOException {

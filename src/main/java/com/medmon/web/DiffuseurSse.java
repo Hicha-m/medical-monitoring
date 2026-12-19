@@ -86,6 +86,11 @@ public final class DiffuseurSse implements DiffuseurEvenements, AutoCloseable {
         diffuser(evenement("acquittement", Json.acquittement(a)));
     }
 
+    /** Événement quelconque (séjours : « sejour », « sortie ») ; {@code json} doit déjà être du JSON valide. */
+    public void publier(String nom, String json) {
+        diffuser(evenement(nom, json));
+    }
+
     void envoyerPing() {
         diffuser(PING);
     }

@@ -117,6 +117,8 @@ public final class Json {
             premier = false;
             sb.append(texte(s.type().name())).append(":{\"min\":").append(nombre(s.min()))
               .append(",\"max\":").append(nombre(s.max()))
+              .append(",\"critiqueMin\":").append(Double.isNaN(s.critiqueMin()) ? "null" : nombre(s.critiqueMin()))
+              .append(",\"critiqueMax\":").append(Double.isNaN(s.critiqueMax()) ? "null" : nombre(s.critiqueMax()))
               .append(",\"libelle\":").append(texte(s.type().libelle()))
               .append(",\"unite\":").append(texte(s.type().unite())).append('}');
         }
@@ -131,6 +133,53 @@ public final class Json {
         return "{\"horodatage\":" + instant(e.horodatage()) + ",\"utilisateur\":" + texte(e.utilisateur())
                 + ",\"action\":" + texte(e.action()) + ",\"detail\":" + texte(e.detail())
                 + ",\"adresse\":" + texte(e.adresse()) + "}";
+    }
+
+    /**
+     * Séjour en cours avec l'identité du patient et ses seuils effectifs (selon sa pathologie). Données de santé :
+     * servi seulement aux soignants connectés (/api/sejours, flux SSE protégé).
+     */
+    public static String sejour(com.medmon.patients.Sejour s,
+                                java.util.Map<com.medmon.modele.TypeParametre, com.medmon.modele.Seuil> seuils,
+                                Instant maintenant) {
+        var p = s.patient();
+        var patho = s.pathologieConnue();
+        java.time.LocalDate aujourdhui = maintenant.atZone(java.time.ZoneId.systemDefault()).toLocalDate();
+        return "{\"sejour\":" + texte(s.id())
+                + ",\"patientId\":" + texte(p.ipp())
+                + ",\"unite\":" + texte(s.unite())
+                + ",\"chambre\":" + texte(s.chambre())
+                + ",\"lit\":" + texte(s.lit())
+                + ",\"appareilId\":" + texte(s.appareilId())
+                + ",\"nom\":" + texte(p.nom())
+                + ",\"prenom\":" + texte(p.prenom())
+                + ",\"sexe\":" + texte(p.sexe())
+                + ",\"naissance\":" + texte(p.dateNaissance().toString())
+                + ",\"age\":" + p.age(aujourdhui)
+                + ",\"nir\":" + texte(p.nir())
+                + ",\"groupeSanguin\":" + texte(p.groupeSanguin())
+                + ",\"tailleCm\":" + p.tailleCm()
+                + ",\"poidsKg\":" + nombre(p.poidsKg())
+                + ",\"telephone\":" + texte(p.telephone())
+                + ",\"adresse\":" + texte(p.adresse() + ", " + p.codePostal() + " " + p.ville())
+                + ",\"allergies\":" + texte(p.allergies())
+                + ",\"antecedents\":" + texte(p.antecedents())
+                + ",\"traitement\":" + texte(p.traitement())
+                + ",\"medecinTraitant\":" + texte(p.medecinTraitant())
+                + ",\"personnePrevenir\":" + texte(p.personnePrevenir())
+                + ",\"lienPrevenir\":" + texte(p.lienPrevenir())
+                + ",\"telephonePrevenir\":" + texte(p.telephonePrevenir())
+                + ",\"pathologie\":" + texte(s.pathologie())
+                + ",\"pathologieLibelle\":" + texte(patho.libelle())
+                + ",\"specialite\":" + texte(patho.service())
+                + ",\"motif\":" + texte(s.motif())
+                + ",\"medecin\":" + texte(s.medecin())
+                + ",\"modeEntree\":" + texte(s.modeEntree())
+                + ",\"admission\":" + instant(s.admission())
+                + ",\"sortiePrevue\":" + instant(s.sortiePrevue())
+                + ",\"seuilsAdaptes\":" + !patho.ajustements().isEmpty()
+                + ",\"seuils\":" + seuils(seuils)
+                + "}";
     }
 
     public static String erreur(String message) {

@@ -1,0 +1,31 @@
+# Noms de voies (sans numéro ni type), combinés au hasard avec un type de voie.
+de la République
+Jean Jaurès
+Victor Hugo
+des Lilas
+Pasteur
+du Général de Gaulle
+de la Paix
+des Écoles
+Gambetta
+de la Gare
+du Moulin
+des Oliviers
+Paradis
+de Rome
+Saint-Ferréol
+des Pins
+Émile Zola
+de Verdun
+Jules Ferry
+du Prado
+des Cigales
+de la Liberté
+Voltaire
+Molière
+des Platanes
+Frédéric Mistral
+Marcel Pagnol
+de Provence
+du Stade
+des Mimosas

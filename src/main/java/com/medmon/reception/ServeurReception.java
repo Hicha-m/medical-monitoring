@@ -83,6 +83,13 @@ public final class ServeurReception implements AutoCloseable {
     private final AtomicLong incoherencesPatient = new AtomicLong();
     private final AtomicLong appareilsRevoquesRefuses = new AtomicLong();
 
+    /** Destinataire des messages du SIH (null : ils sont refusés). */
+    private volatile com.medmon.patients.ConsommateurAdmissions admissions;
+    /** Identités (CN) autorisées à envoyer des messages du SIH quand l'identité est vérifiée. */
+    private volatile Set<String> sourcesAdmission = Set.of("SIH");
+    private final AtomicLong messagesSih = new AtomicLong();
+    private final AtomicLong messagesSihRefuses = new AtomicLong();
+
     public ServeurReception(int port, SSLContext contexteTls, ConsommateurMesures consommateur) {
         this(port, contexteTls, consommateur, Reglages.PAR_DEFAUT);
     }
@@ -114,6 +121,25 @@ public final class ServeurReception implements AutoCloseable {
         if (socketServeur != null) throw new IllegalStateException("à appeler avant demarrer()");
         this.controles = Objects.requireNonNull(nouveaux, "controles");
     }
+
+    /**
+     * Accepte les messages du SIH (ADMISSION, SORTIE, RECENSEMENT) sur le port des mesures. Avec le TLS mutuel et la
+     * vérification d'identité, seuls les certificats dont le CN est dans {@code sources} peuvent en envoyer : un
+     * appareil ne peut pas déclarer une admission.
+     */
+    public void accepterAdmissions(com.medmon.patients.ConsommateurAdmissions consommateur, Set<String> sources) {
+        this.admissions = Objects.requireNonNull(consommateur, "consommateur");
+        this.sourcesAdmission = Set.copyOf(sources);
+    }
+
+    /** Messages du SIH acceptés. */
+    public long messagesSih() { return messagesSih.get(); }
+
+    /** Messages du SIH refusés (source non autorisée, format invalide). */
+    public long messagesSihRefuses() { return messagesSihRefuses.get(); }
+
+    /** Attaches appareil → patient (le registre des séjours les met à jour). */
+    public ControlesMesures.Attaches attaches() { return attaches; }
 
     /** Pour les tests : horloge de référence du contrôle d'horodatage. */
     void utiliserHorloge(java.time.Clock h) { this.horloge = Objects.requireNonNull(h); }
@@ -209,10 +235,16 @@ public final class ServeurReception implements AutoCloseable {
                 return;
             }
             ControlesMesures.Debit debit = new ControlesMesures.Debit(c.mesuresMaxParSeconde());
+            // Le SIH envoie tout son recensement d'un coup à la connexion (1000 lits = 1000 lignes) : débit à part.
+            ControlesMesures.Debit debitSih = new ControlesMesures.Debit(DEBIT_SIH);
             LecteurLignes lignes = new LecteurLignes(lecteur, reglages.tailleMaxLigne());
             String ligne;
             while ((ligne = lignes.lire()) != null) {
-                traiterLigne(ligne, lignes.derniereTropLongue(), distante, identite, c, debit);
+                if (!lignes.derniereTropLongue() && com.medmon.patients.CodecAdmission.estMessageSih(ligne)) {
+                    traiterMessageSih(ligne, distante, identite, debitSih);
+                } else {
+                    traiterLigne(ligne, lignes.derniereTropLongue(), distante, identite, c, debit);
+                }
             }
         } catch (java.net.SocketTimeoutException e) {
             deconnexionsInactivite.incrementAndGet();
@@ -290,6 +322,39 @@ public final class ServeurReception implements AutoCloseable {
             consommateur.consommer(mesure);
         } catch (RuntimeException e) {
             JOURNAL.log(System.Logger.Level.ERROR, "Erreur du consommateur pour une mesure de " + distante, e);
+        }
+    }
+
+    /** Messages du SIH acceptés par seconde et par connexion. */
+    static final int DEBIT_SIH = 2000;
+
+    private void traiterMessageSih(String ligne, SocketAddress distante, String identite, ControlesMesures.Debit debit) {
+        var destinataire = admissions;
+        String refus = null;
+        if (destinataire == null) refus = "ce poste n'accepte pas de messages du SIH";
+        else if (identiteVerifiee && !sourcesAdmission.contains(identite)) refus = "le certificat " + identite + " n'est pas celui du SIH";
+        else if (!debit.accepter()) refus = "débit du SIH dépassé";
+        com.medmon.patients.CodecAdmission.Message message = null;
+        if (refus == null) {
+            try {
+                message = com.medmon.patients.CodecAdmission.decoder(ligne);
+            } catch (FormatInvalideException e) {
+                refus = "format invalide (" + e.getMessage() + ")";
+            }
+        }
+        if (refus != null) {
+            lignesRejetees.incrementAndGet();
+            if (messagesSihRefuses.incrementAndGet() % 100 == 1) {
+                JOURNAL.log(System.Logger.Level.WARNING, "Message du SIH refusé de " + distante + " : "
+                        + com.medmon.securite.PourJournal.nettoyer(refus));
+            }
+            return;
+        }
+        messagesSih.incrementAndGet();
+        try {
+            destinataire.recevoir(message);
+        } catch (RuntimeException e) {
+            JOURNAL.log(System.Logger.Level.ERROR, "Erreur du registre des séjours pour un message de " + distante, e);
         }
     }
 

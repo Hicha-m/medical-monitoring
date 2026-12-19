@@ -51,6 +51,16 @@ public final class PipelineTraitement implements ConsommateurMesures {
     private final ConcurrentHashMap<String, DernierSignal> derniersSignaux = new ConcurrentHashMap<>();
 
     /**
+     * Dit si l'on attend des mesures de ce patient. Un patient sorti n'en envoie plus : son silence n'est pas une
+     * perte de signal. Par défaut, tout le monde (un patient inconnu du SIH est surveillé comme les autres).
+     */
+    private volatile java.util.function.Predicate<String> signalAttendu = id -> true;
+
+    public void definirSignalAttendu(java.util.function.Predicate<String> attendu) {
+        this.signalAttendu = Objects.requireNonNull(attendu, "attendu");
+    }
+
+    /**
      * Alertes que la base n'a pas pu enregistrer (panne) : clé = l'alerte telle qu'ouverte (sans id),
      * valeur = sa version courante (fermée entre-temps si le paramètre est revenu dans la plage).
      * {@link #rattraperAlertes()} les réécrit dès que la base répond : aucune alerte n'est perdue.
@@ -114,6 +124,10 @@ public final class PipelineTraitement implements ConsommateurMesures {
             Duration delai = moteur.regles().delaiPerteSignal(d.mesure().type());   // selon la fréquence du paramètre
             if (delai.isZero()) continue;
             if (Duration.between(d.recueA(), maintenant).compareTo(delai) < 0) continue;
+            if (!signalAttendu.test(d.mesure().patientId())) {
+                derniersSignaux.remove(e.getKey(), d);   // patient sorti : on cesse de l'attendre
+                continue;
+            }
             ReentrantLock verrou = verrou(e.getKey());
             verrou.lock();
             try {
@@ -209,6 +223,43 @@ public final class PipelineTraitement implements ConsommateurMesures {
      */
     public java.util.List<Mesure> dernieresMesures() {
         return derniersSignaux.values().stream().map(DernierSignal::mesure).toList();
+    }
+
+    /**
+     * Le patient est sorti (fin de séjour) : ses alertes en cours sont fermées à l'instant de la sortie, on n'attend
+     * plus ses mesures (pas de SIGNAL_PERDU quand l'appareil est débranché) et ses dernières valeurs disparaissent
+     * de l'écran. Si des mesures arrivent encore (appareil resté branché), elles sont traitées normalement :
+     * l'administratif ne fait jamais taire une alarme physiologique.
+     *
+     * @return nombre d'alertes fermées
+     */
+    public int oublierPatient(String patientId, Instant sortie) {
+        int fermees = 0;
+        for (var t : com.medmon.modele.TypeParametre.values()) {
+            String cle = patientId + "|" + t.name();
+            ReentrantLock verrou = verrou(cle);
+            verrou.lock();
+            try {
+                derniersSignaux.remove(cle);
+            } finally {
+                verrou.unlock();
+            }
+        }
+        java.util.List<Alerte> alertes;
+        // Toutes les clés du patient, dans un ordre fixe : pas d'interblocage avec consommer().
+        java.util.List<ReentrantLock> verrous = new java.util.ArrayList<>();
+        for (var t : com.medmon.modele.TypeParametre.values()) verrous.add(verrou(patientId + "|" + t.name()));
+        verrous.forEach(ReentrantLock::lock);
+        try {
+            alertes = moteur.oublierPatient(patientId, sortie);
+            for (Alerte a : alertes) {
+                traiterFermeture(a);
+                fermees++;
+            }
+        } finally {
+            verrous.forEach(ReentrantLock::unlock);
+        }
+        return fermees;
     }
 
     /** Écritures d'alertes en attente parce que la base ne répondait pas. */
