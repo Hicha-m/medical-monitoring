@@ -109,3 +109,15 @@ pour `localhost`, Let's Encrypt n'étant pas joignable sans domaine public). Red
 reprise en moins de 10 s, aucune mesure perdue. Arrêt complet puis redémarrage : certificats, comptes et
 résumés par minute conservés. Non vérifié ici : l'étape Maven de l'image (le réseau du conteneur de test
 bloque Maven Central ; sur un VPS normal elle télécharge les dépendances) et Let's Encrypt avec un vrai domaine.
+
+## 8. Déployer depuis GitHub (sans se connecter au VPS)
+
+Le workflow `.github/workflows/deployer-vps.yml` fait les étapes 2 à 4 tout seul : il installe Docker si besoin,
+copie le code de `main` sur le VPS (`~/medical-monitoring`, le `.env` et les volumes restent en place), crée le
+`.env` au premier passage avec des mots de passe tirés sur le VPS, lance `docker compose up -d --build` puis attend
+que `/api/sante` réponde.
+
+1. Dans GitHub : Settings > Secrets and variables > Actions, créer `VPS_HOTE`, `VPS_UTILISATEUR`, `VPS_CLE_SSH`
+   (clé privée dont la clé publique est dans `~/.ssh/authorized_keys` du VPS) et `MEDMON_COMPTE_MOTDEPASSE`.
+2. Onglet Actions > « Déployer sur le VPS » > Run workflow (case « simulateur » cochée pour la démonstration).
+3. Ouvrir `https://<VPS_HOTE>:8443/` et se connecter avec `infirmier` et ce mot de passe.
