@@ -1,0 +1,6 @@
+@titre Crise hypertensive
+@categorie urgence
+@description La tension monte à 200/125 en 2 minutes, la FC suit un peu.
+@attendu PAS et PAD CRITIQUES dès la mesure du brassard qui dépasse 180/120 (une seule mesure suffit pour la PA).
+0     PA 200/125 en 2m
+0     FC 104 en 2m

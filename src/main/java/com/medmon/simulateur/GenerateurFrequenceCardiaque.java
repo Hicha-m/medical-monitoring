@@ -7,7 +7,7 @@ import java.util.Random;
 /**
  * Fréquence cardiaque réaliste d'un patient simulé.
  * <ul>
- *   <li>FC de base tirée entre 65 et 85 bpm ;</li>
+ *   <li>FC de base tirée entre 68 et 85 bpm ;</li>
  *   <li>en temps normal : marche aléatoire douce (±2 bpm par mesure) avec rappel vers la base ;</li>
  *   <li>avec la probabilité {@code probabiliteAnomalie} à chaque mesure normale, un épisode
  *       anormal de 10 à 20 mesures démarre : tachycardie (montée progressive vers 120-140) ou
@@ -27,7 +27,7 @@ public final class GenerateurFrequenceCardiaque implements GenerateurParametre {
     private static final double RAPPEL_EPISODE = 0.3;
 
     private final Random aleatoire;
-    private final double probabiliteAnomalie;
+    private volatile double probabiliteAnomalie;
     private final double base;
     private double valeur;
 
@@ -42,12 +42,18 @@ public final class GenerateurFrequenceCardiaque implements GenerateurParametre {
         }
         this.aleatoire = aleatoire;
         this.probabiliteAnomalie = probabiliteAnomalie;
-        this.base = entre(65, 85);
+        this.base = entre(68, 85);
         this.valeur = base;
     }
 
     @Override
     public TypeParametre type() { return TypeParametre.FREQUENCE_CARDIAQUE; }
+
+    @Override
+    public void definirProbabiliteAnomalie(double p) {
+        if (p < 0 || p > 1) throw new IllegalArgumentException("probabilité hors de [0, 1] : " + p);
+        probabiliteAnomalie = p;
+    }
 
     @Override
     public EtatPatient etat() { return etat; }

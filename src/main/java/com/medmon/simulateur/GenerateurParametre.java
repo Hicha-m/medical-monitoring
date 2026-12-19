@@ -16,4 +16,10 @@ public interface GenerateurParametre {
 
     /** État courant (normal ou épisode anormal), utilisé pour journaliser les changements. */
     EtatPatient etat();
+
+    /** Change la probabilité d'épisode anormal aléatoire (panneau de régie) ; sans effet si non gérée. */
+    default void definirProbabiliteAnomalie(double probabilite) {}
+
+    /** Déclenche tout de suite un épisode aléatoire du générateur ; sans effet si non géré. */
+    default void declencherEpisode(EtatPatient type) {}
 }

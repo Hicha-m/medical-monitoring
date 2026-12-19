@@ -1,0 +1,6 @@
+@titre Patients stables (aucune anomalie aléatoire)
+@categorie reglage
+@description Coupe les épisodes aléatoires du simulateur : seules les anomalies des scénarios apparaîtront.
+@attendu Plus aucune alerte spontanée.
+0     anomalies 0
+0     normal en 10s

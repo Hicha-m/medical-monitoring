@@ -1,0 +1,6 @@
+@titre Coupure réseau de 45 s
+@categorie panne
+@description L'appareil perd le réseau 45 secondes puis se reconnecte.
+@attendu SIGNAL_PERDU sur FC et SpO2 (10 s), puis FR (15 s) ; pas sur PA ni TEMP (délais de 95 s et 185 s) ;
+@attendu fermeture à la reconnexion.
+0     reseau coupe 45s

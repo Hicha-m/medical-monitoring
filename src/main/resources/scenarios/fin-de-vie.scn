@@ -1,0 +1,21 @@
+@titre Fin de vie : dégradation lente jusqu'au décès
+@categorie urgence
+@description En 13 minutes : polypnée, désaturation, tachycardie et hypotension, puis épuisement (bradypnée,
+@description bradycardie), arrêt cardio-respiratoire et perte du signal de l'oxymètre.
+@attendu Avertissements successifs (FR, SpO2, FC, PA) qui deviennent CRITIQUES, sans fermeture intempestive
+@attendu pendant le passage d'un sens à l'autre ; asystolie et apnée à 13 min, perte de signal SpO2.
+0     FR 26 en 3m
+0     SPO2 90 en 4m
+0     FC 115 en 4m
+0     PA 95/55 en 4m
+4m    SPO2 84 en 4m
+4m    PA 80/45 en 4m
+4m    TEMP 35.3 en 8m
+8m    FR 8 en 3m
+8m    FC 45 en 4m
+8m    SPO2 70 en 4m
+8m    PA 60/30 en 4m
+12m   FC 0 en 1m
+12m   FR 0 en 1m
+13m   SPO2 coupe
+13m   note décès

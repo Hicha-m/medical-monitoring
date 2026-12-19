@@ -1,0 +1,14 @@
+@titre Choc septique
+@categorie urgence
+@description Infection grave : fièvre, tachycardie et polypnée d'abord, puis la tension chute et la saturation baisse.
+@attendu TEMP (1 mesure), FC et FR en avertissement, puis PAS critique sous 91, FR critique au-delà de 24,
+@attendu TEMP critique au-delà de 40.
+0     TEMP 39.4 en 3m
+0     FC 118 en 3m
+0     FR 23 en 3m
+2m    PA 88/48 en 3m
+3m    SPO2 93 en 3m
+5m    FC 132 en 3m
+5m    FR 28 en 3m
+5m    PA 78/40 en 3m
+5m    TEMP 40.3 en 4m

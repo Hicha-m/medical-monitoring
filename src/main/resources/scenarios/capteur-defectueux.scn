@@ -1,0 +1,9 @@
+@titre Capteur défectueux (valeurs impossibles)
+@categorie panne
+@description Le moniteur envoie des valeurs physiquement impossibles : FC 400, SpO2 120 %, température 55 °C.
+@attendu Mesures REFUSÉES à la réception (mesuresInvraisemblables sur /api/sante) ; AUCUNE alerte.
+0     FC brut 400
+1s    SPO2 brut 120
+2s    TEMP brut 55
+3s    FC brut 400
+4s    FR brut -5

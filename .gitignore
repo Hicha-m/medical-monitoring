@@ -8,4 +8,5 @@ certs/
 config/comptes.properties
 *.crt
 *.csr
+config/admins.properties
 .env

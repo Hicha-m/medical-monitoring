@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | Port 9443 (sockets TLS) | appareils de mesure | TLS 1.3/1.2, **certificat client obligatoire** signé par l'autorité du service |
 | Port 8443 (HTTPS + SSE) | navigateurs des soignants | TLS, **connexion obligatoire** (mot de passe PBKDF2, session 256 bits) |
+| Port 8444 (HTTPS, régie) | administrateurs de la simulation | **processus du simulateur, pas du poste** ; 127.0.0.1 par défaut ; comptes admin séparés ; voir R1–R4 |
 | PostgreSQL | le programme seul | même machine (programme unique, ADR 0002), mot de passe refusé s'il vaut « medmon » en production |
 
 ## Menaces côté appareils (port 9443)
@@ -38,6 +39,15 @@
 | W7 | Inclusion de la page dans une autre (clickjacking) | `X-Frame-Options: DENY`, `frame-ancestors 'none'`, COOP/CORP same-origin | `ServeurWebTest` | — |
 | W8 | **Répudiation** : « ce n'est pas moi qui ai acquitté » | acquittement enregistré en base avec l'identifiant et l'heure, partagé par tous les écrans ; journal d'audit (connexions, refus, déconnexions, acquittements) en ajout seul | `SqliteRepositoriesTest.acquittementUniqueEtJournalDAudit` | Les consultations de dossiers ne sont pas encore tracées ; pas de rôles |
 | W9 | Fichier hors du dossier web (traversée de répertoire) | liste blanche de caractères, refus de `..`, ressources du jar seulement | `ServeurWebTest.refuseLaTraverseeDeRepertoire` | — |
+
+## Menaces côté régie de la simulation (port 8444, ADR 0015)
+
+| # | Menace | Parade | Preuve | Reste ouvert |
+| --- | --- | --- | --- | --- |
+| R1 | Un soignant (ou sa session volée) pilote les patients simulés | comptes administrateurs dans un autre fichier, sessions en mémoire d'un autre processus, cookie d'un autre nom : une session soignant ne vaut rien ici | `ServeurRegieTest.un_cookie_de_soignant_n_ouvre_pas_la_regie` | — |
+| R2 | Le poste de surveillance contient une porte dérobée capable d'inventer des mesures | la régie est dans le simulateur ; le poste ne reçoit que des mesures par socket TLS mutuel, contrôlées comme les autres | revue de code (aucun changement dans `app`, `web`, `reception`) | — |
+| R3 | Commande forgée depuis un autre site (CSRF) | POST seulement, `Origin` vérifiée, en-tête `X-Medmon-Action` obligatoire, cookie SameSite=Strict | `ServeurRegieTest.commande_sans_entete_ou_d_un_autre_site_refusee` | — |
+| R4 | Régie joignable depuis le réseau du service | écoute sur 127.0.0.1 par défaut (`simulateur.regie.adresse`) ; `simulateur.regie=desactivee` la retire | configuration | En Docker il faut 0.0.0.0 : ne publier le port que sur un réseau de confiance |
 
 ## Disponibilité et intégrité des alertes
 

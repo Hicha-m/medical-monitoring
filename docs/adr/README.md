@@ -20,5 +20,6 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0012](0012-durcissement.md) | Durcissement : contrôles des mesures, acquittement tracé, alertes rejouées après panne | Acceptée |
 | [0013](0013-parametres-vitaux.md) | Six paramètres vitaux, chacun à sa fréquence | Acceptée |
 | [0014](0014-conservation.md) | Conservation : mesures brutes 24 h, puis résumé par minute | Acceptée |
+| [0015](0015-regie-simulation.md) | Régie de la simulation servie par le simulateur, avec un langage de scénario | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).

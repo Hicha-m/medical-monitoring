@@ -1,0 +1,7 @@
+@titre Appareil figé (connecté mais muet)
+@categorie panne
+@description Le moniteur reste connecté mais n'envoie plus rien pendant 40 secondes.
+@attendu SIGNAL_PERDU sur FC et SpO2 (10 s) et FR (15 s) ; le serveur ferme la connexion muette après 10 s
+@attendu (deconnexionsInactivite sur /api/sante) ; tout se referme à la reprise.
+0     silence
+40s   reprise

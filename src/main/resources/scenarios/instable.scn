@@ -1,0 +1,5 @@
+@titre Patients instables (anomalies aléatoires fréquentes)
+@categorie reglage
+@description Un épisode aléatoire toutes les 20 secondes environ par patient (probabilité 0,01 par mesure).
+@attendu Alertes spontanées fréquentes : bon pour tester la fatigue d'alarme et le tableau de bord chargé.
+0     anomalies 0.01
