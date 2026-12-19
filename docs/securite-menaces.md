@@ -40,7 +40,7 @@
 | W8 | **Répudiation** : « ce n'est pas moi qui ai acquitté » | acquittement enregistré en base avec l'identifiant et l'heure, partagé par tous les écrans ; journal d'audit (connexions, refus, déconnexions, acquittements) en ajout seul | `SqliteRepositoriesTest.acquittementUniqueEtJournalDAudit` | Les consultations de dossiers ne sont pas encore tracées ; pas de rôles |
 | W9 | Fichier hors du dossier web (traversée de répertoire) | liste blanche de caractères, refus de `..`, ressources du jar seulement | `ServeurWebTest.refuseLaTraverseeDeRepertoire` | — |
 
-## Menaces côté régie de la simulation (port 8444, ADR 0014)
+## Menaces côté régie de la simulation (port 8444, ADR 0015)
 
 | # | Menace | Parade | Preuve | Reste ouvert |
 | --- | --- | --- | --- | --- |
