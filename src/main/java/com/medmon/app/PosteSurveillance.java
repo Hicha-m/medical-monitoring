@@ -36,6 +36,7 @@ public final class PosteSurveillance implements AutoCloseable {
     private final DiffuseurSse diffuseur;
     private final ServeurReception reception;
     private final PipelineTraitement pipeline;
+    private final com.medmon.admissions.RegistreSejours registre;
     /** Vérifie chaque seconde qu'aucun appareil n'est devenu muet (alerte SIGNAL_PERDU). */
     private final ScheduledExecutorService veilleSignaux = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().name("veille-signaux").daemon(true).factory());
@@ -89,6 +90,14 @@ public final class PosteSurveillance implements AutoCloseable {
                 config.entier("reception.mesuresMaxParSeconde", 0, 1_000_000),
                 config.booleen("reception.verrouillerPatient", true),
                 listeTexte(config.texte("reception.appareilsRevoques", ""))));
+        // Séjours (ADR 0017) : admissions et sorties envoyées par le SIH sur le port de réception.
+        registre = new com.medmon.admissions.RegistreSejours(repositories.sejours(), moteur, pipeline,
+                reception.attaches(), repositories.traces(), java.time.Clock.systemUTC());
+        registre.definirPublication(diffuseur::publier);
+        registre.charger();
+        pipeline.definirSignalAttendu(registre::signalAttendu);
+        reception.accepterAdmissions(registre, listeTexte(config.texte("reception.sourcesAdmission", "SIH")));
+        web.definirSejours(registre::json);
         if (tlsMutuel) reception.exigerCertificatClient(config.booleen("reception.verifierIdentiteAppareil", true));
         if (config.texte("web.connexion").equals("obligatoire")) web.exigerConnexion(authentification(config));
         web.definirProxysDeConfiance(listeTexte(config.texte("web.proxysDeConfiance", "")));
@@ -150,6 +159,8 @@ public final class PosteSurveillance implements AutoCloseable {
 
     public com.medmon.persistance.Conservation conservation() { return conservation; }
 
+    public com.medmon.admissions.RegistreSejours registre() { return registre; }
+
     public int portWeb() { return web.port(); }
 
     public int portReception() { return reception.port(); }
@@ -178,6 +189,9 @@ public final class PosteSurveillance implements AutoCloseable {
         champ(sb, "appareilsRevoquesRefuses", reception.appareilsRevoquesRefuses());
         champ(sb, "deconnexionsInactivite", reception.deconnexionsInactivite());
         champ(sb, "alertesEnAttenteBase", pipeline.alertesEnAttenteBase());
+        champ(sb, "sejoursEnCours", registre.enCours().size());
+        champ(sb, "messagesSih", reception.messagesSih());
+        champ(sb, "messagesSihRefuses", reception.messagesSihRefuses());
         champ(sb, "navigateursConnectes", diffuseur.nombreClients());
         champ(sb, "navigateursTropLents", diffuseur.clientsTropLents());
         if (ecritureMesures instanceof EcrivainParLots e) {

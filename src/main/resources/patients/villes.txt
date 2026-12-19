@@ -1,0 +1,28 @@
+# Villes de résidence : ville;code postal;département (sert au NIR). Région de l'hôpital simulé surtout (Provence).
+Marseille;13005;13
+Marseille;13008;13
+Marseille;13013;13
+Aix-en-Provence;13100;13
+Aubagne;13400;13
+La Ciotat;13600;13
+Martigues;13500;13
+Vitrolles;13127;13
+Marignane;13700;13
+Salon-de-Provence;13300;13
+Istres;13800;13
+Arles;13200;13
+Gardanne;13120;13
+Les Pennes-Mirabeau;13170;13
+Allauch;13190;13
+Toulon;83000;83
+La Seyne-sur-Mer;83500;83
+Hyères;83400;83
+Avignon;84000;84
+Carpentras;84200;84
+Nice;06000;06
+Nîmes;30000;30
+Montpellier;34000;34
+Lyon;69003;69
+Paris;75011;75
+Gap;05000;05
+Digne-les-Bains;04000;04

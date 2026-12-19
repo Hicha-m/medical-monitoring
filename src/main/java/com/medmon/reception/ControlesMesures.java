@@ -72,6 +72,19 @@ public record ControlesMesures(long avanceMaxMs, long retardMaxMs, int mesuresMa
         }
 
         public int taille() { return patientParAppareil.size(); }
+
+        /**
+         * Affectation décidée par le SIH à l'admission (ADR 0017) : l'appareil ne peut plus parler que pour ce patient
+         * et cette chambre. Remplace l'attache précédente (nouveau patient dans le lit, appareil changé de lit).
+         */
+        public void attacher(String appareilId, String patientId, String chambre) {
+            patientParAppareil.put(appareilId, patientId + "|" + chambre);
+        }
+
+        /** Fin de séjour : l'appareil est libéré s'il était encore attaché à ce patient (sinon rien ne change). */
+        public void liberer(String appareilId, String patientId) {
+            patientParAppareil.computeIfPresent(appareilId, (k, v) -> v.startsWith(patientId + "|") ? null : v);
+        }
     }
 
     /**

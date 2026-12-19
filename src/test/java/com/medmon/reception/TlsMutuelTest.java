@@ -137,4 +137,33 @@ class TlsMutuelTest {
         }
         assertEquals(1, recues.size());
     }
+
+    @Test
+    void seulLeCertificatDuSihPeutAdmettreOuFaireSortir() throws Exception {
+        List<com.medmon.patients.CodecAdmission.Message> sih = new CopyOnWriteArrayList<>();
+        demarrer(true);
+        serveur.accepterAdmissions(sih::add, java.util.Set.of("SIH"));
+        String sortie = com.medmon.patients.CodecAdmission.sortie("S-1", com.medmon.patients.MotifSortie.DECES,
+                java.time.Instant.parse("2027-01-07T08:00:00Z")) + "\n";
+        // Un moniteur (même authentique) ne peut pas déclarer la sortie ou le décès d'un patient.
+        try (SSLSocket s = connecter("APP-101")) {
+            s.getOutputStream().write(sortie.getBytes(StandardCharsets.UTF_8));
+            s.getOutputStream().flush();
+            envoyer(s, "APP-101");
+            attendre(() -> recues.size() == 1);
+        } catch (IOException fermee) {
+            // le serveur peut couper la connexion : c'est permis
+        }
+        attendre(() -> serveur.messagesSihRefuses() == 1);
+        assertEquals(1, serveur.messagesSihRefuses());
+        assertTrue(sih.isEmpty());
+
+        try (SSLSocket s = connecter("SIH")) {
+            s.getOutputStream().write(sortie.getBytes(StandardCharsets.UTF_8));
+            s.getOutputStream().flush();
+            attendre(() -> sih.size() == 1);
+        }
+        assertEquals(1, sih.size());
+        assertEquals(1, serveur.messagesSih());
+    }
 }

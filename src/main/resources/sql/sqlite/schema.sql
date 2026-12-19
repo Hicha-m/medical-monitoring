@@ -73,3 +73,49 @@ CREATE TABLE IF NOT EXISTS mesure_heure (
 ) WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_mesure_heure_heure ON mesure_heure (heure);
+
+-- Patients et séjours (ADR 0017), transmis par le SIH (admission, sortie). Jamais purgés avec les mesures.
+-- L'identité est ici seulement : les mesures ne portent que l'IPP (pseudonymisation des mesures).
+CREATE TABLE IF NOT EXISTS patient (
+    ipp                TEXT PRIMARY KEY,
+    nom                TEXT NOT NULL,
+    prenom             TEXT NOT NULL,
+    sexe               TEXT NOT NULL,
+    date_naissance     TEXT NOT NULL,
+    nir                TEXT NULL,
+    groupe_sanguin     TEXT NULL,
+    taille_cm          INTEGER NULL,
+    poids_kg           REAL NULL,
+    telephone          TEXT NULL,
+    adresse            TEXT NULL,
+    code_postal        TEXT NULL,
+    ville              TEXT NULL,
+    allergies          TEXT NULL,
+    antecedents        TEXT NULL,
+    traitement         TEXT NULL,
+    medecin_traitant   TEXT NULL,
+    personne_prevenir  TEXT NULL,
+    lien_prevenir      TEXT NULL,
+    telephone_prevenir TEXT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sejour (
+    id            TEXT PRIMARY KEY,
+    ipp           TEXT NOT NULL REFERENCES patient (ipp),
+    unite         TEXT NOT NULL,
+    chambre       TEXT NOT NULL,
+    lit           TEXT NOT NULL,
+    appareil_id   TEXT NULL,
+    pathologie    TEXT NOT NULL,
+    motif         TEXT NOT NULL,
+    medecin       TEXT NULL,
+    mode_entree   TEXT NULL,
+    admission     INTEGER NOT NULL,
+    sortie_prevue INTEGER NULL,
+    sortie        INTEGER NULL,
+    motif_sortie  TEXT NULL
+);
+
+-- Index partiel : enCours() ne lit que les séjours sans date de sortie.
+CREATE INDEX IF NOT EXISTS idx_sejour_en_cours ON sejour (unite) WHERE sortie IS NULL;
+CREATE INDEX IF NOT EXISTS idx_sejour_ipp ON sejour (ipp);

@@ -21,6 +21,7 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
     private final JdbcMesureRepository mesures;
     private final JdbcAlerteRepository alertes;
     private final JdbcTraceRepository traces;
+    private final JdbcSejourRepository sejours;
 
     protected FabriqueJdbc(PoolConnexions pool, Dialecte dialecte) {
         this.pool = pool;
@@ -28,6 +29,7 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
         this.mesures = new JdbcMesureRepository(pool, dialecte);
         this.alertes = new JdbcAlerteRepository(pool, dialecte);
         this.traces = new JdbcTraceRepository(pool, dialecte);
+        this.sejours = new JdbcSejourRepository(pool, dialecte);
     }
 
     /** Exécute le script de schéma, instruction par instruction (idempotent : CREATE ... IF NOT EXISTS). */
@@ -123,6 +125,9 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
 
     @Override
     public com.medmon.persistance.TraceRepository traces() { return traces; }
+
+    @Override
+    public com.medmon.persistance.SejourRepository sejours() { return sejours; }
 
     @Override
     public void close() { pool.close(); }

@@ -116,4 +116,9 @@ class SqliteRepositoriesTest {
         assertEquals("ACQUITTEMENT", traces.audit(10).get(0).action(), "les plus récentes d'abord");
         assertEquals(2, traces.audit(10).size());
     }
+
+    @Test
+    void sejoursEtPatients() {
+        com.medmon.persistance.ContratSejours.verifier(fabrique.sejours());
+    }
 }

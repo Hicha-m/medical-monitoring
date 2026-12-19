@@ -15,6 +15,9 @@ public interface FabriqueRepositories extends AutoCloseable {
     /** Acquittements et journal d'audit. */
     TraceRepository traces();
 
+    /** Patients et séjours (admissions et sorties transmises par le SIH). */
+    SejourRepository sejours();
+
     @Override
     void close();
 }

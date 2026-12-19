@@ -81,12 +81,17 @@ class PostgresRepositoriesTest {
     @BeforeEach
     void vider() throws SQLException {
         try (Connection c = connexionDirecte(); Statement st = c.createStatement()) {
-            st.execute("TRUNCATE mesure, mesure_minute, alerte RESTART IDENTITY");
+            st.execute("TRUNCATE mesure, mesure_minute, mesure_heure, alerte, sejour, patient RESTART IDENTITY");
         }
     }
 
     private static Mesure mesure(String patient, double valeur, Instant quand) {
         return new Mesure("APP-" + patient, patient, "101", FREQUENCE_CARDIAQUE, valeur, quand);
+    }
+
+    /** Une mesure telle que la base la rend : le stockage compact (ADR 0016) ne garde ni l'appareil ni la chambre. */
+    private static Mesure relue(String patient, double valeur, Instant quand) {
+        return new Mesure("", patient, "", FREQUENCE_CARDIAQUE, valeur, quand);
     }
 
     // ---------- Mesures ----------
@@ -128,9 +133,9 @@ class PostgresRepositoriesTest {
         List<Mesure> h = mesures.historique("PAT-001", FREQUENCE_CARDIAQUE, T0, T0.plusSeconds(10));
 
         assertEquals(List.of(
-                mesure("PAT-001", 70, T0),
-                mesure("PAT-001", 75.5, T0.plusSeconds(1)),
-                mesure("PAT-001", 80, T0.plusSeconds(2))), h);
+                relue("PAT-001", 70, T0),
+                relue("PAT-001", 75.5, T0.plusSeconds(1)),
+                relue("PAT-001", 80, T0.plusSeconds(2))), h);
     }
 
     @Test
@@ -154,22 +159,22 @@ class PostgresRepositoriesTest {
 
         List<Mesure> h = mesures.historique("PAT-002", FREQUENCE_CARDIAQUE, T0, T0);
 
-        assertEquals(List.of(mesure("PAT-002", 90, T0)), h);
+        assertEquals(List.of(relue("PAT-002", 90, T0)), h);
         assertTrue(mesures.historique("PAT-003", FREQUENCE_CARDIAQUE, T0, T0).isEmpty());
     }
 
     @Test
     void historiqueFiltreParType() throws SQLException {
         mesures.enregistrer(mesure("PAT-001", 70, T0));
-        // Une seule constante dans TypeParametre pour le MVP : on simule un autre type directement en SQL.
+        // Une mesure d'un autre type, écrite directement en SQL (le type est un code numérique).
         try (Connection c = connexionDirecte(); Statement st = c.createStatement()) {
-            st.executeUpdate("INSERT INTO mesure (appareil_id, patient_id, chambre, type, valeur, horodatage) "
-                    + "VALUES ('APP-PAT-001', 'PAT-001', '101', 'TEMPERATURE', 38.5, '2026-12-18T10:00:00Z')");
+            st.executeUpdate("INSERT INTO mesure (horodatage, valeur, type, patient_id) VALUES ('2026-12-18T10:00:00Z', 38.5, "
+                    + com.medmon.modele.TypeParametre.TEMPERATURE.code() + ", 'PAT-001')");
         }
 
         List<Mesure> h = mesures.historique("PAT-001", FREQUENCE_CARDIAQUE, T0, T0);
 
-        assertEquals(List.of(mesure("PAT-001", 70, T0)), h);
+        assertEquals(List.of(relue("PAT-001", 70, T0)), h);
     }
 
     @Test
@@ -292,5 +297,10 @@ class PostgresRepositoriesTest {
             });
             assertEquals(1, un);
         }
+    }
+
+    @Test
+    void sejoursEtPatients() {
+        com.medmon.persistance.ContratSejours.verifier(fabrique.sejours());
     }
 }
