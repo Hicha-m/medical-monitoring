@@ -11,7 +11,7 @@ Java 21, Maven, sans framework. Seule dépendance d'exécution : le pilote JDBC 
 
 ```bash
 ./scripts/generer-certificat.sh          # autorité, certificat du serveur et des 6 appareils (certs/)
-docker compose up -d postgres            # base PostgreSQL (medmon / medmon)
+docker compose -f docker-compose.dev.yml up -d   # base PostgreSQL (medmon / medmon)
 mvn package                              # compile et lance les tests
 
 # 1) le programme du poste de surveillance
@@ -37,6 +37,18 @@ Pour voir le tableau de bord seul, sans base ni simulateur :
 Chaque commande accepte en argument un fichier `.properties` qui surcharge
 `src/main/resources/config.properties` (ports, seuils, nombre d'appareils, probabilité d'anomalie...).
 Les variables d'environnement `MEDMON_<CLE>` surchargent aussi la configuration (ex. `MEDMON_DB_URL`).
+
+## Déployer (VPS, Docker)
+
+```bash
+cp deploiement/env.exemple .env && nano .env          # mots de passe, nom public, premier compte
+docker compose up -d --build                          # poste (mode production) + PostgreSQL
+docker compose --profile simulateur up -d             # + appareils simulés
+docker compose --profile domaine up -d                # + HTTPS public Let's Encrypt (Caddy)
+```
+
+Guide complet (pare-feu, certificats, comptes, sauvegardes) : [docs/deploiement.md](docs/deploiement.md).
+Les mesures brutes sont gardées 24 h, puis résumées par minute pendant 30 jours (ADR 0014).
 
 ## Parcours de test de A à Z
 

@@ -15,7 +15,7 @@ Tous les chemins sont relatifs à la racine du dépôt.
 ## Prérequis (déjà présents dans le conteneur cloud)
 
 Java 21, Maven, Node 22 avec Playwright global (`require('playwright')` marche sans `npm install`),
-PostgreSQL 16 local. **Docker ne tourne pas** dans le conteneur : `docker compose up -d postgres`
+PostgreSQL 16 local. **Docker ne tourne pas** dans le conteneur : `docker compose -f docker-compose.dev.yml up -d`
 du README échoue, on utilise le PostgreSQL du système.
 
 ```bash

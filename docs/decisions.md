@@ -237,7 +237,7 @@ mesures reçues, écrites, en attente, abandonnées, navigateurs trop lents, mé
 ## 7. Reproduire les mesures
 
 ```bash
-./scripts/generer-certificat.sh && docker compose up -d postgres && mvn package
+./scripts/generer-certificat.sh && docker compose -f docker-compose.dev.yml up -d && mvn package
 CP="target/medical-monitoring.jar:target/lib/*"
 java -cp "$CP" com.medmon.banc.BancPersistance     # §2, environ 5 min par passage
 java -cp "$CP" com.medmon.banc.BancTls             # D-11

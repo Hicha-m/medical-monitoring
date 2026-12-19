@@ -1,0 +1,15 @@
+# Mandataire HTTPS public : certificat Let's Encrypt pour MEDMON_NOM_PUBLIC, transmis au poste en HTTPS.
+# Le poste reste en TLS de bout en bout : Caddy vérifie son certificat avec l'autorité du service.
+{$MEDMON_NOM_PUBLIC} {
+	reverse_proxy https://poste:8443 {
+		transport http {
+			tls_trust_pool file /certs/autorite.crt
+			tls_server_name medmon
+		}
+		# Caddy remplace l'hôte par « poste:8443 » vers un amont HTTPS : on garde celui du navigateur,
+		# sinon le poste refuse le formulaire de connexion (Origin ≠ Host, protection contre la CSRF).
+		header_up Host {host}
+		# Flux temps réel (SSE) : chaque événement part aussitôt, sans tampon.
+		flush_interval -1
+	}
+}
