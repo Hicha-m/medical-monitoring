@@ -218,13 +218,24 @@ public final class Configuration {
      * Vérifie toutes les clés lues par le programme du poste de surveillance et renvoie
      * la liste des erreurs (vide si tout va bien). Appelée au démarrage : on corrige tout d'un coup.
      */
-    /** Durées de conservation des mesures brutes et des résumés par minute (ADR 0014). */
+    /** Taille en octets (« 1Go », « 512Mo », 0 = sans limite). */
+    public long taille(String cle, String defaut) {
+        try {
+            return com.medmon.persistance.Octets.lire(texte(cle, defaut));
+        } catch (IllegalArgumentException e) {
+            throw new ConfigurationInvalideException(cle + " : " + e.getMessage());
+        }
+    }
+
+    /** Durées et budgets de conservation des mesures brutes et des résumés (ADR 0014, ADR 0016). */
     public com.medmon.persistance.Conservation.Regles reglesConservation() {
         try {
             return new com.medmon.persistance.Conservation.Regles(
                     Duration.ofHours(entier("conservation.mesuresBrutesHeures", 24, 1, 8760)),
-                    Duration.ofDays(entier("conservation.agregatsJours", 30, 0, 36_500)),
-                    entier("conservation.lotSuppression", 5000, 1, 1_000_000));
+                    Duration.ofDays(entier("conservation.agregatsJours", 0, 0, 36_500)),
+                    entier("conservation.lotSuppression", 5000, 1, 1_000_000),
+                    taille("conservation.limiteBrutes", "1Go"),
+                    taille("conservation.limiteTotale", "2Go"));
         } catch (IllegalArgumentException e) {
             throw new ConfigurationInvalideException("conservation : " + e.getMessage());
         }

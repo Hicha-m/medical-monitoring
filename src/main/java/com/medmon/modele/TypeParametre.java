@@ -42,4 +42,18 @@ public enum TypeParametre {
 
     public String libelle() { return libelle; }
     public String unite() { return unite; }
+
+    /**
+     * Code stocké en base (colonne {@code type} SMALLINT des tables de mesures) : 2 octets au lieu du nom en texte
+     * (jusqu'à 23 octets). Stable : ne jamais réordonner les constantes, en ajouter à la fin.
+     */
+    public short code() { return (short) (ordinal() + 1); }
+
+    private static final TypeParametre[] PAR_CODE = values();
+
+    /** Type correspondant à un code lu en base. */
+    public static TypeParametre depuisCode(int code) {
+        if (code < 1 || code > PAR_CODE.length) throw new IllegalArgumentException("code de paramètre inconnu : " + code);
+        return PAR_CODE[code - 1];
+    }
 }

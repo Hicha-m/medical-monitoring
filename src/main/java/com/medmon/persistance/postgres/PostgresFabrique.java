@@ -23,6 +23,8 @@ import java.time.ZoneOffset;
 public final class PostgresFabrique extends FabriqueJdbc {
     public static final int TAILLE_POOL_PAR_DEFAUT = 8;
     public static final long ATTENTE_MAX_MS = 10_000;
+    /** Octets par ligne, table et index compris, mesurés par scripts/banc-stockage.sql (D-23). */
+    static final long OCTETS_BRUTE = 52, OCTETS_MINUTE = 122, OCTETS_HEURE = 111;
 
     static final Dialecte DIALECTE = new Dialecte() {
         @Override
@@ -30,6 +32,35 @@ public final class PostgresFabrique extends FabriqueJdbc {
 
         @Override
         public String debutMinute(String colonne) { return "date_trunc('minute', " + colonne + ")"; }
+
+        @Override
+        public String debutHeure(String colonne) { return "date_trunc('hour', " + colonne + ")"; }
+
+        @Override
+        public String identifiantLigne() { return "ctid"; }
+
+        /** Compter 20 millions de lignes prend plus d'une seconde : n_live_tup est tenu à jour à chaque écriture. */
+        @Override
+        public String compterLignes(String table) {
+            return "SELECT COALESCE((SELECT n_live_tup FROM pg_stat_user_tables WHERE relname = '" + table
+                    + "' AND schemaname = current_schema()), 0) AS n";
+        }
+
+        @Override
+        public String tailleSurDisque() {
+            return "SELECT pg_total_relation_size('mesure') + pg_total_relation_size('mesure_minute')"
+                    + " + pg_total_relation_size('mesure_heure') AS n";
+        }
+
+        /** Mesuré par scripts/banc-stockage.sql (D-23) : table + index, après VACUUM. */
+        @Override
+        public long octetsParLigne(com.medmon.persistance.NiveauDetail niveau) {
+            return switch (niveau) {
+                case BRUTES -> OCTETS_BRUTE;
+                case MINUTE -> OCTETS_MINUTE;
+                case HEURE -> OCTETS_HEURE;
+            };
+        }
 
         @Override
         public void ecrireInstant(PreparedStatement ps, int index, Instant instant) throws SQLException {
