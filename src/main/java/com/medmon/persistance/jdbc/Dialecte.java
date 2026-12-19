@@ -19,4 +19,31 @@ public interface Dialecte {
 
     /** Expression SQL qui ramène la colonne d'horodatage {@code colonne} au début de sa minute (même type de stockage). */
     String debutMinute(String colonne);
+
+    /** Expression SQL qui ramène l'instant {@code colonne} au début de son heure. */
+    String debutHeure(String colonne);
+
+    /** Identifiant physique d'une ligne, pour supprimer par lots une table sans clé (ctid, rowid). */
+    String identifiantLigne();
+
+    /**
+     * Requête renvoyant le nombre de lignes de la table (colonne « n ») : exacte, ou estimation du SGBD si
+     * compter coûte cher (PostgreSQL : statistiques mises à jour à chaque écriture).
+     */
+    String compterLignes(String table);
+
+    /** Requête renvoyant la taille sur disque des tables de mesures, index compris (colonne « n »), ou null. */
+    default String tailleSurDisque() { return null; }
+
+    /** Octets par ligne d'un niveau de détail, index compris (mesurés, voir docs/decisions.md D-23). */
+    long octetsParLigne(com.medmon.persistance.NiveauDetail niveau);
+
+    default void ecrireDate(PreparedStatement ps, int index, java.time.LocalDate date) throws SQLException {
+        if (date == null) ps.setNull(index, java.sql.Types.DATE);
+        else ps.setObject(index, date);
+    }
+
+    default java.time.LocalDate lireDate(ResultSet rs, String colonne) throws SQLException {
+        return rs.getObject(colonne, java.time.LocalDate.class);
+    }
 }

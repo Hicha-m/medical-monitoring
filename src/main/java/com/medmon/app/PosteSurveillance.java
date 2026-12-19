@@ -191,7 +191,19 @@ public final class PosteSurveillance implements AutoCloseable {
             champ(sb, "agregatsMinuteCrees", conservation.totalAgregats());
             champ(sb, "mesuresPurgees", conservation.totalMesuresSupprimees());
             champ(sb, "agregatsPurges", conservation.totalAgregatsSupprimes());
+            champ(sb, "agregatsHeureCrees", conservation.totalAgregatsHeure());
+            champ(sb, "agregatsHeurePurges", conservation.totalAgregatsHeureSupprimes());
             champ(sb, "echecsConservation", conservation.echecs());
+            var volumes = conservation.derniersVolumes();
+            if (volumes != null) {
+                // Place estimée (lignes × octets mesurés) face aux budgets ; taille réelle des fichiers à part.
+                champ(sb, "octetsMesuresBrutes", volumes.brutes());
+                champ(sb, "octetsResumesMinute", volumes.minutes());
+                champ(sb, "octetsResumesHeure", volumes.heures());
+                champ(sb, "octetsSurDisque", volumes.disque());
+                champ(sb, "limiteBrutes", conservation.regles().limiteBrutes());
+                champ(sb, "limiteTotale", conservation.regles().limiteTotale());
+            }
             var bilan = conservation.dernierBilan();
             if (bilan != null) champ(sb, "dureeDernierTourConservationMs", bilan.duree().toMillis());
         }
