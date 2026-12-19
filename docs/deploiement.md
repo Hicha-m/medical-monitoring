@@ -1,0 +1,111 @@
+# Déployer sur un serveur (VPS) avec Docker
+
+Ce guide met en ligne le poste de surveillance complet : le programme Java, PostgreSQL, et en option les
+appareils simulés et un HTTPS public avec un vrai certificat. Tout tourne avec `docker compose`.
+
+> Données **fictives uniquement**. Un VPS ordinaire n'est pas un hébergeur certifié de données de santé (HDS).
+
+## 1. Ce qu'il faut
+
+| Élément | Minimum conseillé |
+| --- | --- |
+| VPS | Ubuntu 24.04, 2 vCPU, 4 Go de RAM |
+| Disque | 20 Go pour une démo à 20–100 patients ; ≈ 100 Go à 1000 patients (voir ADR 0014) |
+| Nom de domaine | Facultatif ; nécessaire pour un certificat Let's Encrypt (sinon : alerte du navigateur) |
+| Ports ouverts | 22 (SSH), 8443 (tableau de bord) ou 80 + 443 (avec un domaine), 9443 seulement si des appareils extérieurs envoient des mesures |
+
+## 2. Préparer le VPS (une fois)
+
+```bash
+# Docker (script officiel)
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER && newgrp docker
+
+# Pare-feu
+sudo ufw allow 22/tcp
+sudo ufw allow 8443/tcp          # ou : sudo ufw allow 80,443/tcp  avec un domaine
+sudo ufw enable
+```
+
+**Attention : Docker contourne `ufw`** pour les ports qu'il publie. Ce qui protège vraiment, c'est la liste
+`ports:` de `docker-compose.yml` : la base n'y figure pas (jamais joignable depuis Internet). Pour ne pas
+publier le port des appareils (9443), mettre `MEDMON_ADRESSE_RECEPTION=127.0.0.1` dans `.env`.
+
+## 3. Installer
+
+```bash
+git clone https://github.com/Hicha-m/medical-monitoring.git && cd medical-monitoring
+cp deploiement/env.exemple .env
+nano .env     # remplir les mots de passe (openssl rand -base64 24) et MEDMON_NOM_PUBLIC
+```
+
+| Clé de `.env` | Rôle |
+| --- | --- |
+| `MEDMON_TLS_MOTDEPASSE` | Protège les fichiers de certificats |
+| `MEDMON_DB_MOTDEPASSE` | Mot de passe de PostgreSQL |
+| `MEDMON_NOM_PUBLIC` | Domaine (ex. `medmon.mondomaine.fr`) ou IP du VPS ; mis dans le certificat du poste |
+| `MEDMON_COMPTE_INITIAL`, `..._MOTDEPASSE` | Premier compte soignant, créé au premier démarrage (10 caractères minimum) |
+| `MEDMON_SIMULATEUR_NOMBREAPPAREILS` | Nombre d'appareils simulés (un certificat chacun) |
+| `MEDMON_CONSERVATION_*` | Durée des mesures brutes (h) et des résumés par minute (jours) |
+
+## 4. Démarrer
+
+```bash
+docker compose up -d --build                        # poste + base (compile l'image : 2–3 min la 1re fois)
+docker compose --profile simulateur up -d           # + appareils simulés, pour une démonstration
+docker compose ps                                    # « healthy » = prêt
+docker compose logs -f poste                         # journaux
+```
+
+Au premier démarrage, le service `certificats` crée une autorité propre à ce déploiement, le certificat du
+poste et un certificat par appareil simulé, puis s'arrête. La clé de l'autorité reste dans son propre volume
+(`autorite`), monté seulement dans ce service. Le poste démarre en **mode production** : il refuse les
+mots de passe par défaut, exige le TLS mutuel des appareils et la connexion des soignants.
+
+Ouvrir `https://<IP ou domaine>:8443/`. Sans domaine, le navigateur affiche une alerte : le certificat est
+signé par l'autorité du déploiement, que le navigateur ne connaît pas. Pour la faire disparaître sur un poste
+de démonstration, importer l'autorité :
+`docker compose cp poste:/certs/autorite.crt .` puis l'ajouter aux autorités de confiance du système.
+
+Après le premier démarrage, vider les deux lignes `MEDMON_COMPTE_INITIAL*` de `.env`. Autres comptes :
+
+```bash
+docker compose run --rm poste compte nawfal         # demande le mot de passe au clavier
+docker compose restart poste                        # les comptes sont lus au démarrage
+```
+
+## 5. HTTPS public avec un nom de domaine (conseillé)
+
+1. Faire pointer le domaine (enregistrement DNS A) vers l'IP du VPS ; ouvrir 80 et 443.
+2. Dans `.env` : `MEDMON_NOM_PUBLIC=medmon.mondomaine.fr` et `MEDMON_ADRESSE_WEB=127.0.0.1`.
+3. `docker compose --profile domaine up -d`
+
+Caddy obtient et renouvelle seul un certificat Let's Encrypt, et transmet au poste **en HTTPS** (il vérifie
+le certificat du poste avec l'autorité du déploiement) : le chiffrement reste de bout en bout. Le flux temps
+réel (SSE) passe sans tampon. Le poste ne croit l'adresse client transmise (`X-Forwarded-For`) que de la part
+de Caddy (`web.proxysDeConfiance`), pour que le blocage après échecs de connexion vise le bon client.
+
+## 6. Exploitation
+
+| Tâche | Commande |
+| --- | --- |
+| État de fonctionnement | `curl -k https://localhost:8443/api/sante` (compteurs, conservation, écritures) |
+| Mettre à jour | `git pull && docker compose up -d --build` |
+| Sauvegarde de la base | `docker compose exec -T postgres pg_dump -U medmon -Fc medmon > medmon-$(date +%F).dump` |
+| Restaurer | `docker compose exec -T postgres pg_restore -U medmon -d medmon --clean < medmon-AAAA-MM-JJ.dump` |
+| Révoquer un appareil perdu | `MEDMON_RECEPTION_APPAREILSREVOQUES=APP-104` dans `.env`, puis `docker compose up -d` |
+| Taille de la base | `docker compose exec postgres psql -U medmon -c "select pg_size_pretty(pg_database_size('medmon'))"` |
+| Tout arrêter (données gardées) | `docker compose --profile simulateur --profile domaine down` |
+
+Copier les sauvegardes **hors du VPS** (ex. `scp` chaque nuit via `cron`). Les volumes `certs`, `autorite`
+et `comptes` sont aussi à sauvegarder : sans eux, il faut recréer les certificats des appareils et les comptes.
+
+## 7. Ce qui a été vérifié (2026-12-18)
+
+Image construite et lancée avec `docker compose` dans un conteneur de test : poste en mode production,
+PostgreSQL, 20 appareils simulés en TLS mutuel (certificats créés en 0,5 s par openssl), connexion d'un
+soignant et tableau de bord en direct, en accès direct (8443) puis derrière Caddy (avec un certificat local
+pour `localhost`, Let's Encrypt n'étant pas joignable sans domaine public). Redémarrage de PostgreSQL : écriture
+reprise en moins de 10 s, aucune mesure perdue. Arrêt complet puis redémarrage : certificats, comptes et
+résumés par minute conservés. Non vérifié ici : l'étape Maven de l'image (le réseau du conteneur de test
+bloque Maven Central ; sur un VPS normal elle télécharge les dépendances) et Let's Encrypt avec un vrai domaine.

@@ -1,0 +1,83 @@
+# Analyse du projet
+
+## 1. La consigne
+
+> **Simulation d'un système de télésurveillance médicale.** Mots-clés : Java, réseau, sécurité, interface graphique,
+> base de données. Plusieurs données sur les patients (fréquence cardiaque, tension artérielle, saturation en oxygène...)
+> arrivent régulièrement au niveau d'un serveur qui les traite et les stocke dans une base de données. Les appareils
+> sont simulés par des programmes clients. Un tableau de bord permet au personnel hospitalier de surveiller les
+> patients à distance et en direct (les données reçues doivent être affichées le plus rapidement possible).
+> Les données étant sensibles, l'aspect sécurité de ce projet est important.
+
+Précisions du professeur (séance du 13/12/2026 et mail, voir le compte rendu de séance) : Java sans framework
+(pas de Spring Boot), sockets SSL/TLS, interface HTML + JavaScript vanilla, serveur et tableau de bord dans un même
+programme sur le poste de surveillance du service, PostgreSQL ou SQLite à départager par des tests de performance,
+tout réglage modifiable sans toucher au code.
+
+## 2. Acteurs
+
+```mermaid
+flowchart LR
+    inf(["Infirmier·e / médecin<br/>au poste de surveillance"])
+    adm(["Administrateur<br/>(installation, comptes, seuils)"])
+    app(["Appareil de chevet<br/>(simulé)"])
+    sys[["Système de surveillance"]]
+    app -- "envoie les mesures" --> sys
+    sys -- "affiche en direct, alerte" --> inf
+    inf -- "consulte l'historique, se connecte" --> sys
+    adm -- "configure, crée les comptes, certificats" --> sys
+```
+
+## 3. Exigences
+
+Chaque exigence a un identifiant pour être citée dans les ADR, les tests et la soutenance.
+
+### Fonctionnelles
+
+| Id | Exigence | Source | État |
+| --- | --- | --- | --- |
+| F1 | Recevoir les mesures de plusieurs appareils en même temps | consigne, séance 11:53 | fait |
+| F2 | Traiter plusieurs paramètres vitaux de façon générique (FC, tension, SpO2...) | consigne | FC faite, les autres à ajouter |
+| F3 | Afficher chaque mesure en direct sur le tableau de bord | consigne | fait (SSE) |
+| F4 | Lever une alerte quand une mesure sort de sa plage de référence | séance 05:02 | fait |
+| F5 | Éviter les fausses alertes (pic passager, oscillation autour du seuil) | équipe, sécurité patient | fait ([ADR 0006](adr/0006-fausses-alertes.md)) |
+| F6 | Distinguer avertissement et urgence critique | équipe | fait |
+| F7 | Signaler un appareil qui n'envoie plus rien (perte de signal) | équipe | fait |
+| F8 | Stocker chaque mesure par patient avec son horodatage | séance 03:32 | fait |
+| F9 | Consulter l'historique d'un patient | consigne | fait |
+| F10 | Simuler des appareils aux valeurs réalistes, avec épisodes anormaux | séance 09:20 | fait (FC) |
+| F11 | Acquitter une alerte (qui, quand) | équipe | à faire |
+
+### Non fonctionnelles
+
+| Id | Exigence | Mesure de réussite | État |
+| --- | --- | --- | --- |
+| N1 | Affichage « le plus rapidement possible » | latence réception → navigateur mesurée (voir decisions.md) | mesuré |
+| N2 | Tenir au moins 1000 patients | débit et latence stables à 1000 appareils | mesuré |
+| N3 | Confidentialité des données en transit | TLS 1.3/1.2 partout, aucun port en clair | fait |
+| N4 | Seuls les vrais appareils envoient des mesures | TLS mutuel, CN = identifiant de l'appareil | fait |
+| N5 | Seuls les soignants voient les données | connexion obligatoire, mots de passe hachés | fait |
+| N6 | Tout réglage hors du code | config.properties + variables MEDMON_* | fait |
+| N7 | Robustesse : une panne de base ne bloque pas l'affichage ni les alertes | écran d'abord, file d'écriture bornée | fait |
+| N8 | Choix justifiés par des mesures | tableau de décision chiffré | en cours |
+
+## 4. Contraintes imposées
+
+| Contrainte | Conséquence |
+| --- | --- |
+| Java sans framework | Serveur HTTPS du JDK (`com.sun.net.httpserver`), JDBC pur, pool de connexions maison |
+| Sockets SSL/TLS | `SSLServerSocket`, protocole texte maison ([protocole.md](protocole.md)) |
+| HTML + JS vanilla | Une page statique servie par le programme, `EventSource` pour le direct |
+| Un seul programme sur le poste de surveillance | Réception, traitement, base et tableau de bord dans le même processus |
+| Échéance 7 janvier 2027, présentation de 10 minutes | Itérations courtes, documentation au fil de l'eau |
+
+## 5. Risques
+
+| Risque | Gravité | Parade |
+| --- | --- | --- |
+| Fausses alertes ignorées par les soignants (fatigue d'alarme) | patient en danger | délai de confirmation, hystérésis, gravité ([ADR 0006](adr/0006-fausses-alertes.md)) |
+| Appareil débranché sans que personne le voie | patient non surveillé | alerte SIGNAL_PERDU côté serveur |
+| Fausses mesures injectées sur le réseau | mauvaise décision médicale | TLS mutuel ([ADR 0007](adr/0007-securite.md)) |
+| Base lente ou en panne | perte d'historique, ralentissement | écriture par lots dans une file bornée, l'écran passe avant |
+| Navigateur lent | ralentit tous les appareils | file par navigateur, déconnexion au-delà d'un seuil |
+| Saturation à 1000 patients | affichage en retard | bancs de charge, threads virtuels, ReentrantLock |

@@ -1,0 +1,226 @@
+package com.medmon.app;
+
+import com.medmon.config.Configuration;
+import com.medmon.modele.Alerte;
+import com.medmon.persistance.EcrivainParLots;
+import com.medmon.persistance.FabriqueRepositories;
+import com.medmon.persistance.MesureRepository;
+import com.medmon.persistance.Persistance;
+import com.medmon.reception.ContexteTls;
+import com.medmon.reception.ServeurReception;
+import com.medmon.securite.Authentification;
+import com.medmon.traitement.MoteurAlertes;
+import com.medmon.traitement.PipelineTraitement;
+import com.medmon.web.DiffuseurSse;
+import com.medmon.web.ServeurWeb;
+
+import javax.net.ssl.SSLContext;
+import java.lang.management.ManagementFactory;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.Locale;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Le programme du poste de surveillance, assemblé à partir de la configuration :
+ * persistance, moteur d'alertes, pipeline, serveur web (HTTPS + SSE) et réception TLS des appareils.
+ * Utilisé par {@link Application} et par les bancs d'essai (même code, mêmes réglages).
+ */
+public final class PosteSurveillance implements AutoCloseable {
+    private final Configuration config;
+    private final FabriqueRepositories repositories;
+    private final MesureRepository ecritureMesures;
+    private final ServeurWeb web;
+    private final DiffuseurSse diffuseur;
+    private final ServeurReception reception;
+    private final PipelineTraitement pipeline;
+    /** Vérifie chaque seconde qu'aucun appareil n'est devenu muet (alerte SIGNAL_PERDU). */
+    private final ScheduledExecutorService veilleSignaux = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().name("veille-signaux").daemon(true).factory());
+    private final Instant demarrage = Instant.now();
+    /** Résumé par minute puis purge des mesures anciennes (null si conservation.active=false). */
+    private final com.medmon.persistance.Conservation conservation;
+    private final ScheduledExecutorService tacheConservation = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().name("conservation").daemon(true).factory());
+
+    public PosteSurveillance(Configuration config) throws Exception {
+        this.config = config.verifiee();
+
+        repositories = Persistance.creer(config);
+        repositories.initialiserSchema();
+        ecritureMesures = Persistance.ecritureMesures(config, repositories);
+
+        boolean tlsMutuel = config.texte("reception.certificatClient").equals("obligatoire");
+        SSLContext tls = tlsMutuel
+                ? ContexteTls.serveur(Path.of(config.texte("tls.keystore")), config.texte("tls.keystore.motdepasse").toCharArray(),
+                        Path.of(config.texte("tls.truststore")), config.texte("tls.truststore.motdepasse").toCharArray())
+                : ContexteTls.serveur(Path.of(config.texte("tls.keystore")), config.texte("tls.keystore.motdepasse").toCharArray());
+
+        // Flux SSE : beaucoup de petits événements sur une même connexion. Avec l'algorithme de Nagle, un événement
+        // attend l'accusé de réception du précédent, que le navigateur retarde jusqu'à 40 ms (ACK différé) :
+        // c'était la latence maximale mesurée (≈ 45 ms). Lu par le serveur HTTP du JDK à sa première création.
+        if (System.getProperty("sun.net.httpserver.nodelay") == null) {
+            System.setProperty("sun.net.httpserver.nodelay", Boolean.toString(config.booleen("web.tcpNoDelay", true)));
+        }
+        diffuseur = new DiffuseurSse(config.entier("sse.capaciteFileClient", 0, 1_000_000),
+                config.entier("sse.pingSecondes", 1, 3600), config.entier("sse.clientsMax", 1, 10_000));
+        web = new ServeurWeb(config.entier("web.port", 0, 65535), tls,
+                repositories.mesures(), repositories.alertes(), diffuseur);
+
+        MoteurAlertes moteur = new MoteurAlertes(config.seuils(), config.reglesAlerte());
+        // Reprise après redémarrage : les alertes encore ouvertes en base redeviennent suivies.
+        for (Alerte doublon : moteur.restaurer(repositories.alertes().actives())) {
+            repositories.alertes().fermer(doublon.fermee(Instant.now()));
+        }
+        web.definirSeuils(moteur::seuils);
+        pipeline = new PipelineTraitement(moteur, ecritureMesures, repositories.alertes(), diffuseur);
+
+        reception = new ServeurReception(config.entier("reception.port", 0, 65535), tls, pipeline,
+                new ServeurReception.Reglages(
+                        config.entier("reception.tailleMaxLigne", 64, 1_000_000),
+                        config.entier("reception.connexionsMax", 1, 1_000_000),
+                        config.entier("reception.delaiInactiviteMs", 0, 3_600_000),
+                        config.choix("reception.threads", "virtuels", "systeme").equals("virtuels")));
+        reception.appliquerControles(new com.medmon.reception.ControlesMesures(
+                config.entier("reception.avanceMaxMs", 0, 3_600_000),
+                config.entier("reception.retardMaxMs", 0, 86_400_000),
+                config.entier("reception.mesuresMaxParSeconde", 0, 1_000_000),
+                config.booleen("reception.verrouillerPatient", true),
+                listeTexte(config.texte("reception.appareilsRevoques", ""))));
+        if (tlsMutuel) reception.exigerCertificatClient(config.booleen("reception.verifierIdentiteAppareil", true));
+        if (config.texte("web.connexion").equals("obligatoire")) web.exigerConnexion(authentification(config));
+        web.definirProxysDeConfiance(listeTexte(config.texte("web.proxysDeConfiance", "")));
+        web.definirEtatSante(this::etatJson);
+        web.definirTraces(repositories.traces());
+        web.definirDernieres(pipeline::dernieresMesures);
+        conservation = config.booleen("conservation.active", true)
+                ? new com.medmon.persistance.Conservation(repositories.mesures(), config.reglesConservation(),
+                        java.time.Clock.systemUTC())
+                : null;
+    }
+
+    private static java.util.Set<String> listeTexte(String valeur) {
+        java.util.Set<String> r = new java.util.HashSet<>();
+        for (String s : valeur.split(",")) if (!s.isBlank()) r.add(s.strip());
+        return r;
+    }
+
+    /** Comptes des soignants ; en développement, crée le compte « infirmier » si le fichier n'existe pas. */
+    private static Authentification authentification(Configuration config) {
+        Path fichier = Path.of(config.texte("web.comptes"));
+        if (!config.estEnProduction()) {
+            Authentification.creerCompteSiAbsent(fichier, "infirmier").ifPresent(mdp -> System.out.printf(
+                    "%nCompte de développement créé dans %s :%n  identifiant : infirmier%n  mot de passe : %s%n%n",
+                    fichier, mdp));
+        }
+        if (!java.nio.file.Files.exists(fichier)) {
+            throw new IllegalStateException("aucun compte soignant : créez-en un avec "
+                    + "java -cp ... com.medmon.securite.OutilCompte <identifiant> " + fichier);
+        }
+        return Authentification.depuisFichier(fichier, java.time.Duration.ofHours(config.entier("web.sessionHeures", 1, 168)));
+    }
+
+    public void demarrer() throws Exception {
+        web.demarrer();
+        reception.demarrer();
+        veilleSignaux.scheduleAtFixedRate(() -> {
+            try {
+                pipeline.verifierSignaux(Instant.now());
+                pipeline.rattraperAlertes();
+            } catch (RuntimeException e) {
+                System.getLogger(PosteSurveillance.class.getName())
+                        .log(System.Logger.Level.ERROR, "vérification des signaux impossible", e);
+            }
+        }, 1, 1, TimeUnit.SECONDS);
+        if (conservation != null) {
+            // Thread séparé : une purge longue (premier démarrage sur une grosse base) ne retarde pas la veille.
+            int intervalle = config.entier("conservation.intervalleSecondes", 60, 1, 86_400);
+            tacheConservation.scheduleWithFixedDelay(() -> {
+                try {
+                    conservation.executerUnTour();
+                } catch (RuntimeException e) {
+                    System.getLogger(PosteSurveillance.class.getName())
+                            .log(System.Logger.Level.ERROR, "conservation des mesures : tour en échec", e);
+                }
+            }, 30, intervalle, TimeUnit.SECONDS);
+        }
+    }
+
+    public com.medmon.persistance.Conservation conservation() { return conservation; }
+
+    public int portWeb() { return web.port(); }
+
+    public int portReception() { return reception.port(); }
+
+    public ServeurReception reception() { return reception; }
+
+    public DiffuseurSse diffuseur() { return diffuseur; }
+
+    public MesureRepository ecritureMesures() { return ecritureMesures; }
+
+    public FabriqueRepositories repositories() { return repositories; }
+
+    /** Compteurs de fonctionnement, servis sur /api/sante. */
+    public String etatJson() {
+        Runtime rt = Runtime.getRuntime();
+        StringBuilder sb = new StringBuilder("{");
+        champ(sb, "depuisSecondes", Instant.now().getEpochSecond() - demarrage.getEpochSecond());
+        champ(sb, "appareilsConnectes", reception.connexionsActives());
+        champ(sb, "mesuresRecues", reception.mesuresRecues());
+        champ(sb, "lignesRejetees", reception.lignesRejetees());
+        champ(sb, "usurpationsRefusees", reception.usurpationsRefusees());
+        champ(sb, "connexionsRefusees", reception.connexionsRefusees());
+        champ(sb, "mesuresInvraisemblables", reception.mesuresInvraisemblables());
+        champ(sb, "mesuresLimitees", reception.mesuresLimitees());
+        champ(sb, "incoherencesPatient", reception.incoherencesPatient());
+        champ(sb, "appareilsRevoquesRefuses", reception.appareilsRevoquesRefuses());
+        champ(sb, "deconnexionsInactivite", reception.deconnexionsInactivite());
+        champ(sb, "alertesEnAttenteBase", pipeline.alertesEnAttenteBase());
+        champ(sb, "navigateursConnectes", diffuseur.nombreClients());
+        champ(sb, "navigateursTropLents", diffuseur.clientsTropLents());
+        if (ecritureMesures instanceof EcrivainParLots e) {
+            champ(sb, "mesuresEnAttenteEcriture", e.enAttente());
+            champ(sb, "mesuresEcrites", e.ecrites());
+            champ(sb, "mesuresAbandonnees", e.abandonnees());
+            champ(sb, "echecsEcriture", e.echecs());
+            sb.append("\"dureeDernierLotMs\":").append(String.format(Locale.ROOT, "%.2f", e.dureeDernierLotMs())).append(',');
+        }
+        if (conservation != null) {
+            champ(sb, "agregatsMinuteCrees", conservation.totalAgregats());
+            champ(sb, "mesuresPurgees", conservation.totalMesuresSupprimees());
+            champ(sb, "agregatsPurges", conservation.totalAgregatsSupprimes());
+            champ(sb, "echecsConservation", conservation.echecs());
+            var bilan = conservation.dernierBilan();
+            if (bilan != null) champ(sb, "dureeDernierTourConservationMs", bilan.duree().toMillis());
+        }
+        champ(sb, "memoireUtiliseeMo", (rt.totalMemory() - rt.freeMemory()) / (1024 * 1024));
+        champ(sb, "memoireMaxMo", rt.maxMemory() / (1024 * 1024));
+        champ(sb, "threadsSysteme", ManagementFactory.getThreadMXBean().getThreadCount());
+        sb.append("\"chargeCpuProcessus\":").append(String.format(Locale.ROOT, "%.3f", cpuProcessus()));
+        return sb.append('}').toString();
+    }
+
+    private static void champ(StringBuilder sb, String nom, long valeur) {
+        sb.append('"').append(nom).append("\":").append(valeur).append(',');
+    }
+
+    /** Part du CPU de la machine utilisée par ce processus (0..1), ou -1 si inconnue. */
+    static double cpuProcessus() {
+        if (ManagementFactory.getOperatingSystemMXBean() instanceof com.sun.management.OperatingSystemMXBean os) {
+            return os.getProcessCpuLoad();
+        }
+        return -1;
+    }
+
+    @Override
+    public void close() {
+        veilleSignaux.shutdownNow();
+        tacheConservation.shutdownNow();
+        reception.close();
+        web.close();
+        if (ecritureMesures instanceof EcrivainParLots e) e.close();
+        repositories.close();
+    }
+}

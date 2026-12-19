@@ -1,0 +1,642 @@
+package com.medmon.web;
+
+import com.medmon.modele.TypeParametre;
+import com.medmon.persistance.AlerteRepository;
+import com.medmon.persistance.MesureRepository;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsParameters;
+import com.medmon.reception.ContexteTls;
+import com.medmon.securite.Authentification;
+import com.sun.net.httpserver.HttpsServer;
+
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import java.util.regex.Pattern;
+
+/**
+ * Serveur HTTPS du tableau de bord (com.sun.net.httpserver, inclus dans le JDK).
+ * <ul>
+ *   <li>{@code GET /} et fichiers statiques du classpath {@code /web/}</li>
+ *   <li>{@code GET /events} : flux SSE (mesures et alertes)</li>
+ *   <li>{@code GET /api/alertes/actives} : alertes en cours (JSON)</li>
+ *   <li>{@code GET /api/historique?patient=PAT-001&type=FREQUENCE_CARDIAQUE&minutes=10} : mesures (JSON)</li>
+ *   <li>{@code GET /api/tendance?patient=PAT-001&type=SATURATION_OXYGENE&heures=48} : résumés par minute
+ *       (min, max, moyenne), disponibles après la purge des mesures brutes (ADR 0014)</li>
+ * </ul>
+ * Une requête = un thread virtuel : les connexions SSE, qui restent ouvertes, ne coûtent presque rien.
+ */
+public final class ServeurWeb implements AutoCloseable {
+    private static final Logger LOG = Logger.getLogger(ServeurWeb.class.getName());
+    private static final String RACINE_STATIQUE = "/web/";
+    private static final int MINUTES_MAX = 24 * 60;
+    /** Chemins statiques autorisés : segments simples, sans "..", sans antislash ni caractères exotiques. */
+    private static final Pattern CHEMIN_SUR = Pattern.compile("(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*");
+    private static final Map<String, String> TYPES_CONTENU = Map.of(
+            "html", "text/html; charset=utf-8",
+            "css", "text/css; charset=utf-8",
+            "js", "text/javascript; charset=utf-8",
+            "json", "application/json; charset=utf-8",
+            "svg", "image/svg+xml",
+            "png", "image/png",
+            "ico", "image/x-icon",
+            "woff2", "font/woff2",
+            "txt", "text/plain; charset=utf-8");
+
+    private final HttpsServer serveur;
+    private final ExecutorService executeur;
+    private final DiffuseurSse diffuseur;
+    private volatile java.util.function.Supplier<String> etatSante = () -> "{}";
+    private final MesureRepository mesures;
+    private final AlerteRepository alertes;
+    private volatile boolean demarre;
+    private volatile Authentification authentification;
+    /** Adresses des mandataires inverses (Caddy...) dont on croit l'en-tête X-Forwarded-For. Vide = aucun. */
+    private volatile java.util.Set<String> proxysDeConfiance = java.util.Set.of();
+    /** Acquittements et journal d'audit (null : acquittement serveur indisponible, ex. tests). */
+    private volatile com.medmon.persistance.TraceRepository traces;
+    private volatile java.util.function.Supplier<java.util.List<com.medmon.modele.Mesure>> dernieres = java.util.List::of;
+
+    /**
+     * Préfixe {@code __Host-} : le navigateur n'accepte ce cookie que s'il est Secure, posé par ce même hôte,
+     * pour Path=/ et sans Domain. Un sous-domaine ou une page HTTP ne peut ni le lire ni l'écraser.
+     */
+    static final String COOKIE_SESSION = "__Host-medmon_session";
+    /** Fichiers servis sans connexion : la page de connexion et ce dont elle a besoin. */
+    private static final java.util.Set<String> FICHIERS_PUBLICS = java.util.Set.of(
+            "/connexion.html", "/connexion.css", "/connexion.js", "/favicon.svg");
+    private static final int TAILLE_MAX_FORMULAIRE = 4096;
+    /** Seuils courants, fournis par le moteur d'alertes (vide tant qu'aucun n'est branché). */
+    private volatile java.util.function.Supplier<Map<TypeParametre, com.medmon.modele.Seuil>> seuils = Map::of;
+
+    public ServeurWeb(int port, SSLContext contexte, MesureRepository mesures, AlerteRepository alertes) {
+        this(port, contexte, mesures, alertes, new DiffuseurSse());
+    }
+
+    public ServeurWeb(int port, SSLContext contexte, MesureRepository mesures, AlerteRepository alertes,
+                      DiffuseurSse diffuseur) {
+        this.diffuseur = Objects.requireNonNull(diffuseur, "diffuseur");
+        this.mesures = Objects.requireNonNull(mesures, "mesures");
+        this.alertes = Objects.requireNonNull(alertes, "alertes");
+        try {
+            serveur = HttpsServer.create(new InetSocketAddress(port), 0);
+        } catch (IOException e) {
+            throw new IllegalStateException("impossible d'ouvrir le port HTTPS " + port, e);
+        }
+        serveur.setHttpsConfigurator(new HttpsConfigurator(Objects.requireNonNull(contexte, "contexte")) {
+            @Override
+            public void configure(HttpsParameters parametres) {
+                SSLParameters ssl = getSSLContext().getDefaultSSLParameters();
+                ssl.setProtocols(ContexteTls.PROTOCOLES);   // TLS 1.3 et 1.2 seulement
+                parametres.setSSLParameters(ssl);
+            }
+        });
+        executeur = Executors.newVirtualThreadPerTaskExecutor();
+        serveur.setExecutor(executeur);
+        serveur.createContext("/events", protege(this::evenements));
+        serveur.createContext("/api/alertes/actives", protege(this::alertesActives));
+        serveur.createContext("/api/historique", protege(this::historique));
+        serveur.createContext("/api/tendance", protege(this::tendance));
+        serveur.createContext("/api/sante", publique(this::sante));   // compteurs seulement, aucune donnée patient
+        serveur.createContext("/api/connexion", publique(this::connexion));
+        serveur.createContext("/api/deconnexion", publique(this::deconnexion));
+        serveur.createContext("/api/session", protege(this::session));
+        serveur.createContext("/api/alertes/recentes", protege(this::alertesRecentes));
+        serveur.createContext("/api/seuils", protege(this::seuilsCourants));
+        serveur.createContext("/api/alertes/acquitter", protege(this::acquitter));
+        serveur.createContext("/api/acquittements", protege(this::acquittements));
+        serveur.createContext("/api/audit", protege(this::journalAudit));
+        serveur.createContext("/api/dernieres", protege(this::dernieres));
+        serveur.createContext("/", protege(this::statique));
+    }
+
+    /**
+     * Exige la connexion d'un soignant pour tout le tableau de bord et ses données (à appeler avant
+     * {@link #demarrer()}). Sans appel, le tableau de bord est ouvert (démonstration, tests).
+     */
+    /**
+     * Derrière un mandataire inverse (HTTPS public avec Let's Encrypt), toutes les requêtes viennent de son adresse :
+     * le blocage par adresse après des échecs de connexion bloquerait tout le monde, et l'audit ne verrait qu'une IP.
+     * Pour ces seules adresses, l'adresse du client est lue dans X-Forwarded-For (dernière entrée, ajoutée par le
+     * mandataire lui-même ; les précédentes peuvent être forgées par le client).
+     */
+    public void definirProxysDeConfiance(java.util.Set<String> adresses) {
+        this.proxysDeConfiance = java.util.Set.copyOf(adresses);
+    }
+
+    String adresseClient(HttpExchange ex) {
+        String directe = ex.getRemoteAddress().getAddress().getHostAddress();
+        if (!proxysDeConfiance.contains(directe)) return directe;
+        String transmise = ex.getRequestHeaders().getFirst("X-Forwarded-For");
+        if (transmise == null || transmise.isBlank()) return directe;
+        String derniere = transmise.substring(transmise.lastIndexOf(',') + 1).strip();
+        return derniere.matches("[0-9A-Fa-f:.]{2,45}") ? derniere : directe;
+    }
+
+    public void exigerConnexion(Authentification authentification) {
+        this.authentification = Objects.requireNonNull(authentification, "authentification");
+    }
+
+    /** Source du JSON renvoyé par /api/sante (compteurs de fonctionnement, pour la supervision et les bancs). */
+    public void definirEtatSante(java.util.function.Supplier<String> source) {
+        this.etatSante = Objects.requireNonNull(source, "source");
+    }
+
+    /** Branche la source des seuils affichés par le tableau de bord (ex. {@code moteur::seuils}). */
+    public void definirSeuils(java.util.function.Supplier<Map<TypeParametre, com.medmon.modele.Seuil>> source) {
+        this.seuils = Objects.requireNonNull(source, "source");
+    }
+
+    /** Branche les acquittements partagés et le journal d'audit (à appeler avant {@link #demarrer()}). */
+    public void definirTraces(com.medmon.persistance.TraceRepository traces) {
+        this.traces = Objects.requireNonNull(traces, "traces");
+    }
+
+    /** Source des dernières mesures de chaque patient et paramètre (ex. {@code pipeline::dernieresMesures}). */
+    public void definirDernieres(java.util.function.Supplier<java.util.List<com.medmon.modele.Mesure>> source) {
+        this.dernieres = Objects.requireNonNull(source, "source");
+    }
+
+    /** Diffuseur SSE à brancher sur le pipeline de traitement. */
+    public DiffuseurSse diffuseur() {
+        return diffuseur;
+    }
+
+    public void demarrer() {
+        serveur.start();
+        demarre = true;
+        LOG.info(() -> "tableau de bord disponible sur https://localhost:" + port() + "/");
+    }
+
+    /** Port réellement écouté (utile avec le port 0). */
+    public int port() {
+        return serveur.getAddress().getPort();
+    }
+
+    @Override
+    public void close() {
+        diffuseur.close();          // libère d'abord les requêtes SSE en attente
+        if (demarre) serveur.stop(0);
+        executeur.shutdownNow();
+    }
+
+    /** Charge un SSLContext serveur depuis un keystore PKCS12 (délègue à {@link com.medmon.reception.ContexteTls}). */
+    public static SSLContext chargerContexteSsl(Path keystore, char[] motDePasse) {
+        return com.medmon.reception.ContexteTls.serveur(keystore, motDePasse);
+    }
+
+    // ---------------------------------------------------------------- routes
+
+    private void evenements(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        ex.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
+        ex.getResponseHeaders().set("Cache-Control", "no-cache");
+        ex.getResponseHeaders().set("X-Accel-Buffering", "no");
+        if (ex.getRequestMethod().equals("HEAD")) {
+            ex.sendResponseHeaders(200, -1);
+            return;
+        }
+        ex.sendResponseHeaders(200, 0);
+        OutputStream sortie = ex.getResponseBody();
+        // Délai de reconnexion conseillé au navigateur, et premier octet pour déclencher "open".
+        sortie.write("retry: 3000\n: connecté\n\n".getBytes(StandardCharsets.UTF_8));
+        sortie.flush();
+        DiffuseurSse.Client client = diffuseur.inscrire(sortie);
+        if (client == null) {   // trop de navigateurs connectés (sse.clientsMax)
+            ex.close();
+            return;
+        }
+        try {
+            client.attendreFin();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            diffuseur.retirer(client);
+            ex.close();
+        }
+    }
+
+    private void alertesActives(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        repondreJson(ex, 200, Json.alertes(alertes.actives()));
+    }
+
+    private void sante(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        repondreJson(ex, 200, etatSante.get());
+    }
+
+    private void alertesRecentes(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        Map<String, String> p = parametres(ex.getRequestURI().getRawQuery());
+        int heures;
+        try {
+            heures = Integer.parseInt(p.getOrDefault("heures", "24"));
+        } catch (NumberFormatException e) {
+            repondreJson(ex, 400, Json.erreur("'heures' doit être un entier"));
+            return;
+        }
+        if (heures < 1 || heures > 168) {
+            repondreJson(ex, 400, Json.erreur("'heures' doit être entre 1 et 168"));
+            return;
+        }
+        repondreJson(ex, 200, Json.alertes(alertes.recentes(Instant.now().minus(Duration.ofHours(heures)))));
+    }
+
+    private void seuilsCourants(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        repondreJson(ex, 200, Json.seuils(seuils.get()));
+    }
+
+    private void historique(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        Map<String, String> p = parametres(ex.getRequestURI().getRawQuery());
+        String patient = p.get("patient");
+        if (patient == null || patient.isBlank()) {
+            repondreJson(ex, 400, Json.erreur("paramètre 'patient' obligatoire"));
+            return;
+        }
+        TypeParametre type;
+        try {
+            type = TypeParametre.valueOf(p.getOrDefault("type", TypeParametre.FREQUENCE_CARDIAQUE.name()));
+        } catch (IllegalArgumentException e) {
+            repondreJson(ex, 400, Json.erreur("type inconnu : " + p.get("type")));
+            return;
+        }
+        int minutes;
+        try {
+            minutes = Integer.parseInt(p.getOrDefault("minutes", "10"));
+        } catch (NumberFormatException e) {
+            repondreJson(ex, 400, Json.erreur("'minutes' doit être un entier"));
+            return;
+        }
+        if (minutes < 1 || minutes > MINUTES_MAX) {
+            repondreJson(ex, 400, Json.erreur("'minutes' doit être entre 1 et " + MINUTES_MAX));
+            return;
+        }
+        Instant maintenant = Instant.now();
+        repondreJson(ex, 200, Json.mesures(
+                mesures.historique(patient, type, maintenant.minus(Duration.ofMinutes(minutes)), maintenant)));
+    }
+
+    /** Résumés par minute sur plusieurs heures : au plus 30 jours (≈ 43 000 points par paramètre). */
+    private void tendance(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        Map<String, String> p = parametres(ex.getRequestURI().getRawQuery());
+        String patient = p.get("patient");
+        if (patient == null || patient.isBlank()) {
+            repondreJson(ex, 400, Json.erreur("paramètre 'patient' obligatoire"));
+            return;
+        }
+        TypeParametre type;
+        int heures;
+        try {
+            type = TypeParametre.valueOf(p.getOrDefault("type", TypeParametre.FREQUENCE_CARDIAQUE.name()));
+            heures = Integer.parseInt(p.getOrDefault("heures", "24"));
+        } catch (IllegalArgumentException e) {
+            repondreJson(ex, 400, Json.erreur("'type' ou 'heures' invalide"));
+            return;
+        }
+        if (heures < 1 || heures > 30 * 24) {
+            repondreJson(ex, 400, Json.erreur("'heures' doit être entre 1 et " + 30 * 24));
+            return;
+        }
+        Instant maintenant = Instant.now();
+        repondreJson(ex, 200, Json.agregats(
+                mesures.tendance(patient, type, maintenant.minus(Duration.ofHours(heures)), maintenant)));
+    }
+
+    private void statique(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        String chemin = ex.getRequestURI().getPath();   // déjà décodé : "%2e%2e" devient ".." et est refusé
+        if (chemin.equals("/")) chemin = "/index.html";
+        String relatif = chemin.substring(1);
+        String extension = relatif.substring(relatif.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        String typeContenu = TYPES_CONTENU.get(extension);
+        if (!CHEMIN_SUR.matcher(relatif).matches() || relatif.contains("..") || typeContenu == null) {
+            repondreTexte(ex, 404, "introuvable");
+            return;
+        }
+        byte[] contenu;
+        try (InputStream in = ServeurWeb.class.getResourceAsStream(RACINE_STATIQUE + relatif)) {
+            if (in == null) {
+                repondreTexte(ex, 404, "introuvable");
+                return;
+            }
+            contenu = in.readAllBytes();
+        }
+        ex.getResponseHeaders().set("Content-Type", typeContenu);
+        ex.getResponseHeaders().set("Cache-Control", "no-cache");
+        if (extension.equals("html")) {
+            ex.getResponseHeaders().set("Content-Security-Policy",
+                    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
+        }
+        envoyer(ex, 200, contenu);
+    }
+
+    // ---------------------------------------------------------------- acquittement et audit
+
+    /**
+     * POST /api/alertes/acquitter (id=...) : le soignant connecté prend l'alerte en compte. Enregistré en base,
+     * noté au journal d'audit et diffusé à tous les écrans. Exige l'en-tête {@code X-Medmon-Action} : un autre
+     * site ne peut pas l'envoyer sans requête préalable CORS (refusée), en plus du cookie SameSite=Strict.
+     */
+    private void acquitter(HttpExchange ex) throws IOException {
+        if (!ex.getRequestMethod().equals("POST")) {
+            ex.getResponseHeaders().set("Allow", "POST");
+            repondreTexte(ex, 405, "méthode non autorisée");
+            return;
+        }
+        if (!origineAutorisee(ex) || ex.getRequestHeaders().getFirst("X-Medmon-Action") == null) {
+            repondreJson(ex, 403, Json.erreur("requête refusée"));
+            return;
+        }
+        var t = traces;
+        if (t == null) {
+            repondreJson(ex, 503, Json.erreur("acquittement indisponible"));
+            return;
+        }
+        byte[] corps = ex.getRequestBody().readNBytes(TAILLE_MAX_FORMULAIRE + 1);
+        long id;
+        try {
+            id = Long.parseLong(parametres(new String(corps, StandardCharsets.UTF_8)).getOrDefault("id", ""));
+        } catch (NumberFormatException e) {
+            repondreJson(ex, 400, Json.erreur("'id' doit être un entier"));
+            return;
+        }
+        String qui = utilisateur(ex);
+        Instant maintenant = Instant.now();
+        if (!t.acquitter(id, qui, maintenant)) {
+            repondreJson(ex, 409, Json.erreur("alerte inconnue, terminée ou déjà acquittée"));
+            return;
+        }
+        var acquittement = new com.medmon.modele.Acquittement(id, qui, maintenant);
+        noterAudit(ex, qui, "ACQUITTEMENT", "alerte " + id);
+        diffuseur.publierAcquittement(acquittement);
+        repondreJson(ex, 200, Json.acquittement(acquittement));
+    }
+
+    private void acquittements(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        var t = traces;
+        repondreJson(ex, 200, t == null ? "[]"
+                : Json.tableau(java.util.List.copyOf(t.acquittementsActifs().values()), Json::acquittement));
+    }
+
+    /** GET /api/dernieres : dernière mesure de chaque patient et paramètre (mémoire, aucune requête en base). */
+    private void dernieres(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        repondreJson(ex, 200, Json.mesures(dernieres.get()));
+    }
+
+    private void journalAudit(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        var t = traces;
+        repondreJson(ex, 200, t == null ? "[]" : Json.tableau(t.audit(200), Json::audit));
+    }
+
+    /** Identifiant du soignant connecté, ou « poste » si la connexion n'est pas exigée. */
+    private String utilisateur(HttpExchange ex) {
+        Authentification auth = authentification;
+        return auth == null ? "poste" : auth.session(jetonSession(ex)).orElse("inconnu");
+    }
+
+    /** Journal d'audit : une panne de la base ne doit pas empêcher l'action elle-même. */
+    private void noterAudit(HttpExchange ex, String qui, String action, String detail) {
+        var t = traces;
+        if (t == null) return;
+        try {
+            t.noter(new com.medmon.modele.EntreeAudit(Instant.now(), qui, action, detail,
+                    adresseClient(ex)));
+        } catch (RuntimeException e) {
+            LOG.log(Level.SEVERE, "journal d'audit indisponible : " + action + " " + detail + " par " + qui, e);
+        }
+    }
+
+    // ---------------------------------------------------------------- connexion des soignants
+
+    /** POST /api/connexion (formulaire identifiant + motdepasse) : ouvre une session et redirige vers /. */
+    private void connexion(HttpExchange ex) throws IOException {
+        if (!ex.getRequestMethod().equals("POST")) {
+            ex.getResponseHeaders().set("Allow", "POST");
+            repondreTexte(ex, 405, "méthode non autorisée");
+            return;
+        }
+        Authentification auth = authentification;
+        if (auth == null) {
+            rediriger(ex, "/");
+            return;
+        }
+        if (!origineAutorisee(ex)) {
+            repondreTexte(ex, 403, "origine refusée");
+            return;
+        }
+        byte[] corps = ex.getRequestBody().readNBytes(TAILLE_MAX_FORMULAIRE + 1);
+        if (corps.length > TAILLE_MAX_FORMULAIRE) {
+            repondreTexte(ex, 413, "formulaire trop long");
+            return;
+        }
+        Map<String, String> f = parametres(new String(corps, StandardCharsets.UTF_8));
+        Authentification.Resultat r = auth.connecter(f.getOrDefault("identifiant", "").strip(),
+                f.getOrDefault("motdepasse", "").toCharArray(), adresseClient(ex));
+        switch (r) {
+            case Authentification.Resultat.Reussie(String jeton) -> {
+                ex.getResponseHeaders().add("Set-Cookie", COOKIE_SESSION + "=" + jeton + "; Path=/; Max-Age="
+                        + auth.dureeSession().toSeconds() + "; Secure; HttpOnly; SameSite=Strict");
+                String qui = com.medmon.securite.PourJournal.nettoyer(f.get("identifiant"));
+                LOG.info(() -> "connexion de « " + qui + " »");
+                noterAudit(ex, qui, "CONNEXION", null);
+                rediriger(ex, "/");
+            }
+            case Authentification.Resultat.Refusee() -> {
+                String qui = com.medmon.securite.PourJournal.nettoyer(f.get("identifiant"));
+                LOG.warning(() -> "connexion refusée pour « " + qui + " » depuis "
+                        + adresseClient(ex));
+                noterAudit(ex, qui, "CONNEXION_REFUSEE", "identifiants invalides");
+                rediriger(ex, "/connexion.html?erreur=identifiants");
+            }
+            case Authentification.Resultat.Bloquee(var reste) -> {
+                noterAudit(ex, com.medmon.securite.PourJournal.nettoyer(f.get("identifiant")), "CONNEXION_REFUSEE",
+                        "compte bloqué après trop d'échecs");
+                rediriger(ex, "/connexion.html?erreur=bloque");
+            }
+        }
+    }
+
+    /** POST /api/deconnexion : ferme la session et renvoie vers la page de connexion. */
+    private void deconnexion(HttpExchange ex) throws IOException {
+        if (!ex.getRequestMethod().equals("POST")) {
+            ex.getResponseHeaders().set("Allow", "POST");
+            repondreTexte(ex, 405, "méthode non autorisée");
+            return;
+        }
+        Authentification auth = authentification;
+        if (auth != null) {
+            String qui = auth.session(jetonSession(ex)).orElse(null);
+            auth.deconnecter(jetonSession(ex));
+            if (qui != null) noterAudit(ex, qui, "DECONNEXION", null);
+        }
+        ex.getResponseHeaders().add("Set-Cookie", COOKIE_SESSION + "=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict");
+        rediriger(ex, "/connexion.html");
+    }
+
+    /** GET /api/session : identifiant du soignant connecté (null si la connexion n'est pas exigée). */
+    private void session(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        Authentification auth = authentification;
+        String id = auth == null ? null : auth.session(jetonSession(ex)).orElse(null);
+        repondreJson(ex, 200, "{\"identifiant\":" + Json.texte(id) + "}");
+    }
+
+    private static String jetonSession(HttpExchange ex) {
+        for (String entete : ex.getRequestHeaders().getOrDefault("Cookie", java.util.List.of())) {
+            for (String morceau : entete.split(";")) {
+                String m = morceau.strip();
+                if (m.startsWith(COOKIE_SESSION + "=")) return m.substring(COOKIE_SESSION.length() + 1);
+            }
+        }
+        return null;
+    }
+
+    /** Refuse un formulaire posté depuis un autre site (en-tête Origin d'un autre hôte). */
+    private static boolean origineAutorisee(HttpExchange ex) {
+        String origine = ex.getRequestHeaders().getFirst("Origin");
+        String hote = ex.getRequestHeaders().getFirst("Host");
+        if (origine == null || origine.equals("null")) return origine == null;
+        return hote != null && origine.equals("https://" + hote);
+    }
+
+    private static void rediriger(HttpExchange ex, String destination) throws IOException {
+        ex.getResponseHeaders().set("Location", destination);
+        envoyer(ex, 303, new byte[0]);
+    }
+
+    // ---------------------------------------------------------------- utilitaires HTTP
+
+    @FunctionalInterface
+    private interface Traitement {
+        void traiter(HttpExchange ex) throws IOException;
+    }
+
+    /** Route réservée aux soignants connectés (si la connexion est exigée). */
+    private HttpHandler protege(Traitement t) {
+        return publique(ex -> {
+            if (authentification != null && !FICHIERS_PUBLICS.contains(ex.getRequestURI().getPath())
+                    && authentification.session(jetonSession(ex)).isEmpty()) {
+                refuserSansSession(ex);
+                return;
+            }
+            t.traiter(ex);
+        });
+    }
+
+    /** Page ou fichier HTML : redirection vers la connexion ; API et flux SSE : 401. */
+    private static void refuserSansSession(HttpExchange ex) throws IOException {
+        String chemin = ex.getRequestURI().getPath();
+        if (chemin.equals("/") || chemin.endsWith(".html")) {
+            ex.getResponseHeaders().set("Location", "/connexion.html");
+            envoyer(ex, 303, new byte[0]);
+        } else {
+            repondreJson(ex, 401, Json.erreur("connexion requise"));
+        }
+    }
+
+    /** Journalise les erreurs, ajoute les en-têtes de sécurité et garantit la fermeture de l'échange. */
+    private static HttpHandler publique(Traitement t) {
+        return ex -> {
+            try (ex) {
+                var h = ex.getResponseHeaders();
+                h.set("X-Content-Type-Options", "nosniff");
+                h.set("Strict-Transport-Security", "max-age=31536000");   // HTTPS seulement, même plus tard
+                h.set("X-Frame-Options", "DENY");                         // pas d'inclusion dans une autre page
+                // same-origin et non no-referrer : avec no-referrer, Chromium envoie « Origin: null » sur le formulaire
+                // de connexion, que la protection CSRF refuse (connexion impossible dans un vrai navigateur).
+                // same-origin ne transmet toujours rien aux autres sites.
+                h.set("Referrer-Policy", "same-origin");
+                h.set("Cross-Origin-Opener-Policy", "same-origin");
+                h.set("Cross-Origin-Resource-Policy", "same-origin");
+                h.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()");
+                t.traiter(ex);
+            } catch (IOException e) {
+                LOG.log(Level.FINE, "échange interrompu : " + ex.getRequestURI(), e);
+            } catch (RuntimeException e) {
+                LOG.log(Level.WARNING, "erreur sur " + ex.getRequestURI(), e);
+                try {
+                    repondreJson(ex, 500, Json.erreur("erreur interne"));
+                } catch (IOException | RuntimeException ignoree) {
+                    // en-têtes déjà envoyés ou client parti : rien de plus à faire
+                }
+            }
+        };
+    }
+
+    /** N'accepte que GET et HEAD ; répond 405 sinon. */
+    private static boolean methodeLecture(HttpExchange ex) throws IOException {
+        String m = ex.getRequestMethod();
+        if (m.equals("GET") || m.equals("HEAD")) return true;
+        ex.getResponseHeaders().set("Allow", "GET, HEAD");
+        repondreTexte(ex, 405, "méthode non autorisée");
+        return false;
+    }
+
+    private static void repondreJson(HttpExchange ex, int statut, String json) throws IOException {
+        ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        envoyer(ex, statut, json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void repondreTexte(HttpExchange ex, int statut, String texte) throws IOException {
+        ex.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+        envoyer(ex, statut, texte.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void envoyer(HttpExchange ex, int statut, byte[] corps) throws IOException {
+        if (ex.getRequestMethod().equals("HEAD")) {
+            ex.sendResponseHeaders(statut, -1);
+            return;
+        }
+        ex.sendResponseHeaders(statut, corps.length == 0 ? -1 : corps.length);
+        try (OutputStream out = ex.getResponseBody()) {
+            out.write(corps);
+        }
+    }
+
+    static Map<String, String> parametres(String requete) {
+        Map<String, String> p = new HashMap<>();
+        if (requete == null || requete.isEmpty()) return p;
+        for (String paire : requete.split("&")) {
+            int i = paire.indexOf('=');
+            String cle = i < 0 ? paire : paire.substring(0, i);
+            String valeur = i < 0 ? "" : paire.substring(i + 1);
+            try {
+                p.putIfAbsent(URLDecoder.decode(cle, StandardCharsets.UTF_8),
+                        URLDecoder.decode(valeur, StandardCharsets.UTF_8));
+            } catch (IllegalArgumentException e) {
+                // encodage % invalide : paramètre ignoré
+            }
+        }
+        return p;
+    }
+}

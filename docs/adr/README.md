@@ -1,0 +1,24 @@
+# Décisions d'architecture (ADR)
+
+Un ADR (Architecture Decision Record) note **une** décision : le contexte, les options étudiées, le choix et ses
+conséquences. On n'efface pas un ADR : si une décision change, on en écrit un nouveau qui remplace l'ancien.
+Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y renvoient au lieu de les recopier.
+
+| N° | Décision | Statut |
+| --- | --- | --- |
+| [0001](0001-java-sans-framework.md) | Java 21 sans framework | Acceptée (imposée) |
+| [0002](0002-programme-unique.md) | Un seul programme sur le poste de surveillance | Acceptée (imposée) |
+| [0003](0003-sockets-tls-protocole-texte.md) | Sockets TLS et protocole texte d'une ligne par mesure | Acceptée |
+| [0004](0004-sse.md) | Server-Sent Events pour le direct | Acceptée |
+| [0005](0005-persistance-abstraite.md) | Persistance derrière des interfaces, PostgreSQL et SQLite comparés | Acceptée |
+| [0006](0006-fausses-alertes.md) | Règles contre les fausses alertes | Acceptée |
+| [0007](0007-securite.md) | TLS mutuel et connexion des soignants | Acceptée |
+| [0008](0008-interface-html-js.md) | Interface HTML, CSS et JavaScript vanilla | Acceptée (imposée) |
+| [0009](0009-concurrence.md) | Threads virtuels et verrous par patient | Acceptée |
+| [0010](0010-ecriture-par-lots.md) | Écriture des mesures par lots | Acceptée |
+| [0011](0011-appareils-simules.md) | Appareils 100 % simulés | Acceptée (imposée) |
+| [0012](0012-durcissement.md) | Durcissement : contrôles des mesures, acquittement tracé, alertes rejouées après panne | Acceptée |
+| [0013](0013-parametres-vitaux.md) | Six paramètres vitaux, chacun à sa fréquence | Acceptée |
+| [0014](0014-conservation.md) | Conservation : mesures brutes 24 h, puis résumé par minute | Acceptée |
+
+Modèle d'un nouvel ADR : [modele.md](modele.md).
