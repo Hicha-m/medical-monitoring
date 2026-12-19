@@ -94,7 +94,8 @@
       const d = await r.json();
       etat.patients = d.patients;
       etat.executions = d.executions;
-      if (!etat.focus && d.patients.length) choisirFocus(d.patients[0].patient);
+      etat.hopital = !!d.hopital;
+      if (!etat.focus && d.patients.length) choisirFocus(d.patients[0].appareil);
       $('#utilisateur').textContent = d.utilisateur ? '👤 ' + d.utilisateur : '';
       dessinerEtatGlobal();
       dessinerPatients();
@@ -125,9 +126,9 @@
 
   function badgesPatient(p) {
     const b = [];
-    const enScenario = etat.executions.some((e) => e.etat === 'EN_COURS' && e.cibles.includes(p.patient));
+    const enScenario = etat.executions.some((e) => e.etat === 'EN_COURS' && e.cibles.includes(p.appareil));
     if (enScenario) b.push(['scénario', 'en-scenario']);
-    if (!p.connecte) b.push([p.reseauCoupe ? 'réseau coupé' : 'déconnecté', 'alerte']);
+    if (!p.connecte && !p.enVeille) b.push([p.reseauCoupe ? 'réseau coupé' : 'déconnecté', 'alerte']);
     if (p.silencieux) b.push(['figé', 'alerte']);
     if (p.decalageHorlogeMs) b.push(['horloge ' + (p.decalageHorlogeMs > 0 ? '+' : '−') + duree(Math.abs(p.decalageHorlogeMs)), 'attention']);
     const coupes = p.parametres.filter((x) => x.coupe).length;
@@ -138,26 +139,54 @@
   function dessinerPatients() {
     const liste = $('#liste-patients');
     for (const p of etat.patients) {
-      let c = cartes.get(p.patient);
+      let c = cartes.get(p.appareil);
       if (!c) {
-        const coche = el('input', { type: 'checkbox', 'aria-label': 'Cibler ' + p.patient });
+        const coche = el('input', { type: 'checkbox', 'aria-label': 'Cibler ' + p.appareil });
         coche.addEventListener('click', (ev) => ev.stopPropagation());
         coche.addEventListener('change', () => {
-          if (coche.checked) etat.selection.add(p.patient); else etat.selection.delete(p.patient);
+          if (coche.checked) etat.selection.add(p.appareil); else etat.selection.delete(p.appareil);
           dessinerCible();
         });
+        // Hôpital simulé : sortie ou admission tout de suite (démonstration d'un lit qui se libère).
+        const bouton = el('button', { type: 'button', class: 'mini-bouton' });
+        bouton.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          const enVeille = bouton.dataset.veille === '1';
+          let motif = 'RETOUR_DOMICILE';
+          if (!enVeille) {
+            motif = $('#motif-sortie') ? $('#motif-sortie').value : motif;
+          }
+          try {
+            await poster(enVeille ? '/api/admettre' : '/api/sortie', { appareil: p.appareil, motif });
+            toast(enVeille ? 'Admission dans la chambre ' + p.chambre : 'Sortie de la chambre ' + p.chambre);
+          } catch (e) {
+            toast(e.message, true);
+          }
+          rafraichir();
+        });
         const carte = el('article', { class: 'carte-patient', tabindex: '0' }, coche,
-          el('div', {}, el('div', { class: 'carte-tete' }, el('span', { class: 'point' }), el('span', { class: 'nom', text: p.patient }),
-            el('span', { class: 'chambre', text: 'ch. ' + p.chambre + ' · ' + p.appareil })), el('div', { class: 'badges' }),
-          el('div', { class: 'mini-valeurs' })));
-        carte.addEventListener('click', () => choisirFocus(p.patient));
-        carte.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') choisirFocus(p.patient); });
+          el('div', {}, el('div', { class: 'carte-tete' }, el('span', { class: 'point' }), el('span', { class: 'nom' }),
+            el('span', { class: 'chambre', text: 'ch. ' + p.chambre + ' · ' + p.appareil })),
+          el('div', { class: 'motif' }), el('div', { class: 'badges' }),
+          el('div', { class: 'mini-valeurs' }), bouton));
+        carte.addEventListener('click', () => choisirFocus(p.appareil));
+        carte.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') choisirFocus(p.appareil); });
         liste.append(carte);
         c = { carte, coche };
-        cartes.set(p.patient, c);
+        cartes.set(p.appareil, c);
       }
-      c.coche.checked = etat.selection.has(p.patient);
-      c.carte.classList.toggle('focus', etat.focus === p.patient);
+      // Le patient du lit change à chaque séjour : nom et motif relus à chaque rafraîchissement.
+      $('.nom', c.carte).textContent = p.enVeille ? 'Lit libre' : (p.nom ? `${p.nom} · ${p.age} ans` : p.appareil);
+      $('.motif', c.carte).textContent = p.enVeille
+        ? (p.prochain ? 'Prochaine admission vers ' + new Date(p.prochain).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '')
+        : (p.motif || '');
+      const bouton = $('.mini-bouton', c.carte);
+      bouton.hidden = !etat.hopital;
+      bouton.dataset.veille = p.enVeille ? '1' : '0';
+      bouton.textContent = p.enVeille ? 'Admettre un patient' : 'Faire sortir';
+      c.carte.classList.toggle('veille', !!p.enVeille);
+      c.coche.checked = etat.selection.has(p.appareil);
+      c.carte.classList.toggle('focus', etat.focus === p.appareil);
       $('.point', c.carte).classList.toggle('hors', !p.connecte || p.silencieux);
       $('.badges', c.carte).replaceChildren(...badgesPatient(p).map(([t, k]) => el('span', { class: 'badge ' + k, text: t })));
       $('.mini-valeurs', c.carte).replaceChildren(...p.parametres.map((x) => {
@@ -192,7 +221,7 @@
   const lignesParam = new Map();
 
   function dessinerParametres(init = false) {
-    const p = etat.patients.find((x) => x.patient === etat.focus);
+    const p = etat.patients.find((x) => x.appareil === etat.focus);
     if (!p) return;
     const zone = $('#parametres');
     for (const x of p.parametres) {
@@ -398,7 +427,7 @@
   document.querySelectorAll('.onglet').forEach((o) => o.addEventListener('click', () => changerOnglet(o.dataset.onglet)));
   document.querySelectorAll('[data-script]').forEach((b) => b.addEventListener('click', () => executer(b.dataset.script, b.textContent.trim())));
   $('#appliquer-anomalies').addEventListener('click', () => executer('anomalies ' + $('#anomalies').value, 'épisodes aléatoires'));
-  $('#sel-tous').addEventListener('click', () => { etat.patients.forEach((p) => etat.selection.add(p.patient)); dessinerPatients(); dessinerCible(); });
+  $('#sel-tous').addEventListener('click', () => { etat.patients.forEach((p) => etat.selection.add(p.appareil)); dessinerPatients(); dessinerCible(); });
   $('#sel-aucun').addEventListener('click', () => { etat.selection.clear(); dessinerPatients(); dessinerCible(); });
   $('#tout-normal').addEventListener('click', async () => {
     try { const r = await poster('/api/normaliser', { cibles: 'tous', transition: '10s' }); toast(`${r.patients} patients reviennent à la normale`); rafraichir(); }

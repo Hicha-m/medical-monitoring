@@ -6,6 +6,8 @@
  *   - /api/seuils              : plages normales par paramètre ;
  *   - /api/alertes/recentes    : alertes des dernières 24 h (journal, resynchronisation) ;
  *   - /api/historique          : mesures d'un patient (courbes, vue détail) ;
+ *   - /api/sejours             : patients hospitalisés (identité, motif, seuils adaptés à leur pathologie),
+ *                                tenus à jour par les événements « sejour » (admission) et « sortie » ;
  *   - /api/acquittements       : alertes déjà prises en compte (partagé entre tous les écrans, événement « acquittement ») ;
  *   - /api/session             : soignant connecté.
  * Tout est générique par type de paramètre : libellé et unité viennent des événements.
@@ -59,6 +61,15 @@
   /** id d'alerte -> { par, a } : acquittements enregistrés par le serveur, identiques sur tous les écrans. */
   const acquittees = new Map();
   let seuils = {};
+  /** patientId (IPP) -> séjour en cours : identité, motif, seuils propres au patient. */
+  const sejours = new Map();
+  /** Seuil d'un paramètre pour un patient : le sien (pathologie), sinon celui par défaut. */
+  /** « DUPONT J. (IPP) » pour les listes ; l'IPP seul si le patient est sorti ou inconnu. */
+  const nomCourt = (patientId) => {
+    const s = sejours.get(patientId);
+    return s ? `${s.nom.toLocaleUpperCase('fr-FR')} ${s.prenom.charAt(0)}. (${patientId})` : `IPP ${patientId}`;
+  };
+  const seuilDe = (patientId, type) => sejours.get(patientId)?.seuils?.[type] || seuils[type];
   const debit = { seaux: new Array(NB_SEAUX_DEBIT).fill(0), seauCourant: Math.floor(Date.now() / SEAU_DEBIT_MS) };
   let filtre = 'toutes';
   let vue = 'ensemble';
@@ -67,6 +78,8 @@
   // ------------------------------------------------------------------ formats
   const fmtHeure = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   const fmtHeureCourte = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const fmtJour = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
+  const fmtDateHeure = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const fmtDate = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   // Formateurs créés une fois : toLocaleString à chaque appel coûte cher à des milliers de mesures/s.
   const formatsNombre = [0, 1, 2].map((d) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -160,8 +173,7 @@
   }
 
   /** Bornes verticales : la plage normale reste visible, les valeurs ne sortent jamais du cadre. */
-  function bornesY(type, valeurs) {
-    const s = seuils[type];
+  function bornesY(type, valeurs, s = seuils[type]) {
     // Marges proportionnelles à la plage : 15 bpm conviennent à la FC, pas à la température (36–38 °C).
     const marge = s ? Math.max((s.max - s.min) * 0.4, 1) : 5;
     let lo = s ? s.min - marge : Infinity, hi = s ? s.max + marge : -Infinity;
@@ -174,12 +186,13 @@
    * Trace une série temporelle façon moniteur : zone normale en pointillés, ligne lumineuse,
    * point brillant sur la dernière valeur. Utilisé par les cartes et par la vue détail.
    */
-  function tracerSerie(canvas, { type, points, debut, fin, couleurLigne, periodesAlerte = [], axes = false, tRendu = null }) {
+  function tracerSerie(canvas, { type, points, debut, fin, couleurLigne, periodesAlerte = [], axes = false, tRendu = null,
+                                 seuil = seuils[type] }) {
     const { ctx, w, h } = preparer(canvas);
     if (w < 10 || h < 10) return;   // pas encore mis en page
     const marge = axes ? { g: 34, d: 8, h: 8, b: 22 } : { g: 2, d: 6, h: 6, b: 6 };
     const lw = w - marge.g - marge.d, lh = h - marge.h - marge.b;
-    const { lo, hi } = bornesY(type, points.map((p) => p.v));
+    const { lo, hi } = bornesY(type, points.map((p) => p.v), seuil);
     const X = (t) => marge.g + ((t - debut) / (fin - debut)) * lw;
     const Y = (v) => marge.h + (1 - (v - lo) / (hi - lo)) * lh;
 
@@ -191,8 +204,8 @@
       ctx.fillRect(x0, marge.h, x1 - x0, lh);
     }
 
-    // Plage normale.
-    const s = seuils[type];
+    // Plage normale (celle du patient).
+    const s = seuil;
     if (s) {
       const y0 = Y(s.max), y1 = Y(s.min);
       ctx.fillStyle = alpha(C.vital, 0.05);
@@ -387,19 +400,46 @@
   }
 
   // ------------------------------------------------------------------ cartes
+  /**
+   * Identité affichée sur la carte : « DUPONT Jeanne », « 72 ans · Exacerbation de BPCO ». Comme sur un bracelet,
+   * le nom ne va jamais sans la date de naissance et l'IPP (infobulle) : deux patients peuvent porter le même nom.
+   * Sans séjour connu (admission pas encore reçue), le patient est « non identifié » mais surveillé.
+   */
+  function majIdentite(c) {
+    const s = sejours.get(c.patientId);
+    const nom = c.el.querySelector('.patient'), sous = c.el.querySelector('.appareil');
+    if (s) {
+      nom.textContent = `${s.nom.toLocaleUpperCase('fr-FR')} ${s.prenom}`;
+      sous.textContent = `${s.age} ans · ${s.sexe} · ${s.motif}`;
+      c.el.title = `IPP ${s.patientId} · né${s.sexe === 'F' ? 'e' : ''} le ${fmtJour.format(new Date(s.naissance))} · appareil ${c.appareilId || s.appareilId || '—'}`;
+    } else {
+      nom.textContent = 'Patient non identifié';
+      sous.textContent = `IPP ${c.patientId || '—'} · ${c.appareilId || ''}`;
+      c.el.title = 'Aucune admission reçue du SIH pour ce patient : surveillé avec les seuils par défaut';
+    }
+    c.el.classList.toggle('non-identifie', !s);
+    c.el.setAttribute('aria-label', `Chambre ${c.chambre}, ${nom.textContent}, ouvrir le détail`);
+  }
+
   function carte(chambre, patientId, appareilId) {
     let c = chambres.get(chambre);
     if (c) {
-      if (patientId && c.patientId !== patientId) { c.patientId = patientId; c.el.querySelector('.patient').textContent = patientId; }
-      if (appareilId && c.appareilId !== appareilId) { c.appareilId = appareilId; c.el.querySelector('.appareil').textContent = appareilId; }
+      let change = false;
+      if (patientId && c.patientId !== patientId) {
+        // Nouveau patient dans le lit : les courbes de l'ancien ne le concernent pas.
+        c.patientId = patientId;
+        for (const p of c.parametres.values()) { p.points = []; majPlage(p); }
+        c.signature = null;
+        change = true;
+      }
+      if (appareilId && c.appareilId !== appareilId) { c.appareilId = appareilId; change = true; }
+      if (change) majIdentite(c);
       return c;
     }
     const el = $('modele-carte').content.firstElementChild.cloneNode(true);
     el.dataset.chambre = chambre;
     el.querySelector('.chambre-numero').textContent = chambre;
-    el.querySelector('.patient').textContent = patientId || '—';
-    el.querySelector('.appareil').textContent = appareilId || '';
-    el.setAttribute('aria-label', `Chambre ${chambre}, ouvrir le détail`);
+
     el.addEventListener('click', () => ouvrirDetail(chambre));
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ouvrirDetail(chambre); }
@@ -407,6 +447,7 @@
     // derniere : réception de la dernière mesure ; historiqueCharge : on sait si l'appareil a parlé récemment.
     c = { chambre, patientId, appareilId, el, derniere: 0, historiqueCharge: false, parametres: new Map() };
     chambres.set(chambre, c);
+    majIdentite(c);
 
     // Insertion triée par numéro de chambre.
     const grille = $('grille');
@@ -447,7 +488,7 @@
     const suivant = [...conteneur.children].find((x) => Number(x.dataset.ordre) > info.ordre);
     conteneur.insertBefore(el, suivant || null);
     // intervalle : écart moyen entre deux mesures (ms), sert à régler le retard de la courbe.
-    p = { type, libelle: libelle || type, unite: unite || '', points: [], intervalle: 1000, el,
+    p = { type, libelle: libelle || type, unite: unite || '', points: [], intervalle: 1000, el, carte: c,
           canvas: el.querySelector('.trace'), valeurEl: el.querySelector('.valeur'), plageEl: el.querySelector('.plage') };
     c.parametres.set(type, p);
     majPlage(p);
@@ -460,7 +501,7 @@
   }
 
   function majPlage(p) {
-    const s = seuils[p.type];
+    const s = seuilDe(p.carte?.patientId, p.type);
     p.plageEl.textContent = s ? `${nombre(s.min, infoType(p.type).dec)}–${nombre(s.max, infoType(p.type).dec)}` : '';
   }
 
@@ -495,7 +536,8 @@
         : active ? (active.niveau === 'HAUTE' ? C.haute : C.basse) : couleurType(p.type);
     // La fenêtre glisse en continu ; la courbe a un intervalle de retard sur le chiffre affiché.
     const fin = maintenant - retardCourbe(p);
-    tracerSerie(p.canvas, { type: p.type, points: p.points, debut: fin - FENETRE_CARTE_MS, fin, couleurLigne: coul, tRendu: fin });
+    tracerSerie(p.canvas, { type: p.type, points: p.points, debut: fin - FENETRE_CARTE_MS, fin, couleurLigne: coul, tRendu: fin,
+                            seuil: seuilDe(c.patientId, p.type) });
   }
 
   function majEtatCarte(c) {
@@ -708,7 +750,7 @@
       const cellules = [
         [fmtHeure.format(a.debut), 'heure'],
         [a.chambre, ''],
-        [a.patientId, ''],
+        [nomCourt(a.patientId), ''],
         [a.libelle || a.type, ''],
         [null, 'niveau'],
         [`${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`, 'num'],
@@ -745,8 +787,7 @@
     detail.chambre = chambre;
     detail.series = new Map();
     $('detail-chambre').textContent = chambre;
-    $('detail-titre').textContent = c.patientId || '—';
-    $('detail-appareil').textContent = `Appareil ${c.appareilId || '—'}`;
+    majDossier();
     $('voile').hidden = false;
     $('detail').hidden = false;
     $('detail-fermer').focus();
@@ -782,7 +823,7 @@
       t.innerHTML = '<p class="lecture-entete"><span class="libelle"></span><span class="unite"></span></p><p class="valeur"></p><p class="plage"></p>';
       t.querySelector('.libelle').textContent = p.libelle;
       t.querySelector('.unite').textContent = p.unite;
-      const s = seuils[p.type];
+      const s = seuilDe(c.patientId, p.type);
       const dec = infoType(p.type).dec;
       t.querySelector('.plage').textContent = s ? `Plage normale ${nombre(s.min, dec)}–${nombre(s.max, dec)} ${p.unite}` : '';
       return t;
@@ -848,10 +889,22 @@
     const c = chambres.get(detail.chambre);
     if (!c) return;
     const chambreDemandee = detail.chambre, minutes = detail.minutes;
+    const patient = encodeURIComponent(c.patientId);
     for (const p of c.parametres.values()) {
-      const liste = await lireJson(`/api/historique?patient=${encodeURIComponent(c.patientId)}&type=${p.type}&minutes=${minutes}`);
+      // Mesures brutes pour les 10 dernières minutes ; au-delà, résumés par minute (les brutes anciennes sont
+      // purgées par le budget de stockage, et les relire toutes coûterait cher à la base).
+      const brutes = await lireJson(`/api/historique?patient=${patient}&type=${p.type}&minutes=${Math.min(minutes, 10)}`);
+      let points = (brutes || []).map((m) => ({ t: m.horodatage, v: m.valeur }));
+      if (minutes > 10) {
+        const resumes = await lireJson(`/api/tendance?patient=${patient}&type=${p.type}&heures=${Math.ceil(minutes / 60)}`);
+        const debutBrutes = points.length ? points[0].t : Infinity;
+        const depuis = Date.now() - minutes * 60000;
+        const anciens = (resumes || []).filter((a) => a.minute >= depuis && a.minute + 60000 <= debutBrutes)
+            .map((a) => ({ t: a.minute + 30000, v: a.moyenne }));
+        points = anciens.concat(points);
+      }
       if (detail.chambre !== chambreDemandee || detail.minutes !== minutes) return;   // l'utilisateur a changé d'avis
-      detail.series.set(p.type, { type: p.type, unite: p.unite, points: (liste || []).map((m) => ({ t: m.horodatage, v: m.valeur })) });
+      detail.series.set(p.type, { type: p.type, unite: p.unite, points });
     }
     planifierRedessin('detail');
   }
@@ -873,12 +926,12 @@
     const periodes = [...alertes.values()].filter((a) => a.patientId === c.patientId && a.type === serie.type);
     tracerSerie(canvas, {
       type: serie.type, points: serie.points, debut, fin, axes: true, periodesAlerte: periodes,
-      couleurLigne: couleurType(serie.type), tRendu: continu ? fin : null,
+      couleurLigne: couleurType(serie.type), tRendu: continu ? fin : null, seuil: seuilDe(c.patientId, serie.type),
     });
     if (!avecStats) return;
     // Statistiques sur la période affichée.
     const vals = serie.points.filter((p) => p.t >= debutPeriode).map((p) => p.v);
-    const s = seuils[serie.type];
+    const s = seuilDe(c.patientId, serie.type);
     const hors = s ? vals.filter((v) => v < s.min || v > s.max).length : 0;
     const stats = vals.length ? [
       ['Minimum', `${valeurAffichee(Math.min(...vals), serie.type)} ${serie.unite}`],
@@ -943,6 +996,86 @@
       c.derniere = Math.max(c.derniere, m.horodatage);
       cartesSales.add(c);
     }
+  }
+
+  // ------------------------------------------------------------------ séjours (admissions et sorties du SIH)
+  async function chargerSejours() {
+    const liste = await lireJson('/api/sejours');
+    if (!liste) return;
+    sejours.clear();
+    for (const s of liste) recevoirSejour(s);
+  }
+
+  /** Admission (ou mise à jour) : la carte du lit prend l'identité et les seuils du patient. */
+  function recevoirSejour(s) {
+    sejours.set(s.patientId, s);
+    for (const c of chambres.values()) {
+      if (c.patientId === s.patientId || (c.chambre === s.chambre && !sejours.has(c.patientId))) {
+        if (c.chambre === s.chambre) carte(c.chambre, s.patientId, s.appareilId);
+        majIdentite(c);
+        for (const p of c.parametres.values()) majPlage(p);
+        planifierRedessin(c.chambre);
+      }
+    }
+    if (detail.chambre === s.chambre) majDossier();
+  }
+
+  /** Sortie : la carte disparaît (le lit est vide), ses alertes ont été closes par le serveur. */
+  function recevoirSortie(o) {
+    sejours.delete(o.patientId);
+    const c = chambres.get(o.chambre);
+    if (c && c.patientId === o.patientId) {
+      if (detail.chambre === c.chambre) fermerDetail();
+      observateur?.unobserve(c.el);
+      c.el.remove();
+      chambres.delete(c.chambre);
+      cartesSales.delete(c);
+      $('vide').hidden = chambres.size > 0;
+      annoncer('annonce-info', `Chambre ${o.chambre} : sortie du patient (${o.motifLibelle}).`);
+      majAlertesGlobales();
+    }
+  }
+
+  /** Dossier du patient dans la vue détail : identité, séjour, antécédents, personne à prévenir. */
+  function majDossier() {
+    const c = chambres.get(detail.chambre);
+    const zone = $('detail-dossier');
+    if (!c || !zone) return;
+    const s = sejours.get(c.patientId);
+    if (!s) {
+      $('detail-titre').textContent = 'Patient non identifié';
+      $('detail-appareil').textContent = `IPP ${c.patientId || '—'} · appareil ${c.appareilId || '—'} · aucune admission reçue du SIH`;
+      zone.hidden = true;
+      return;
+    }
+    zone.hidden = false;
+    $('detail-titre').textContent = `${s.nom.toLocaleUpperCase('fr-FR')} ${s.prenom}`;
+    const ne = s.sexe === 'F' ? 'Née' : 'Né';
+    $('detail-appareil').textContent = `${ne} le ${fmtJour.format(new Date(s.naissance))} (${s.age} ans) · IPP ${s.patientId} · appareil ${c.appareilId || s.appareilId || '—'}`;
+    const jours = Math.floor((Date.now() - s.admission) / 86400000);
+    const lignes = [
+      ['Motif', s.motif, s.seuilsAdaptes ? 'Seuils d\'alerte adaptés à cette pathologie' : null],
+      ['Séjour', `J${jours} · admis le ${fmtDateHeure.format(s.admission)} (${s.modeEntree || '—'})`],
+      ['Sortie prévue', s.sortiePrevue ? fmtDateHeure.format(s.sortiePrevue) : '—'],
+      ['Médecin', `${s.medecin || '—'} · ${s.specialite}`],
+      ['Allergies', s.allergies, s.allergies && s.allergies !== 'Aucune connue' ? 'allergie' : null],
+      ['Antécédents', s.antecedents],
+      ['Traitement', s.traitement],
+      ['Mensurations', `${s.tailleCm} cm · ${nombre(s.poidsKg, 1)} kg · groupe ${s.groupeSanguin}`],
+      ['Personne à prévenir', `${s.personnePrevenir} (${s.lienPrevenir}) · ${s.telephonePrevenir}`],
+      ['Médecin traitant', s.medecinTraitant],
+      ['Adresse', `${s.adresse} · ${s.telephone}`],
+      ['Sécurité sociale', s.nir ? s.nir.replace(/^(\d)(\d{2})(\d{2})(\d{2})(\d{3})(\d{3})(\d{2})$/, '$1 $2 $3 $4 $5 $6 $7') : '—'],
+    ];
+    $('detail-identite').replaceChildren(...lignes.map(([dt, dd, note]) => {
+      const div = document.createElement('div');
+      const t = document.createElement('dt'); t.textContent = dt;
+      const d = document.createElement('dd'); d.textContent = dd || '—';
+      if (note === 'allergie') div.className = 'allergie';
+      else if (note) { const n = document.createElement('span'); n.className = 'note'; n.textContent = note; d.append(n); }
+      div.append(t, d);
+      return div;
+    }));
   }
 
   async function chargerAcquittements() {
@@ -1037,13 +1170,15 @@
       chargerSeuils();
       chargerAlertes();
       chargerAcquittements();
-      chargerDernieres();
+      chargerSejours().then(chargerDernieres);
     });
     source.addEventListener('mesure', (e) => lire(e, recevoirMesure));
     // Mesures regroupées par le serveur (une cinquantaine de ms) : un seul événement pour toutes.
     source.addEventListener('mesures', (e) => lire(e, (liste) => { for (const m of liste) recevoirMesure(m); }));
     source.addEventListener('alerte', (e) => lire(e, (a) => recevoirAlerte(a, true)));
     source.addEventListener('acquittement', (e) => lire(e, recevoirAcquittement));
+    source.addEventListener('sejour', (e) => lire(e, recevoirSejour));
+    source.addEventListener('sortie', (e) => lire(e, recevoirSortie));
     source.addEventListener('error', () => {
       if (source.readyState === EventSource.CLOSED) {
         etatConnexion('perdue', 'Connexion perdue');

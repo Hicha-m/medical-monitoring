@@ -41,7 +41,7 @@
 
       <div class="lateral-pied">
         <p class="menu-titre">Poste</p>
-        <p class="service">Service de cardiologie<span>Poste de surveillance 1</span></p>
+        <p class="service">Unité de surveillance continue<span>Poste de surveillance 1</span></p>
         <form id="session" class="session" method="post" action="/api/deconnexion" hidden>
           <span class="session-nom"><span class="lecteur-seul">Connecté : </span><span id="session-nom"></span></span>
           <button type="submit" class="session-sortir">Se déconnecter</button>
@@ -160,6 +160,10 @@
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>
       </button>
     </header>
+
+    <section id="detail-dossier" class="detail-dossier" aria-label="Dossier du patient" hidden>
+      <dl id="detail-identite" class="identite"></dl>
+    </section>
 
     <div id="detail-alerte" class="detail-alerte" hidden>
       <div>

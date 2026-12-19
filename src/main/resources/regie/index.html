@@ -36,6 +36,16 @@
       </div>
     </div>
     <p class="aide">Cochez pour cibler plusieurs patients ; cliquez une carte pour la piloter.</p>
+    <label class="aide motif-sortie">Motif de « Faire sortir »
+      <select id="motif-sortie">
+        <option value="RETOUR_DOMICILE">Retour à domicile</option>
+        <option value="TRANSFERT_SERVICE">Transfert dans un service</option>
+        <option value="TRANSFERT_SSR">Transfert en SSR</option>
+        <option value="TRANSFERT_REANIMATION">Transfert en réanimation</option>
+        <option value="DECES">Décès</option>
+        <option value="SORTIE_CONTRE_AVIS">Sortie contre avis médical</option>
+      </select>
+    </label>
     <div id="liste-patients" class="liste-patients"></div>
   </section>
 

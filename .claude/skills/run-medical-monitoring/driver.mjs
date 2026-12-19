@@ -148,18 +148,25 @@ process.removeAllListeners('warning');
 switch (cmd) {
   case 'up': {
     fs.mkdirSync(RUN, { recursive: true });
-    if (!fs.existsSync('certs/serveur.p12')) execFileSync('./scripts/generer-certificat.sh', { stdio: 'inherit' });
+    const nb = Number(args[0] || 6);
+    // Un certificat par appareil, plus celui du SIH (admissions et sorties) : régénérés s'il en manque.
+    if (!fs.existsSync('certs/serveur.p12') || !fs.existsSync('certs/appareils/SIH.p12')
+        || !fs.existsSync(`certs/appareils/APP-${String(100 + nb).padStart(3, '0')}.p12`)) {
+      execFileSync('./scripts/generer-certificat.sh', [String(nb)], { stdio: 'inherit' });
+    }
     if (!fs.existsSync('target/medical-monitoring.jar'))
       execFileSync('mvn', ['-q', '-B', 'package', '-DskipTests'], { stdio: 'inherit' });
     creerCompte();
     lancer('app', 'com.medmon.app.Application');
     await attendre(async () => (await fetch(URL)).ok, 'tableau de bord sur :8443 (voir target/run/app.log)');
-    const nb = Number(args[0] || 6);
     fs.writeFileSync(path.join(RUN, 'simulateur.properties'), `simulateur.nombreAppareils=${nb}\n`);
     fs.rmSync(path.join(RUN, 'sim.log'), { force: true });
     lancer('sim', 'com.medmon.simulateur.Simulateur', [path.join(RUN, 'simulateur.properties')]);
-    await attendre(async () => connectesSim() >= nb, `${nb} appareils connectés (voir target/run/sim.log)`);
-    console.log(`prêt : ${URL} · ${nb} appareils simulés connectés`);
+    // Les lits vides (moniteur en veille) ne se connectent pas : on attend les lits occupés.
+    const occupes = () => (fs.readFileSync(path.join(RUN, 'sim.log'), 'utf8').match(/Admission chambre/g) || []).length;
+    await attendre(async () => { const o = occupes(); return connectesSim() >= (o || nb); },
+      `appareils des lits occupés connectés (voir target/run/sim.log)`);
+    console.log(`prêt : ${URL} · ${connectesSim()} appareils connectés sur ${nb} lits`);
     break;
   }
   case 'down':
