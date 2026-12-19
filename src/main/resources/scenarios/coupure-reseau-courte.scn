@@ -1,0 +1,5 @@
+@titre Micro-coupure réseau (4 s)
+@categorie panne
+@description Le Wi-Fi décroche 4 secondes ; l'appareil se reconnecte (TLS) tout seul.
+@attendu AUCUNE alerte : le trou (~6 s avec la reconnexion) reste sous le délai de perte de signal (10 s).
+0     reseau coupe 4s

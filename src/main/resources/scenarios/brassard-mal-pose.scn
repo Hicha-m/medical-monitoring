@@ -1,0 +1,7 @@
+@titre Brassard mal posé (mesure de tension isolée aberrante)
+@categorie fausse-alerte
+@description Une seule mesure de tension à 188/112 (brassard trop serré), puis des mesures normales.
+@attendu Alerte PAS CRITIQUE levée tout de suite : limite connue et assumée (la PA est confirmée en une
+@attendu mesure pour ne pas retarder une vraie crise de 30 s, D-18) ; fermée après une mesure normale.
+0     PAS brut 188
+0     PAD brut 112

@@ -1,0 +1,10 @@
+@titre Oxymètre déplacé (artefacts de saturation)
+@categorie fausse-alerte
+@description Le doigt bouge dans l'oxymètre : la saturation affiche 65 à 78 % pendant 2 secondes, trois fois.
+@attendu AUCUNE alerte : chaque chute dure moins que le délai de confirmation critique (3 s).
+0     SPO2 72
+2s    SPO2 auto
+20s   SPO2 65
+22s   SPO2 auto
+45s   SPO2 78
+47s   SPO2 auto

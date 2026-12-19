@@ -1,0 +1,9 @@
+@titre Trames corrompues
+@categorie securite
+@description L'appareil envoie des lignes qui ne respectent pas le protocole.
+@attendu Lignes REJETÉES (lignesRejetees sur /api/sante), le serveur continue ; AUCUNE alerte.
+0     ligne invalide
+2s    ligne invalide
+4s    ligne invalide
+6s    ligne invalide
+8s    ligne invalide

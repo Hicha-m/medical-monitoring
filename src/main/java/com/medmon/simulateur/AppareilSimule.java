@@ -40,6 +40,22 @@ public final class AppareilSimule implements Runnable {
 
     private final java.util.concurrent.atomic.AtomicLong envoyees = new java.util.concurrent.atomic.AtomicLong();
     private volatile boolean actif = true;
+
+    // ---- Commandes du panneau de régie (lues par le thread de l'appareil, écrites par la régie) ----
+    /** Paramètres dont le capteur est « débranché » : ils ne sont plus envoyés. */
+    private final java.util.Set<com.medmon.modele.TypeParametre> coupes = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** L'appareil reste connecté mais n'envoie plus rien (appareil figé). */
+    private volatile boolean silencieux;
+    /** Pas de connexion avant cet instant (epoch ms) : coupure réseau. Long.MAX_VALUE : débranché. */
+    private volatile long reseauCoupeJusqua;
+    /** Décalage ajouté à l'horodatage des mesures (horloge de l'appareil qui dérive). */
+    private volatile long decalageHorlogeMs;
+    /** Lignes brutes à écrire telles quelles à la prochaine émission (trames corrompues, usurpations, rafales). */
+    private final java.util.concurrent.ConcurrentLinkedQueue<String> injections = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    /** Dernière valeur envoyée de chaque paramètre (affichée par la régie). */
+    private final java.util.Map<com.medmon.modele.TypeParametre, Double> dernieres = new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile boolean connecte;
+    private volatile long derniereEmissionMs;
     private volatile SSLSocket socket;
     private volatile Thread thread;
 
@@ -66,6 +82,77 @@ public final class AppareilSimule implements Runnable {
 
     public String appareilId() { return appareilId; }
 
+    public String patientId() { return patientId; }
+
+    public String chambre() { return chambre; }
+
+    /** Voies de l'appareil (paramètre, générateur, période), dans l'ordre d'envoi. */
+    public java.util.List<Voie> voies() { return voies; }
+
+    /** Générateur pilotable d'un paramètre, s'il est mesuré par cet appareil. */
+    public java.util.Optional<GenerateurPilote> pilote(com.medmon.modele.TypeParametre type) {
+        for (Voie v : voies) {
+            if (v.generateur().type() == type && v.generateur() instanceof GenerateurPilote p) return java.util.Optional.of(p);
+        }
+        return java.util.Optional.empty();
+    }
+
+    public boolean connecte() { return connecte; }
+
+    public long derniereEmissionMs() { return derniereEmissionMs; }
+
+    public java.util.Map<com.medmon.modele.TypeParametre, Double> dernieresValeurs() { return java.util.Map.copyOf(dernieres); }
+
+    public java.util.Set<com.medmon.modele.TypeParametre> parametresCoupes() { return java.util.Set.copyOf(coupes); }
+
+    public boolean silencieux() { return silencieux; }
+
+    public long reseauCoupeJusqua() { return reseauCoupeJusqua; }
+
+    public long decalageHorlogeMs() { return decalageHorlogeMs; }
+
+    /** Capteur d'un paramètre débranché (true) ou rebranché (false). */
+    public void couper(com.medmon.modele.TypeParametre type, boolean coupe) {
+        if (coupe) coupes.add(type); else coupes.remove(type);
+    }
+
+    /** Appareil figé : connecté, mais plus aucune mesure (true), ou reprise (false). */
+    public void silence(boolean actifSilence) { silencieux = actifSilence; }
+
+    /**
+     * Coupe le réseau de l'appareil pendant {@code duree} (null : jusqu'à {@link #retablirReseau()}) :
+     * la connexion est fermée et l'appareil ne se reconnecte qu'après.
+     */
+    public void couperReseau(Duration duree) {
+        reseauCoupeJusqua = duree == null ? Long.MAX_VALUE : System.currentTimeMillis() + duree.toMillis();
+        fermerSocket();
+    }
+
+    public void retablirReseau() { reseauCoupeJusqua = 0; }
+
+    public void decalerHorloge(long decalageMs) { decalageHorlogeMs = decalageMs; }
+
+    /** Ajoute une ligne brute (sans '\n') à envoyer telle quelle à la prochaine émission. */
+    public void injecter(String ligne) {
+        if (ligne.indexOf('\n') >= 0 || ligne.indexOf('\r') >= 0) throw new IllegalArgumentException("une seule ligne");
+        injections.add(ligne);
+    }
+
+    /** Ligne au format du protocole pour ce paramètre, avec les identifiants donnés (usurpation, valeur brute). */
+    public String ligne(String appareil, String patient, com.medmon.modele.TypeParametre type, double valeur) {
+        return CodecMessage.encoder(new Mesure(appareil, patient, chambre, type, valeur,
+                Instant.now().plusMillis(decalageHorlogeMs)));
+    }
+
+    /** Remet l'appareil dans son état normal : capteurs rebranchés, réseau rétabli, horloge juste, envois repris. */
+    public void normaliserAppareil() {
+        coupes.clear();
+        silencieux = false;
+        reseauCoupeJusqua = 0;
+        decalageHorlogeMs = 0;
+        injections.clear();
+    }
+
     /** Mesures écrites sur la socket depuis le lancement. */
     public long mesuresEnvoyees() { return envoyees.get(); }
 
@@ -78,10 +165,12 @@ public final class AppareilSimule implements Runnable {
                 .nextLong(Math.max(1, periode.toMillis()))))) return;
         boolean dejaSignale = false;
         while (actif) {
+            if (!attendreReseau()) break;
             boolean connecte = false;
             try (SSLSocket s = connecter()) {
                 socket = s;
                 connecte = true;
+                this.connecte = true;
                 dejaSignale = false;
                 JOURNAL.info(() -> appareilId + " connecté à " + hote + ":" + port);
                 envoyerEnBoucle(s);
@@ -98,6 +187,7 @@ public final class AppareilSimule implements Runnable {
                 break;
             } finally {
                 socket = null;
+                this.connecte = false;
             }
             if (!actif || !attendre(delaiReconnexion)) break;
         }
@@ -107,12 +197,31 @@ public final class AppareilSimule implements Runnable {
     /** Arrête l'appareil : ferme la connexion et interrompt son thread. */
     public void arreter() {
         actif = false;
+        fermerSocket();
+        Thread t = thread;
+        if (t != null) t.interrupt();
+    }
+
+    private void fermerSocket() {
         SSLSocket s = socket;
         if (s != null) {
             try { s.close(); } catch (IOException ignoree) { /* fermeture best effort */ }
         }
-        Thread t = thread;
-        if (t != null) t.interrupt();
+    }
+
+    /** Attend la fin d'une coupure réseau commandée par la régie ; false si l'appareil est arrêté. */
+    private boolean attendreReseau() {
+        boolean signale = false;
+        while (actif && System.currentTimeMillis() < reseauCoupeJusqua) {
+            if (!signale) {
+                JOURNAL.info(() -> appareilId + " : réseau coupé par la régie");
+                signale = true;
+            }
+            if (!attendre(Duration.ofMillis(Math.min(200, Math.max(1, reseauCoupeJusqua - System.currentTimeMillis()))))) {
+                return false;
+            }
+        }
+        return actif;
     }
 
     private SSLSocket connecter() throws IOException {
@@ -136,23 +245,32 @@ public final class AppareilSimule implements Runnable {
         long debut = System.nanoTime();
         long[] prochaine = new long[voies.size()];   // échéance de chaque voie, en ns depuis debut (0 : tout de suite)
         while (actif) {
+            if (System.currentTimeMillis() < reseauCoupeJusqua) return;   // coupure réseau demandée par la régie
             long maintenant = System.nanoTime() - debut;
-            Instant horodatage = Instant.now();
+            Instant horodatage = Instant.now().plusMillis(decalageHorlogeMs);
             StringBuilder lot = new StringBuilder();
             int n = 0;
+            boolean muet = silencieux;
             for (int i = 0; i < voies.size(); i++) {
                 if (prochaine[i] > maintenant) continue;
                 Voie v = voies.get(i);
                 GenerateurParametre g = v.generateur();
                 EtatPatient avant = g.etat();
-                double valeur = g.suivante();
+                double valeur = g.suivante();   // le patient évolue même si rien n'est envoyé
                 journaliserChangementEtat(g, avant, g.etat(), valeur);
+                prochaine[i] += v.periode().toNanos();
+                if (muet || coupes.contains(g.type())) continue;
                 lot.append(CodecMessage.encoder(new Mesure(appareilId, patientId, chambre, g.type(), valeur, horodatage)))
                    .append('\n');
+                dernieres.put(g.type(), valeur);
                 n++;
-                prochaine[i] += v.periode().toNanos();
+            }
+            for (String brute; (brute = injections.poll()) != null; ) {
+                lot.append(brute).append('\n');
+                n++;
             }
             if (n > 0) {
+                derniereEmissionMs = System.currentTimeMillis();
                 sortie.write(lot.toString());   // les mesures d'un même instant partent dans le même paquet
                 sortie.flush();
                 envoyees.addAndGet(n);
@@ -162,7 +280,8 @@ public final class AppareilSimule implements Runnable {
         }
     }
 
-    private void journaliserChangementEtat(GenerateurParametre generateur, EtatPatient avant, EtatPatient apres, double valeur) {
+    private void journaliserChangementEtat(GenerateurParametre g, EtatPatient avant, EtatPatient apres, double valeur) {
+        GenerateurParametre generateur = g instanceof GenerateurPilote p ? p.interne() : g;
         if (avant == apres || generateur instanceof GenerateurDiastolique) return;   // la systolique le dit déjà
         // Un épisode qui démarre est détecté après la première mesure de l'épisode ; un épisode qui
         // se termine, après sa dernière mesure.

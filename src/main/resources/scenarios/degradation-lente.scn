@@ -1,0 +1,10 @@
+@titre Dégradation lente sur 30 minutes
+@categorie degradation
+@description Tout dérive doucement : chaque paramètre franchit son seuil à un moment différent. Vérifie
+@description que les alertes arrivent une à une, sans clignoter quand une valeur frôle le seuil.
+@attendu Une alerte par paramètre, dans l'ordre FR, FC, SpO2, TEMP, PAS ; aucune ne se ferme et se rouvre.
+0     FR 23 en 20m
+0     FC 112 en 25m
+0     SPO2 93 en 25m
+0     TEMP 38.6 en 30m
+0     PA 96/58 en 30m

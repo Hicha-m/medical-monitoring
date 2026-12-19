@@ -1,0 +1,14 @@
+@titre Hémorragie interne (choc hémorragique)
+@categorie urgence
+@description Saignement non visible : la FC monte d'abord seule (compensation), la tension ne chute que tard,
+@description puis la respiration s'accélère et la saturation baisse.
+@attendu FC en avertissement bien avant la tension : c'est l'intérêt de surveiller la tendance. PAS critique
+@attendu à la fin, FC critique au-delà de 150.
+0     FC 108 en 4m
+0     FR 21 en 4m
+4m    FC 128 en 3m
+4m    PA 98/62 en 3m
+7m    FC 155 en 2m
+7m    PA 82/48 en 2m
+7m    FR 27 en 2m
+7m    SPO2 92 en 3m

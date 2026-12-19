@@ -54,8 +54,43 @@ public final class Simulateur {
         for (AppareilSimule a : appareils) {
             threads.add(Thread.ofVirtual().name(a.appareilId()).start(a));
         }
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> appareils.forEach(AppareilSimule::arreter)));
+        com.medmon.simulateur.regie.ServeurRegie regie = demarrerRegie(config, appareils);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            if (regie != null) regie.close();
+            appareils.forEach(AppareilSimule::arreter);
+        }));
         for (Thread t : threads) t.join();
+    }
+
+    /**
+     * Panneau de régie (simulateur.regie=active) : prise en main des patients simulés et scénarios.
+     * Écoute sur simulateur.regie.adresse (127.0.0.1 par défaut), comptes administrateurs séparés des soignants.
+     */
+    static com.medmon.simulateur.regie.ServeurRegie demarrerRegie(Configuration config, List<AppareilSimule> appareils) {
+        if (!config.choix("simulateur.regie", "active", "desactivee").equals("active")) return null;
+        Path comptes = Path.of(config.texte("simulateur.regie.comptes", "config/admins.properties"));
+        if (!config.estEnProduction()) {
+            com.medmon.securite.Authentification.creerCompteSiAbsent(comptes, "admin").ifPresent(mdp -> System.out.printf(
+                    "%nCompte administrateur de la régie créé dans %s :%n  identifiant : admin%n  mot de passe : %s%n%n",
+                    comptes, mdp));
+        }
+        if (!Files.exists(comptes)) {
+            throw new IllegalStateException("aucun compte administrateur pour la régie : "
+                    + "java -cp ... com.medmon.securite.OutilCompte <identifiant> " + comptes);
+        }
+        var auth = com.medmon.securite.Authentification.depuisFichier(comptes, Duration.ofHours(12));
+        SSLContext tls = com.medmon.reception.ContexteTls.serveur(Path.of(config.texte("tls.keystore")),
+                config.texte("tls.keystore.motdepasse").toCharArray());
+        String adresse = config.texte("simulateur.regie.adresse", "127.0.0.1");
+        int port = config.entier("simulateur.regie.port", 8444, 0, 65535);
+        String dossier = config.texte("simulateur.regie.scenarios", "scenarios");
+        var regie = new com.medmon.simulateur.regie.ServeurRegie(new java.net.InetSocketAddress(adresse, port), tls, appareils,
+                new com.medmon.simulateur.regie.CatalogueScenarios(dossier.isBlank() ? null : Path.of(dossier)),
+                new com.medmon.simulateur.regie.JournalRegie(), auth);
+        regie.demarrer();
+        System.out.printf("Régie de la simulation : https://%s:%d/ (comptes : %s)%n",
+                adresse.equals("0.0.0.0") || adresse.equals("127.0.0.1") ? "localhost" : adresse, regie.port(), comptes);
+        return regie;
     }
 
     /**
@@ -107,21 +142,29 @@ public final class Simulateur {
         return r;
     }
 
-    /** Générateurs d'un patient pour les paramètres demandés (la diastolique suit la systolique). */
+    /**
+     * Générateurs d'un patient pour les paramètres demandés (la diastolique suit la systolique). Chaque générateur
+     * est enveloppé dans un {@link GenerateurPilote} : le panneau de régie peut le prendre en main à tout moment.
+     */
     static List<AppareilSimule.Voie> voies(java.util.Map<TypeParametre, Duration> periodes, Random graine, double probabilite) {
         List<AppareilSimule.Voie> voies = new ArrayList<>();
-        GenerateurVital systolique = null;
+        GenerateurPilote systolique = null;
         for (var e : periodes.entrySet()) {
             Random r = new Random(graine.nextLong());
             GenerateurParametre g = switch (e.getKey()) {
                 case FREQUENCE_CARDIAQUE -> new GenerateurFrequenceCardiaque(r, probabilite);
                 case SATURATION_OXYGENE -> new GenerateurVital(GenerateurVital.SATURATION, r, probabilite);
-                case PRESSION_SYSTOLIQUE -> systolique = new GenerateurVital(GenerateurVital.SYSTOLIQUE, r, probabilite);
-                case PRESSION_DIASTOLIQUE -> new GenerateurDiastolique(systolique, r);
+                case PRESSION_SYSTOLIQUE -> new GenerateurVital(GenerateurVital.SYSTOLIQUE, r, probabilite);
+                case PRESSION_DIASTOLIQUE -> {
+                    GenerateurPilote pas = systolique;   // la diastolique suit la systolique envoyée (pilotée ou non)
+                    yield new GenerateurDiastolique(pas::derniere, pas::etat, r);
+                }
                 case FREQUENCE_RESPIRATOIRE -> new GenerateurVital(GenerateurVital.RESPIRATION, r, probabilite);
                 case TEMPERATURE -> new GenerateurVital(GenerateurVital.TEMPERATURE, r, probabilite);
             };
-            voies.add(new AppareilSimule.Voie(g, e.getValue()));
+            GenerateurPilote pilote = new GenerateurPilote(g, new Random(graine.nextLong()));
+            if (e.getKey() == TypeParametre.PRESSION_SYSTOLIQUE) systolique = pilote;
+            voies.add(new AppareilSimule.Voie(pilote, e.getValue()));
         }
         return voies;
     }

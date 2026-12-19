@@ -1,0 +1,14 @@
+@titre Valeur qui oscille autour du seuil
+@categorie fausse-alerte
+@description La FC dépasse 100 bpm pendant 20 s, puis oscille entre 98 et 102 avant de redescendre.
+@attendu UNE seule alerte FC (ouverte après 10 s au-dessus de 100), qui reste ouverte pendant les oscillations
+@attendu (marge d'hystérésis de 3 bpm : fermeture sous 97 seulement), puis se ferme 5 s après le retour à 90.
+0     FC 106 en 3s
+20s   FC 99
+24s   FC 102
+28s   FC 98.5
+32s   FC 101.5
+36s   FC 99
+40s   FC 102
+44s   FC 90 en 3s
+1m10s FC auto en 10s
