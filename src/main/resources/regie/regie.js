@@ -126,7 +126,7 @@
   function badgesPatient(p) {
     const b = [];
     const enScenario = etat.executions.some((e) => e.etat === 'EN_COURS' && e.cibles.includes(p.patient));
-    if (enScenario) b.push(['scénario', 'scenario']);
+    if (enScenario) b.push(['scénario', 'en-scenario']);
     if (!p.connecte) b.push([p.reseauCoupe ? 'réseau coupé' : 'déconnecté', 'alerte']);
     if (p.silencieux) b.push(['figé', 'alerte']);
     if (p.decalageHorlogeMs) b.push(['horloge ' + (p.decalageHorlogeMs > 0 ? '+' : '−') + duree(Math.abs(p.decalageHorlogeMs)), 'attention']);

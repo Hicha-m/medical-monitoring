@@ -15,7 +15,7 @@ const REGIE = process.env.REGIE || 'https://localhost:8444';
 const [mdpInfirmier, mdpAdmin, sortie = 'target/regie/essais.md'] = process.argv.slice(2);
 if (!mdpInfirmier || !mdpAdmin) { console.error('usage : node e2e/scenarios-regie.js <mdp infirmier> <mdp admin> [sortie.md]'); process.exit(2); }
 
-const COULOIRS = {
+const COULOIRS = process.env.COULOIRS ? JSON.parse(process.env.COULOIRS) : {
   'PAT-001': ['degradation-lente'],
   'PAT-002': ['fin-de-vie', 'hemorragie'],
   'PAT-003': ['arret-cardiaque', 'reanimation', 'choc-septique'],
@@ -69,7 +69,7 @@ async function jouer(patient, s, chambre) {
   const fin = Date.now();
   const sante1 = await lire(POSTE, cPoste, '/api/sante');
   const alertes = (await lire(POSTE, cPoste, '/api/alertes/recentes?heures=1'))
-    .filter((a) => a.chambre === chambre && a.debut >= debut - 1000 && a.debut <= fin)
+    .filter((a) => a.chambre === chambre && a.debut >= debut - 5000 && a.debut <= fin)   // SIGNAL_PERDU est daté de la dernière mesure reçue (jusqu'à 4 s avant pour la FR)
     .sort((a, b) => a.debut - b.debut);
   const deltas = {};
   // Compteurs globaux : attribués seulement au couloir qui joue les scénarios de rejet (les autres n'en produisent pas).

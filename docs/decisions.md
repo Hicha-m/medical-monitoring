@@ -38,7 +38,7 @@ pour le serveur. CPU : part des 4 cœurs utilisée par le programme du poste de 
 | D-20 | Conservation des mesures | tout garder / purge seule / brutes 24 h + résumé par minute | 1000 patients : 212 o par mesure, **42 Go/jour** sans limite ; résumé 10 min en 1,2 s, purge 500 000 lignes/s ; régime stable ≈ 90 Go (24 h brutes + 30 j de résumés) | Brutes 24 h + résumés 30 j (`conservation.*`) | Mesuré, ADR 0014 |
 | D-17 | Contrôles des mesures | aucun / horloge + plage + débit + attache patient + révocation | Aucun surcoût visible à 5000 appareils (p99 27 ms avant, 29–35 ms après, même machine) | Activés | Mesuré, ADR 0012 |
 | D-21 | Où mettre le panneau de régie | dans le poste (rôle admin) / dans le simulateur (comptes séparés) / fichiers en ligne de commande | Dans le poste, les mesures inventées ne passeraient ni par le TLS mutuel ni par les contrôles, et la porte resterait en production | **Simulateur, port 8444, 127.0.0.1** | Argumenté, ADR 0014 |
-| D-22 | Bruit de la fréquence respiratoire simulée | base 13–18, bruit ±1 / base 14–18, bruit ±0,6 | Patients sans épisode : **0,27** fausse alerte FR par patient et par heure (270/h à 1000 patients) contre **0,001** | base 14–18, ±0,6 | Mesuré, `PatientsStablesTest` |
+| D-22 | Valeurs de base des patients simulés | SpO2 95–99 ±0,6, FR 13–18 ±1, PAS 110–132 ±3, FC 65–85 / SpO2 96,5–99 ±0,4, FR 14,5–18 ±0,5, PAS 114–128 ±2, FC 68–85 | Patients **sans épisode**, alertes par patient et par heure : SpO2 **6,7**, FR **3,1**, PAS 0,07, FC 0,02 (plus de 9 000/h à 1000 patients) contre **≤ 0,002** | Nouvelles bases | Mesuré, `PatientsStablesTest` |
 
 ## 2. Base de données (D-01, D-04, D-05, D-06)
 

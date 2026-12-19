@@ -26,11 +26,11 @@ public final class GenerateurVital implements GenerateurParametre {
                          double hautMin, double hautMax, double basMin, double basMax, double partHaut,
                          String haut, String bas) {}
 
-    public static final Profil SATURATION = new Profil(TypeParametre.SATURATION_OXYGENE, 95, 99, 0.6, 70, 100,
+    public static final Profil SATURATION = new Profil(TypeParametre.SATURATION_OXYGENE, 96.5, 99, 0.4, 70, 100,
             100, 100, 84, 89, 0, "", "désaturation");
-    public static final Profil SYSTOLIQUE = new Profil(TypeParametre.PRESSION_SYSTOLIQUE, 110, 132, 3, 60, 230,
+    public static final Profil SYSTOLIQUE = new Profil(TypeParametre.PRESSION_SYSTOLIQUE, 114, 128, 2, 60, 230,
             165, 195, 78, 88, 0.5, "poussée hypertensive", "hypotension");
-    public static final Profil RESPIRATION = new Profil(TypeParametre.FREQUENCE_RESPIRATOIRE, 14, 18, 0.6, 4, 45,
+    public static final Profil RESPIRATION = new Profil(TypeParametre.FREQUENCE_RESPIRATOIRE, 14.5, 18, 0.5, 4, 45,
             25, 32, 6, 9, 0.6, "tachypnée", "bradypnée");
     public static final Profil TEMPERATURE = new Profil(TypeParametre.TEMPERATURE, 36.4, 37.2, 0.05, 33, 42,
             38.6, 40.3, 34.6, 35.4, 0.8, "fièvre", "hypothermie");

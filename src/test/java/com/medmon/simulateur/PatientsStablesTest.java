@@ -10,8 +10,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Un patient simulé SANS épisode ne doit pas faire sonner le poste : sinon le simulateur fabrique lui-même des
  * fausses alertes, et les scénarios « fausse alerte » de la régie ne prouvent plus rien.
- * Trouvé par les essais de la régie (docs/regie-essais.md) : la fréquence respiratoire (base 13, bruit ±1) passait
- * sous 12 assez longtemps pour une alerte : 0,27 alerte par patient et par heure, 270 par heure à 1000 patients.
+ * Trouvé par les essais de la régie (docs/regie-essais.md) : des patients « stables » sonnaient. Avant correction,
+ * par patient et par heure : SpO2 6,7 alertes (base tirée entre 95 et 99 : collée au seuil de 95), FR 3,1 (base 13,
+ * bruit ±1), PAS 0,07, FC 0,02. Soit plus de 9 000 fausses alertes par heure à 1000 patients. Après : 0,002 au plus.
  * Règle reproduite : seuils par défaut de config.properties, délai de confirmation de 10 s (1 mesure pour la PA, T).
  */
 class PatientsStablesTest {
@@ -21,7 +22,8 @@ class PatientsStablesTest {
                                                  double min, double max) {
         int alertes = 0;
         for (int p = 0; p < PATIENTS; p++) {
-            GenerateurParametre g = f.apply(new Random(p));
+            // Graines brassées : des graines 0, 1, 2... donnent des premiers tirages presque identiques (même valeur de base).
+            GenerateurParametre g = f.apply(new Random(new Random(p).nextLong() ^ (p * 0x9E3779B97F4A7C15L)));
             int suite = 0;
             boolean ouverte = false;
             for (int i = 0; i < 3600 / periodeS; i++) {
