@@ -36,12 +36,15 @@ public final class PosteSurveillance implements AutoCloseable {
     private final DiffuseurSse diffuseur;
     private final ServeurReception reception;
     private final PipelineTraitement pipeline;
+    private final com.medmon.admissions.RegistreSejours registre;
     /** Vérifie chaque seconde qu'aucun appareil n'est devenu muet (alerte SIGNAL_PERDU). */
     private final ScheduledExecutorService veilleSignaux = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().name("veille-signaux").daemon(true).factory());
     private final Instant demarrage = Instant.now();
     /** Résumé par minute puis purge des mesures anciennes (null si conservation.active=false). */
     private final com.medmon.persistance.Conservation conservation;
+    /** Bilan de chaque séjour terminé (ADR 0018). */
+    private final com.medmon.persistance.BilansSejours bilans;
     private final ScheduledExecutorService tacheConservation = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().name("conservation").daemon(true).factory());
 
@@ -89,12 +92,23 @@ public final class PosteSurveillance implements AutoCloseable {
                 config.entier("reception.mesuresMaxParSeconde", 0, 1_000_000),
                 config.booleen("reception.verrouillerPatient", true),
                 listeTexte(config.texte("reception.appareilsRevoques", ""))));
+        // Séjours (ADR 0017) : admissions et sorties envoyées par le SIH sur le port de réception.
+        registre = new com.medmon.admissions.RegistreSejours(repositories.sejours(), moteur, pipeline,
+                reception.attaches(), repositories.traces(), java.time.Clock.systemUTC());
+        registre.definirPublication(diffuseur::publier);
+        registre.charger();
+        pipeline.definirSignalAttendu(registre::signalAttendu);
+        reception.accepterAdmissions(registre, listeTexte(config.texte("reception.sourcesAdmission", "SIH")));
+        web.definirSejours(registre::json);
+        web.definirDepotSejours(repositories.sejours());
         if (tlsMutuel) reception.exigerCertificatClient(config.booleen("reception.verifierIdentiteAppareil", true));
         if (config.texte("web.connexion").equals("obligatoire")) web.exigerConnexion(authentification(config));
         web.definirProxysDeConfiance(listeTexte(config.texte("web.proxysDeConfiance", "")));
         web.definirEtatSante(this::etatJson);
         web.definirTraces(repositories.traces());
         web.definirDernieres(pipeline::dernieresMesures);
+        bilans = new com.medmon.persistance.BilansSejours(repositories.mesures(), repositories.sejours(),
+                java.time.Clock.systemUTC());
         conservation = config.booleen("conservation.active", true)
                 ? new com.medmon.persistance.Conservation(repositories.mesures(), config.reglesConservation(),
                         java.time.Clock.systemUTC())
@@ -140,6 +154,7 @@ public final class PosteSurveillance implements AutoCloseable {
             tacheConservation.scheduleWithFixedDelay(() -> {
                 try {
                     conservation.executerUnTour();
+                    bilans.executerUnTour();
                 } catch (RuntimeException e) {
                     System.getLogger(PosteSurveillance.class.getName())
                             .log(System.Logger.Level.ERROR, "conservation des mesures : tour en échec", e);
@@ -149,6 +164,8 @@ public final class PosteSurveillance implements AutoCloseable {
     }
 
     public com.medmon.persistance.Conservation conservation() { return conservation; }
+
+    public com.medmon.admissions.RegistreSejours registre() { return registre; }
 
     public int portWeb() { return web.port(); }
 
@@ -178,6 +195,9 @@ public final class PosteSurveillance implements AutoCloseable {
         champ(sb, "appareilsRevoquesRefuses", reception.appareilsRevoquesRefuses());
         champ(sb, "deconnexionsInactivite", reception.deconnexionsInactivite());
         champ(sb, "alertesEnAttenteBase", pipeline.alertesEnAttenteBase());
+        champ(sb, "sejoursEnCours", registre.enCours().size());
+        champ(sb, "messagesSih", reception.messagesSih());
+        champ(sb, "messagesSihRefuses", reception.messagesSihRefuses());
         champ(sb, "navigateursConnectes", diffuseur.nombreClients());
         champ(sb, "navigateursTropLents", diffuseur.clientsTropLents());
         if (ecritureMesures instanceof EcrivainParLots e) {
@@ -191,7 +211,22 @@ public final class PosteSurveillance implements AutoCloseable {
             champ(sb, "agregatsMinuteCrees", conservation.totalAgregats());
             champ(sb, "mesuresPurgees", conservation.totalMesuresSupprimees());
             champ(sb, "agregatsPurges", conservation.totalAgregatsSupprimes());
+            champ(sb, "agregatsHeureCrees", conservation.totalAgregatsHeure());
+            champ(sb, "agregatsHeurePurges", conservation.totalAgregatsHeureSupprimes());
             champ(sb, "echecsConservation", conservation.echecs());
+            champ(sb, "contextesAlertesGardes", conservation.totalContextes());
+            champ(sb, "blocsPatientsPartisSupprimes", conservation.totalPartisSupprimes());
+            champ(sb, "bilansSejourCalcules", bilans.calcules());
+            var volumes = conservation.derniersVolumes();
+            if (volumes != null) {
+                // Place estimée (lignes × octets mesurés) face aux budgets ; taille réelle des fichiers à part.
+                champ(sb, "octetsMesuresBrutes", volumes.brutes());
+                champ(sb, "octetsResumesMinute", volumes.minutes());
+                champ(sb, "octetsResumesHeure", volumes.heures());
+                champ(sb, "octetsSurDisque", volumes.disque());
+                champ(sb, "limiteBrutes", conservation.regles().limiteBrutes());
+                champ(sb, "limiteTotale", conservation.regles().limiteTotale());
+            }
             var bilan = conservation.dernierBilan();
             if (bilan != null) champ(sb, "dureeDernierTourConservationMs", bilan.duree().toMillis());
         }

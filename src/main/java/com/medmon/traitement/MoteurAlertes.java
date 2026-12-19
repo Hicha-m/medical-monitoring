@@ -94,6 +94,41 @@ public final class MoteurAlertes {
         return seuils;
     }
 
+    /**
+     * Seuils propres à des patients (selon leur pathologie, ADR 0017). Un patient absent de la table (inconnu du SIH,
+     * admission pas encore reçue) garde les seuils par défaut : il est surveillé quand même.
+     */
+    private final ConcurrentHashMap<String, Map<TypeParametre, Seuil>> seuilsPatients = new ConcurrentHashMap<>();
+
+    /** Seuils d'un patient ; s'appliquent dès sa prochaine mesure. */
+    public void definirSeuilsPatient(String patientId, Map<TypeParametre, Seuil> seuilsDuPatient) {
+        seuilsPatients.put(Objects.requireNonNull(patientId, "patientId"), copier(seuilsDuPatient));
+    }
+
+    /** Seuils effectifs d'un patient : les siens, sinon ceux par défaut. */
+    public Map<TypeParametre, Seuil> seuilsPour(String patientId) {
+        Map<TypeParametre, Seuil> propres = seuilsPatients.get(patientId);
+        return propres != null ? propres : seuils;
+    }
+
+    /**
+     * Le patient est sorti : ses alertes actives (physiologiques et techniques) sont fermées à {@code fin}, ses épisodes
+     * en attente de confirmation et ses seuils propres sont oubliés.
+     *
+     * @return les alertes fermées, à enregistrer et diffuser par l'appelant
+     */
+    public List<Alerte> oublierPatient(String patientId, Instant fin) {
+        List<Alerte> fermees = new ArrayList<>();
+        for (TypeParametre t : TypeParametre.values()) {
+            Suivi s = suivis.remove(new Cle(patientId, t, false));
+            if (s != null && s.active != null) fermees.add(s.active.fermee(fin));
+            Alerte technique = techniques.remove(new Cle(patientId, t, true));
+            if (technique != null) fermees.add(technique.fermee(fin));
+        }
+        seuilsPatients.remove(patientId);
+        return fermees;
+    }
+
     public ReglesAlerte regles() {
         return regles;
     }
@@ -101,7 +136,7 @@ public final class MoteurAlertes {
     /** Évalue une mesure et renvoie les alertes physiologiques ouvertes et/ou fermées par celle-ci. */
     public ResultatEvaluation evaluer(Mesure mesure) {
         Objects.requireNonNull(mesure, "mesure");
-        Seuil seuil = seuils.get(mesure.type());
+        Seuil seuil = seuilsPour(mesure.patientId()).get(mesure.type());
         Cle cle = new Cle(mesure.patientId(), mesure.type(), false);
         ResultatEvaluation[] resultat = {ResultatEvaluation.AUCUN_CHANGEMENT};
 

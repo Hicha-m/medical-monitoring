@@ -25,12 +25,16 @@ public final class AppareilSimule implements Runnable {
     private static final Logger JOURNAL = Logger.getLogger(AppareilSimule.class.getName());
 
     private final String appareilId;
-    private final String patientId;
+    /** Patient branché (change à chaque nouveau séjour dans le lit, voir {@link HopitalSimule}). */
+    private volatile String patientId;
     private final String chambre;
     /** Un paramètre mesuré par l'appareil et sa période. Les voies d'un même instant partent ensemble, dans l'ordre. */
     public record Voie(GenerateurParametre generateur, Duration periode) {}
 
-    private final java.util.List<Voie> voies;
+    /** Paramètres et générateurs du patient branché (remplacés à chaque nouveau patient). */
+    private volatile java.util.List<Voie> voies;
+    /** Lit vide : l'appareil est en veille, déconnecté, et n'envoie rien. */
+    private volatile boolean enVeille;
     private final SSLSocketFactory fabriqueSockets;
     private final String hote;
     private final int port;
@@ -83,6 +87,27 @@ public final class AppareilSimule implements Runnable {
     public String appareilId() { return appareilId; }
 
     public String patientId() { return patientId; }
+
+    /**
+     * Un nouveau patient est branché : nouvelles voies (sa physiologie), nouvel identifiant dans les mesures.
+     * Les paramètres doivent être les mêmes que ceux de l'appareil (mêmes capteurs). L'appareil sort de veille.
+     */
+    public void brancher(String nouveauPatient, java.util.List<Voie> nouvellesVoies) {
+        if (nouvellesVoies.size() != voies.size()) throw new IllegalArgumentException("mêmes paramètres attendus");
+        this.voies = java.util.List.copyOf(nouvellesVoies);
+        this.patientId = nouveauPatient;
+        dernieres.clear();
+        normaliserAppareil();
+        enVeille = false;
+    }
+
+    /** Le patient est parti : l'appareil passe en veille (connexion fermée, plus aucune mesure). */
+    public void mettreEnVeille() {
+        enVeille = true;
+        fermerSocket();
+    }
+
+    public boolean enVeille() { return enVeille; }
 
     public String chambre() { return chambre; }
 
@@ -166,6 +191,10 @@ public final class AppareilSimule implements Runnable {
         boolean dejaSignale = false;
         while (actif) {
             if (!attendreReseau()) break;
+            if (enVeille) {   // lit vide : pas de connexion
+                if (!attendre(Duration.ofMillis(200))) break;
+                continue;
+            }
             boolean connecte = false;
             try (SSLSocket s = connecter()) {
                 socket = s;
@@ -246,6 +275,9 @@ public final class AppareilSimule implements Runnable {
         long[] prochaine = new long[voies.size()];   // échéance de chaque voie, en ns depuis debut (0 : tout de suite)
         while (actif) {
             if (System.currentTimeMillis() < reseauCoupeJusqua) return;   // coupure réseau demandée par la régie
+            if (enVeille) return;   // patient parti : la connexion se ferme
+            java.util.List<Voie> voies = this.voies;
+            String patientId = this.patientId;
             long maintenant = System.nanoTime() - debut;
             Instant horodatage = Instant.now().plusMillis(decalageHorlogeMs);
             StringBuilder lot = new StringBuilder();

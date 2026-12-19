@@ -28,13 +28,23 @@ public final class GenerateurFrequenceCardiaque implements GenerateurParametre {
 
     private final Random aleatoire;
     private volatile double probabiliteAnomalie;
-    private final double base;
+    private volatile double base;
     private double valeur;
 
     private EtatPatient etat = EtatPatient.NORMAL;
     private double cibleEpisode;
     private int dureeEpisode;
     private int mesuresDansEpisode;
+
+    /** FC de base imposée (pathologie du patient, voir {@link HopitalSimule}). */
+    public GenerateurFrequenceCardiaque(Random aleatoire, double probabiliteAnomalie, double base) {
+        this(aleatoire, probabiliteAnomalie);
+        this.base = base;
+        this.valeur = base;
+    }
+
+    /** Change la FC de base (le patient s'améliore avec le traitement) ; la valeur y revient doucement. */
+    public void definirBase(double nouvelle) { this.base = nouvelle; }
 
     public GenerateurFrequenceCardiaque(Random aleatoire, double probabiliteAnomalie) {
         if (probabiliteAnomalie < 0 || probabiliteAnomalie > 1) {

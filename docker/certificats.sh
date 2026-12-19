@@ -64,6 +64,10 @@ for i in $(seq 1 "$NB"); do
   signer "$APPAREILS/APP-$((100 + i)).p12" "APP-$((100 + i))" \
     "basicConstraints=CA:false\nkeyUsage=digitalSignature\nextendedKeyUsage=clientAuth\n"
 done
+# Le système d'information de l'hôpital simulé (admissions, sorties) : son propre certificat, CN=SIH (ADR 0017).
+if [ "$NB" -gt 0 ]; then
+  signer "$APPAREILS/SIH.p12" SIH "basicConstraints=CA:false\nkeyUsage=digitalSignature\nextendedKeyUsage=clientAuth\n"
+fi
 chmod 644 "$CERTS"/* 2>/dev/null || true
 chmod 644 "$APPAREILS"/* 2>/dev/null || true
 echo "Certificats prêts : serveur ($noms), $NB appareils."

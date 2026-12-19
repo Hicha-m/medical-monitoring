@@ -22,6 +22,9 @@ import java.time.Instant;
  * Instants stockés en microsecondes depuis 1970 (INTEGER), même précision que PostgreSQL.
  */
 public final class SqliteFabrique extends FabriqueJdbc {
+    /** Octets par ligne, index compris, mesurés sur un fichier compacté (VACUUM), même jeu que banc-stockage.sql (D-23). */
+    /** Octets par ligne, index compris. BRUTES = un bloc d'une minute (ADR 0018 : 141 o pour 23 mesures en moyenne). */
+    static final long OCTETS_BRUTE = 141, OCTETS_MINUTE = 79, OCTETS_HEURE = 80;
 
     static final Dialecte DIALECTE = new Dialecte() {
         @Override
@@ -29,6 +32,41 @@ public final class SqliteFabrique extends FabriqueJdbc {
 
         @Override
         public String debutMinute(String colonne) { return "((" + colonne + " / 60000000) * 60000000)"; }
+
+        @Override
+        public String debutHeure(String colonne) { return "((" + colonne + " / 3600000000) * 3600000000)"; }
+
+        @Override
+        public String identifiantLigne() { return "rowid"; }
+
+        @Override
+        public String compterLignes(String table) { return "SELECT COUNT(*) AS n FROM " + table; }
+
+        @Override
+        public String tailleSurDisque() {
+            return "SELECT page_count * page_size AS n FROM pragma_page_count(), pragma_page_size()";
+        }
+
+        @Override
+        public long octetsParLigne(com.medmon.persistance.NiveauDetail niveau) {
+            return switch (niveau) {
+                case BRUTES -> OCTETS_BRUTE;
+                case MINUTE -> OCTETS_MINUTE;
+                case HEURE -> OCTETS_HEURE;
+            };
+        }
+
+        @Override
+        public void ecrireDate(PreparedStatement ps, int index, java.time.LocalDate date) throws SQLException {
+            if (date == null) ps.setNull(index, Types.VARCHAR);
+            else ps.setString(index, date.toString());
+        }
+
+        @Override
+        public java.time.LocalDate lireDate(ResultSet rs, String colonne) throws SQLException {
+            String s = rs.getString(colonne);
+            return s == null ? null : java.time.LocalDate.parse(s);
+        }
 
         @Override
         public void ecrireInstant(PreparedStatement ps, int index, Instant instant) throws SQLException {

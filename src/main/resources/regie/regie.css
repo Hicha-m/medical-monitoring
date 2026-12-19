@@ -222,3 +222,13 @@ body.connexion { display: grid; place-items: center; min-height: 100vh; }
 .boite input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--filet-fort); background: var(--fond); }
 .boite button { width: 100%; margin-top: 24px; padding: 11px; border: 0; border-radius: 8px; background: var(--accent); color: #160a33; font-weight: 600; cursor: pointer; }
 .boite .erreur { padding: 10px 12px; border-radius: 8px; background: var(--haute-fond); color: var(--haute); font-size: 14px; }
+
+/* Hôpital simulé : identité du lit, lit libre, sortie / admission */
+.carte-patient .motif { font-size: 11.5px; color: var(--texte-3); margin-top: 2px; }
+.carte-patient.veille { opacity: .6; }
+.carte-patient.veille .mini-valeurs { display: none; }
+.mini-bouton { margin-top: 8px; font: inherit; font-size: 11.5px; padding: 3px 8px; border-radius: 6px; cursor: pointer;
+  background: var(--panneau-2); color: var(--texte-2); border: 1px solid var(--filet-fort); }
+.mini-bouton:hover { border-color: var(--accent); color: var(--texte); }
+.motif-sortie { display: flex; gap: 8px; align-items: center; }
+.motif-sortie select { font: inherit; background: var(--panneau-2); color: var(--texte); border: 1px solid var(--filet-fort); border-radius: 6px; padding: 2px 4px; }
