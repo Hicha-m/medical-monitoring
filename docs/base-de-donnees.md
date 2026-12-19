@@ -1,7 +1,8 @@
 # Base de données
 
-Les **mesures** brutes (écrites en masse, format compact de 52 octets), leur **résumé par minute** et **par heure**
-(ADR 0014, ADR 0016), les **patients** et leurs **séjours** (ADR 0017), les **alertes** (lues au démarrage pour
+Les **mesures**, rangées par **blocs d'une minute** (4 octets par mesure, ADR 0018), leur **résumé par minute** et
+**par heure** (ADR 0014, ADR 0016), les mesures gardées **autour de chaque alerte** et le **bilan de chaque séjour**
+(à vie, ADR 0018), les **patients** et leurs **séjours** (ADR 0017), les **alertes** (lues au démarrage pour
 reprendre les alertes en cours, avec l'acquittement) et le **journal d'audit**. Le même schéma existe pour PostgreSQL
 (`src/main/resources/sql/postgres/schema.sql`) et SQLite (`.../sqlite/schema.sql`) ; le choix se fait par `db.type`.
 La place des mesures est bornée par des budgets réglables (`conservation.limiteBrutes=1Go`, `limiteTotale=2Go`).
@@ -13,7 +14,10 @@ erDiagram
     PATIENT ||--o{ SEJOUR : "séjourne"
     SEJOUR ||..o{ MESURE : "patient_id + période"
     TYPE_PARAMETRE ||--o{ MESURE : "type"
-    MESURE ||..o| MESURE_MINUTE : "résumées chaque minute"
+    MESURE ||..o| MESURE_BLOC : "rangées chaque minute"
+    MESURE_BLOC ||..o| MESURE_MINUTE : "résumées"
+    ALERTE ||--o{ ALERTE_CONTEXTE : "mesures autour"
+    SEJOUR ||--o| BILAN_SEJOUR : "bilan à la sortie"
     MESURE_MINUTE ||..o| MESURE_HEURE : "résumées chaque heure"
     PATIENT {
         text ipp PK "416196626"
@@ -47,10 +51,33 @@ erDiagram
         text motif_sortie "RETOUR_DOMICILE, DECES..."
     }
     MESURE {
-        timestamptz horodatage "heure de l'appareil"
+        timestamptz horodatage "en attente 2-3 min"
         real valeur
         smallint type "code"
         text patient_id "IPP"
+    }
+    MESURE_BLOC {
+        timestamptz debut "début de la minute"
+        smallint type
+        text patient_id
+        bytea valeurs "4 octets par mesure"
+    }
+    ALERTE_CONTEXTE {
+        bigint alerte_id FK
+        timestamptz debut
+        smallint type "0 = témoin"
+        bytea valeurs "±5 min, tous paramètres"
+    }
+    BILAN_SEJOUR {
+        text sejour_id PK
+        smallint type PK
+        timestamptz debut
+        int pas_secondes "60 s à 6 h selon la durée"
+        real minimum
+        real maximum
+        real moyenne
+        bigint nombre
+        bytea points "≈ 200 × (min, max, moy)"
     }
     TYPE_PARAMETRE {
         smallint code PK
@@ -100,7 +127,8 @@ erDiagram
 
 | Index | Requête servie |
 | --- | --- |
-| `mesure USING BRIN (horodatage)` | historique ≤ 10 min, résumé et purge par date (≈ 0 octet par ligne) |
+| `mesure_bloc USING BRIN (debut)` | historique ≤ 10 min (≈ 9 ms à 1000 patients), purge par date (≈ 0 octet par ligne) |
+| `alerte_contexte (alerte_id)` | « Revoir » une alerte |
 | `mesure_minute`, `mesure_heure` : clé (patient_id, type, minute/heure) + BRIN | tendance d'un patient (`/api/tendance`), purge |
 | `sejour (unite, chambre) WHERE sortie IS NULL` (partiel) | séjours en cours au démarrage et sur `/api/sejours` |
 | `alerte (debut) WHERE fin IS NULL` (partiel) | alertes actives au démarrage et sur `/api/alertes/actives` |
@@ -113,7 +141,8 @@ Plus d'index B-tree sur `mesure` : il pesait 67 octets par ligne, plus que la li
 | --- | --- |
 | Patients | 1000 |
 | Mesures par seconde (6 paramètres, fréquences propres) | ≈ 2 300 |
-| Taille d'une mesure (PostgreSQL, mesurée) | **52 octets** (212 avant l'ADR 0016), soit ≈ 10 Go par jour |
+| Taille d'une mesure (PostgreSQL, mesurée) | **6,5 octets** en bloc (52 avant l'ADR 0018, 212 avant l'ADR 0016), soit ≈ 1,3 Go par jour |
+| Gardé à vie | alerte ≈ 200 o + contexte ≈ 5 Ko ; bilan ≈ 9 Ko par séjour |
 | Résumé par minute / par heure | 122 / 111 octets ; ≈ 1 Go / 16 Mo par jour |
 | Place totale | bornée par `conservation.limiteTotale` (2 Go par défaut, 20 Go conseillés sur un VPS à 1000 patients) |
 

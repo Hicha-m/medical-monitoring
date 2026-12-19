@@ -1,6 +1,6 @@
 # 0016. Stockage compact et budgets de place réglables (brutes 1 Go, total 2 Go)
 
-- Statut : acceptée (remplace la partie « durées » de l'ADR 0014)
+- Statut : acceptée (remplace la partie « durées » de l'ADR 0014) ; format des mesures brutes remplacé par les blocs de l'ADR 0018
 - Date : 2026-12-19
 - Exigences : stocker les données en base (consigne) ; demande de hicham : « optimiser la donnée qu'on stocke, c'est
   beaucoup trop pour rien », limite réglable « de préférence 1 Go maximum », traiter les plus anciennes au-delà, et

@@ -23,7 +23,8 @@ import java.time.Instant;
  */
 public final class SqliteFabrique extends FabriqueJdbc {
     /** Octets par ligne, index compris, mesurés sur un fichier compacté (VACUUM), même jeu que banc-stockage.sql (D-23). */
-    static final long OCTETS_BRUTE = 55, OCTETS_MINUTE = 79, OCTETS_HEURE = 80;
+    /** Octets par ligne, index compris. BRUTES = un bloc d'une minute (ADR 0018 : 141 o pour 23 mesures en moyenne). */
+    static final long OCTETS_BRUTE = 141, OCTETS_MINUTE = 79, OCTETS_HEURE = 80;
 
     static final Dialecte DIALECTE = new Dialecte() {
         @Override

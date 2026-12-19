@@ -119,3 +119,41 @@ CREATE TABLE IF NOT EXISTS sejour (
 -- Index partiel : enCours() ne lit que les séjours sans date de sortie.
 CREATE INDEX IF NOT EXISTS idx_sejour_en_cours ON sejour (unite) WHERE sortie IS NULL;
 CREATE INDEX IF NOT EXISTS idx_sejour_ipp ON sejour (ipp);
+
+-- Mesures rangées par blocs d'une minute (ADR 0018) : une ligne par patient, paramètre et minute, 4 octets par
+-- mesure (décalage en dixièmes de seconde, valeur en dixièmes). La table « mesure » ne garde que les 2 ou 3
+-- dernières minutes, le temps qu'elles soient complètes.
+CREATE TABLE IF NOT EXISTS mesure_bloc (
+    debut      INTEGER     NOT NULL,
+    type       SMALLINT    NOT NULL,
+    patient_id TEXT        NOT NULL,
+    valeurs    BLOB        NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mesure_bloc_debut ON mesure_bloc (debut);
+
+-- Mesures de tous les paramètres du patient, 5 minutes avant et après le début de chaque alerte, gardées avec elle.
+-- Type 0 : ligne témoin « contexte déjà capturé » (même sans mesure).
+CREATE TABLE IF NOT EXISTS alerte_contexte (
+    alerte_id INTEGER     NOT NULL,
+    debut     INTEGER     NOT NULL,
+    type      SMALLINT    NOT NULL,
+    valeurs   BLOB        NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_alerte_contexte ON alerte_contexte (alerte_id);
+
+-- Bilan de chaque séjour terminé, gardé à vie : environ 200 points (min, max, moyenne) par paramètre.
+-- Type 0 : séjour sans aucune mesure (ne pas le recalculer).
+CREATE TABLE IF NOT EXISTS bilan_sejour (
+    sejour_id    TEXT        NOT NULL,
+    type         SMALLINT    NOT NULL,
+    debut        INTEGER     NOT NULL,
+    pas_secondes INTEGER     NOT NULL,
+    minimum      REAL        NOT NULL,
+    maximum      REAL        NOT NULL,
+    moyenne      REAL        NOT NULL,
+    nombre       INTEGER     NOT NULL,
+    points       BLOB        NOT NULL,
+    PRIMARY KEY (sejour_id, type)
+) WITHOUT ROWID;

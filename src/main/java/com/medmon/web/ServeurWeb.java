@@ -90,6 +90,7 @@ public final class ServeurWeb implements AutoCloseable {
     private static final int TAILLE_MAX_FORMULAIRE = 4096;
     /** Seuils courants, fournis par le moteur d'alertes (vide tant qu'aucun n'est branché). */
     private volatile java.util.function.Supplier<Map<TypeParametre, com.medmon.modele.Seuil>> seuils = Map::of;
+    private volatile com.medmon.persistance.SejourRepository depotSejours;
 
     public ServeurWeb(int port, SSLContext contexte, MesureRepository mesures, AlerteRepository alertes) {
         this(port, contexte, mesures, alertes, new DiffuseurSse());
@@ -130,6 +131,9 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/audit", protege(this::journalAudit));
         serveur.createContext("/api/dernieres", protege(this::dernieres));
         serveur.createContext("/api/sejours", protege(this::sejours));
+        serveur.createContext("/api/sejours/termines", protege(this::sejoursTermines));
+        serveur.createContext("/api/sejours/bilan", protege(this::bilanSejour));
+        serveur.createContext("/api/alertes/contexte", protege(this::contexteAlerte));
         serveur.createContext("/", protege(this::statique));
     }
 
@@ -178,6 +182,11 @@ public final class ServeurWeb implements AutoCloseable {
     private volatile java.util.function.Supplier<String> sejours = () -> "[]";
 
     /** Source du JSON des séjours en cours (identité, pathologie, seuils du patient), ex. {@code registre::json}. */
+    /** Séjours enregistrés en base : terminés et leur bilan (ADR 0018). */
+    public void definirDepotSejours(com.medmon.persistance.SejourRepository depot) {
+        this.depotSejours = Objects.requireNonNull(depot, "depot");
+    }
+
     public void definirSejours(java.util.function.Supplier<String> source) {
         this.sejours = Objects.requireNonNull(source, "source");
     }
@@ -310,6 +319,70 @@ public final class ServeurWeb implements AutoCloseable {
     }
 
     /** Résumés par minute sur plusieurs heures : au plus 30 jours (≈ 43 000 points par paramètre). */
+    /** GET /api/sejours/termines?nombre=50 : dernières sorties, identité et motif de sortie. */
+    private void sejoursTermines(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        if (depotSejours == null) {
+            repondreJson(ex, 200, "[]");
+            return;
+        }
+        int nombre;
+        try {
+            nombre = Integer.parseInt(parametres(ex.getRequestURI().getRawQuery()).getOrDefault("nombre", "50"));
+        } catch (NumberFormatException e) {
+            repondreJson(ex, 400, Json.erreur("'nombre' doit être un entier"));
+            return;
+        }
+        Instant maintenant = Instant.now();
+        var defaut = seuils.get();
+        repondreJson(ex, 200, Json.tableau(depotSejours.termines(Math.max(1, Math.min(nombre, 500))),
+                s -> Json.sejour(s, s.pathologieConnue().seuils(defaut), maintenant)));
+    }
+
+    /** GET /api/sejours/bilan?sejour=ID : identité, bilan de chaque paramètre et alertes du séjour. */
+    private void bilanSejour(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        String id = parametres(ex.getRequestURI().getRawQuery()).get("sejour");
+        var s = id == null || depotSejours == null ? null : depotSejours.parId(id).orElse(null);
+        if (s == null) {
+            repondreJson(ex, 404, Json.erreur("séjour inconnu"));
+            return;
+        }
+        Instant fin = s.sortie() == null ? Instant.now() : s.sortie();
+        repondreJson(ex, 200, "{\"sejour\":" + Json.sejour(s, s.pathologieConnue().seuils(seuils.get()), Instant.now())
+                + ",\"parametres\":" + Json.tableau(mesures.bilan(s.id()), Json::bilan)
+                + ",\"alertes\":" + Json.alertes(alertes.duPatient(s.patient().ipp(), s.admission(), fin)) + "}");
+    }
+
+    /** GET /api/alertes/contexte?id=N : l'alerte et les mesures de tous les paramètres 5 min avant et après. */
+    private void contexteAlerte(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        long id;
+        try {
+            id = Long.parseLong(parametres(ex.getRequestURI().getRawQuery()).getOrDefault("id", ""));
+        } catch (NumberFormatException e) {
+            repondreJson(ex, 400, Json.erreur("'id' doit être un entier"));
+            return;
+        }
+        var a = alertes.parId(id).orElse(null);
+        if (a == null) {
+            repondreJson(ex, 404, Json.erreur("alerte inconnue"));
+            return;
+        }
+        Instant de = a.debut().minus(com.medmon.persistance.Conservation.AUTOUR_ALERTE);
+        Instant a2 = a.debut().plus(com.medmon.persistance.Conservation.AUTOUR_ALERTE);
+        java.util.List<com.medmon.modele.Mesure> l = mesures.contexte(id);
+        boolean capture = !l.isEmpty();
+        if (!capture) {
+            // Pas encore copié (moins de 10 min) : on lit le détail courant.
+            l = new java.util.ArrayList<>();
+            for (TypeParametre t : TypeParametre.values()) l.addAll(mesures.historique(a.patientId(), t, de, a2));
+        }
+        java.util.List<com.medmon.modele.Mesure> autour = l.stream().filter(m -> !m.horodatage().isBefore(de) && !m.horodatage().isAfter(a2)).toList();
+        repondreJson(ex, 200, "{\"alerte\":" + Json.alerte(a) + ",\"garde\":" + capture
+                + ",\"mesures\":" + Json.mesures(autour) + "}");
+    }
+
     private void tendance(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
         Map<String, String> p = parametres(ex.getRequestURI().getRawQuery());

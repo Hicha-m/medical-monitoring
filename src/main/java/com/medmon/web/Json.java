@@ -177,8 +177,32 @@ public final class Json {
                 + ",\"modeEntree\":" + texte(s.modeEntree())
                 + ",\"admission\":" + instant(s.admission())
                 + ",\"sortiePrevue\":" + instant(s.sortiePrevue())
+                + ",\"sortie\":" + instant(s.sortie())
+                + ",\"motifSortie\":" + texte(s.motifSortie() == null ? null : s.motifSortie().name())
+                + ",\"motifSortieLibelle\":" + texte(s.motifSortie() == null ? null : s.motifSortie().libelle())
                 + ",\"seuilsAdaptes\":" + !patho.ajustements().isEmpty()
                 + ",\"seuils\":" + seuils(seuils)
+                + "}";
+    }
+
+    /** Bilan d'un paramètre : résumé et points [min, max, moyenne] (null : pas de mesure pendant ce pas). */
+    public static String bilan(com.medmon.modele.BilanParametre b) {
+        StringBuilder pts = new StringBuilder("[");
+        for (int i = 0; i < b.points().size(); i++) {
+            if (i > 0) pts.append(',');
+            var p = b.points().get(i);
+            pts.append(p == null ? "null" : "[" + nombre(p.minimum()) + "," + nombre(p.maximum()) + "," + nombre(p.moyenne()) + "]");
+        }
+        return "{\"type\":" + texte(b.type().name())
+                + ",\"libelle\":" + texte(b.type().libelle())
+                + ",\"unite\":" + texte(b.type().unite())
+                + ",\"debut\":" + instant(b.debut())
+                + ",\"pasSecondes\":" + b.pasSecondes()
+                + ",\"min\":" + nombre(b.minimum())
+                + ",\"max\":" + nombre(b.maximum())
+                + ",\"moyenne\":" + nombre(b.moyenne())
+                + ",\"nombre\":" + b.nombre()
+                + ",\"points\":" + pts.append(']')
                 + "}";
     }
 

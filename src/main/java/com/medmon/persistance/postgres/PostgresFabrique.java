@@ -24,7 +24,8 @@ public final class PostgresFabrique extends FabriqueJdbc {
     public static final int TAILLE_POOL_PAR_DEFAUT = 8;
     public static final long ATTENTE_MAX_MS = 10_000;
     /** Octets par ligne, table et index compris, mesurés par scripts/banc-stockage.sql (D-23). */
-    static final long OCTETS_BRUTE = 52, OCTETS_MINUTE = 122, OCTETS_HEURE = 111;
+    /** Octets par ligne, index compris. BRUTES = un bloc d'une minute (ADR 0018, mélange réel des 6 paramètres : 151 o pour 23 mesures en moyenne). */
+    static final long OCTETS_BRUTE = 151, OCTETS_MINUTE = 122, OCTETS_HEURE = 111;
 
     static final Dialecte DIALECTE = new Dialecte() {
         @Override
@@ -48,8 +49,9 @@ public final class PostgresFabrique extends FabriqueJdbc {
 
         @Override
         public String tailleSurDisque() {
-            return "SELECT pg_total_relation_size('mesure') + pg_total_relation_size('mesure_minute')"
-                    + " + pg_total_relation_size('mesure_heure') AS n";
+            return "SELECT pg_total_relation_size('mesure') + pg_total_relation_size('mesure_bloc')"
+                    + " + pg_total_relation_size('mesure_minute') + pg_total_relation_size('mesure_heure')"
+                    + " + pg_total_relation_size('alerte_contexte') + pg_total_relation_size('bilan_sejour') AS n";
         }
 
         /** Mesuré par scripts/banc-stockage.sql (D-23) : table + index, après VACUUM. */

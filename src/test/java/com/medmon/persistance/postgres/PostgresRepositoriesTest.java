@@ -81,7 +81,7 @@ class PostgresRepositoriesTest {
     @BeforeEach
     void vider() throws SQLException {
         try (Connection c = connexionDirecte(); Statement st = c.createStatement()) {
-            st.execute("TRUNCATE mesure, mesure_minute, mesure_heure, alerte, sejour, patient RESTART IDENTITY");
+            st.execute("TRUNCATE mesure, mesure_bloc, mesure_minute, mesure_heure, alerte, alerte_contexte, bilan_sejour, sejour, patient RESTART IDENTITY");
         }
     }
 
@@ -108,7 +108,7 @@ class PostgresRepositoriesTest {
         var bilan = c.executerUnTour();
 
         assertEquals(10, bilan.agregatsCrees());
-        assertEquals(300, bilan.mesuresSupprimees(), "les 5 premières minutes ont plus d'une heure");
+        assertEquals(5, bilan.mesuresSupprimees(), "les 5 premières minutes (5 blocs) ont plus d'une heure");
         var t = mesures.tendance("PAT-1", FREQUENCE_CARDIAQUE, T0, T0.plus(java.time.Duration.ofHours(1)));
         assertEquals(10, t.size());
         assertEquals(T0, t.getFirst().minute());
@@ -302,5 +302,38 @@ class PostgresRepositoriesTest {
     @Test
     void sejoursEtPatients() {
         com.medmon.persistance.ContratSejours.verifier(fabrique.sejours());
+    }
+
+    @Test
+    void longTermeBlocsContextesPartisEtBilans() {
+        List<Mesure> lot = new ArrayList<>();
+        for (int s = 0; s < 20 * 60; s++) lot.add(mesure("PAT-LT", 60 + (s % 60), T0.plusSeconds(s).plusMillis(250)));
+        mesures.enregistrerLot(lot);
+        Alerte a = alertes.ouvrir(alerte("PAT-LT", NiveauAlerte.HAUTE, 130, T0.plus(java.time.Duration.ofMinutes(8))));
+        var c = new com.medmon.persistance.Conservation(mesures, new com.medmon.persistance.Conservation.Regles(
+                java.time.Duration.ZERO, java.time.Duration.ZERO, 1000, 0, 0, java.time.Duration.ofHours(48)),
+                java.time.Clock.fixed(T0.plus(java.time.Duration.ofMinutes(25)), java.time.ZoneOffset.UTC));
+        c.executerUnTour();
+
+        List<Mesure> h = mesures.historique("PAT-LT", FREQUENCE_CARDIAQUE, T0, T0.plus(java.time.Duration.ofMinutes(20)));
+        assertEquals(1200, h.size());
+        assertEquals(T0.plusMillis(300), h.getFirst().horodatage(), "au dixième de seconde");
+        assertEquals(1, c.totalContextes());
+        assertEquals(600, mesures.contexte(a.id()).stream().filter(m ->
+                !m.horodatage().isBefore(a.debut().minusSeconds(300)) && !m.horodatage().isAfter(a.debut().plusSeconds(300))).count());
+        assertEquals(0, c.totalPartisSupprimes(), "moins de 48 h : rien");
+        var plusTard = new com.medmon.persistance.Conservation(mesures, c.regles(),
+                java.time.Clock.fixed(T0.plus(java.time.Duration.ofHours(50)), java.time.ZoneOffset.UTC));
+        plusTard.executerUnTour();
+        assertEquals(20, plusTard.totalPartisSupprimes(), "PAT-LT n'a jamais été admis : compté comme parti");
+        assertTrue(mesures.historique("PAT-LT", FREQUENCE_CARDIAQUE, T0, T0.plus(java.time.Duration.ofHours(1))).isEmpty());
+        assertFalse(mesures.contexte(a.id()).isEmpty(), "le contexte de l'alerte reste");
+
+        mesures.enregistrerBilan("S-PG", List.of(new com.medmon.modele.BilanParametre(FREQUENCE_CARDIAQUE, T0, 60, 60, 119,
+                89.5, 1200, java.util.Arrays.asList(new com.medmon.modele.BilanParametre.Point(60, 119, 89.5), null))));
+        mesures.enregistrerBilan("S-PG", List.of());   // rejoué : sans effet
+        var b = mesures.bilan("S-PG");
+        assertEquals(1, b.size());
+        assertNull(b.getFirst().points().get(1));
     }
 }

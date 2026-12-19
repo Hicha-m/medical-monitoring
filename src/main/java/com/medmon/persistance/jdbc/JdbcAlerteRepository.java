@@ -136,4 +136,36 @@ final class JdbcAlerteRepository implements AlerteRepository {
                 dialecte.lireInstant(rs, "debut"),
                 dialecte.lireInstant(rs, "fin"));
     }
+
+    @Override
+    public List<Alerte> duPatient(String patientId, java.time.Instant depuis, java.time.Instant jusqua) {
+        return pool.avecConnexion("lire les alertes d'un patient", c -> {
+            try (PreparedStatement ps = c.prepareStatement("""
+                    SELECT id, patient_id, chambre, type, niveau, gravite, valeur_declenchement, debut, fin
+                    FROM alerte WHERE patient_id = ? AND debut BETWEEN ? AND ? ORDER BY debut, id""")) {
+                ps.setString(1, patientId);
+                dialecte.ecrireInstant(ps, 2, depuis);
+                dialecte.ecrireInstant(ps, 3, jusqua);
+                List<Alerte> l = new ArrayList<>();
+                try (ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) l.add(lire(rs));
+                }
+                return l;
+            }
+        });
+    }
+
+    @Override
+    public java.util.Optional<Alerte> parId(long id) {
+        return pool.avecConnexion("lire une alerte", c -> {
+            try (PreparedStatement ps = c.prepareStatement("""
+                    SELECT id, patient_id, chambre, type, niveau, gravite, valeur_declenchement, debut, fin
+                    FROM alerte WHERE id = ?""")) {
+                ps.setLong(1, id);
+                try (ResultSet rs = ps.executeQuery()) {
+                    return rs.next() ? java.util.Optional.of(lire(rs)) : java.util.Optional.<Alerte>empty();
+                }
+            }
+        });
+    }
 }

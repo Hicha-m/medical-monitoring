@@ -37,6 +37,12 @@
             <span id="badge-alertes" class="badge" hidden>0</span>
           </a>
         </li>
+        <li>
+          <a href="#dossiers" data-vue="dossiers">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h8l4 4v9H4z"/><path d="M12 3.5v4h4M7 11h6M7 14h4"/></svg>
+            Patients sortis
+          </a>
+        </li>
       </ul>
 
       <div class="lateral-pied">
@@ -143,6 +149,46 @@
             <p id="journal-vide" class="vide">Aucune alerte sur les dernières 24 heures.</p>
           </div>
         </section>
+
+        <!-- ---------------------------- Patients sortis : bilan de séjour (gardé à vie, ADR 0018) -->
+        <section id="vue-dossiers" class="vue" hidden>
+          <div class="panneau" id="dossiers-liste">
+            <div class="panneau-entete">
+              <h2>Dernières sorties</h2>
+              <p class="panneau-note">Bilan de chaque séjour et alertes, gardés à vie</p>
+            </div>
+            <div class="tableau-defilant">
+              <table class="tableau">
+                <thead>
+                  <tr>
+                    <th scope="col">Sortie</th>
+                    <th scope="col">Chambre</th>
+                    <th scope="col">Patient</th>
+                    <th scope="col">Motif du séjour</th>
+                    <th scope="col" class="num">Durée</th>
+                    <th scope="col">Issue</th>
+                  </tr>
+                </thead>
+                <tbody id="dossiers-corps"></tbody>
+              </table>
+            </div>
+            <p id="dossiers-vide" class="vide" hidden>Aucun patient sorti pour l'instant.</p>
+          </div>
+          <div class="panneau bilan" id="bilan" hidden>
+            <div class="panneau-entete">
+              <div>
+                <button type="button" class="lien-retour" id="bilan-retour">← Dernières sorties</button>
+                <h2 id="bilan-titre"></h2>
+                <p class="panneau-note" id="bilan-sous-titre"></p>
+              </div>
+            </div>
+            <dl id="bilan-identite" class="identite"></dl>
+            <p class="panneau-note" id="bilan-attente" hidden>Bilan en préparation (quelques minutes après la sortie).</p>
+            <div id="bilan-graphes" class="bilan-graphes"></div>
+            <h3 class="bilan-sous-titre">Alertes du séjour</h3>
+            <ul id="bilan-alertes" class="detail-liste"></ul>
+          </div>
+        </section>
       </main>
     </div>
   </div>
@@ -195,6 +241,21 @@
       <ul id="detail-alertes" class="detail-liste"></ul>
     </section>
   </aside>
+
+  <!-- ============================== Revoir une alerte : mesures 5 min avant et après -->
+  <dialog id="revoir" class="revoir" aria-labelledby="revoir-titre">
+    <header class="tiroir-entete">
+      <div>
+        <p class="surtitre" id="revoir-surtitre"></p>
+        <h2 id="revoir-titre"></h2>
+        <p class="tiroir-ident" id="revoir-note"></p>
+      </div>
+      <button type="button" id="revoir-fermer" class="bouton-icone" aria-label="Fermer">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>
+      </button>
+    </header>
+    <div id="revoir-graphes" class="bilan-graphes"></div>
+  </dialog>
 
   <!-- ============================== Modèles -->
   <template id="modele-carte">

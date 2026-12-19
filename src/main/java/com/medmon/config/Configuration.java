@@ -227,15 +227,16 @@ public final class Configuration {
         }
     }
 
-    /** Durées et budgets de conservation des mesures brutes et des résumés (ADR 0014, ADR 0016). */
+    /** Durées et budgets de conservation des mesures brutes et des résumés (ADR 0014, ADR 0016, ADR 0018). */
     public com.medmon.persistance.Conservation.Regles reglesConservation() {
         try {
             return new com.medmon.persistance.Conservation.Regles(
-                    Duration.ofHours(entier("conservation.mesuresBrutesHeures", 24, 1, 8760)),
+                    Duration.ofHours(entier("conservation.mesuresBrutesHeures", 0, 0, 87_600)),
                     Duration.ofDays(entier("conservation.agregatsJours", 0, 0, 36_500)),
                     entier("conservation.lotSuppression", 5000, 1, 1_000_000),
                     taille("conservation.limiteBrutes", "1Go"),
-                    taille("conservation.limiteTotale", "2Go"));
+                    taille("conservation.limiteTotale", "2Go"),
+                    Duration.ofHours(entier("conservation.detailApresSortieHeures", 48, 0, 87_600)));
         } catch (IllegalArgumentException e) {
             throw new ConfigurationInvalideException("conservation : " + e.getMessage());
         }
