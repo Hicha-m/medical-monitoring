@@ -1,0 +1,8 @@
+@titre Afflux : plusieurs patients se dégradent en même temps
+@categorie charge
+@description À lancer sur « tous » : tachycardie et désaturation simultanées sur tous les patients choisis.
+@attendu Une alerte FC et une alerte SpO2 par patient, presque en même temps ; le bandeau des alertes et le
+@attendu tableau de bord restent fluides.
+0     FC 135 en 30s
+0     SPO2 91 en 30s
+3m    tout auto en 1m

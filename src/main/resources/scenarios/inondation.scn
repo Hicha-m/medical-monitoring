@@ -1,0 +1,6 @@
+@titre Inondation (300 mesures d'un coup)
+@categorie securite
+@description L'appareil (piraté ou défectueux) envoie 300 mesures en une fois.
+@attendu Le limiteur (20 mesures/s par appareil) en écarte la plupart (mesuresLimitees sur /api/sante) ; le
+@attendu serveur et les autres patients ne ralentissent pas.
+0     rafale 300

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connexion · Régie de la simulation</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="regie.css">
+</head>
+<body class="connexion">
+  <main class="boite">
+    <h1>Régie de la simulation</h1>
+    <p class="sous-titre">Accès réservé aux administrateurs de la simulation (comptes distincts des soignants)</p>
+    <p id="erreur" class="erreur" role="alert" hidden></p>
+    <form method="post" action="/api/connexion">
+      <label for="identifiant">Identifiant</label>
+      <input id="identifiant" name="identifiant" autocomplete="username" required autofocus>
+      <label for="motdepasse">Mot de passe</label>
+      <input id="motdepasse" name="motdepasse" type="password" autocomplete="current-password" required>
+      <button type="submit">Se connecter</button>
+    </form>
+  </main>
+  <script src="connexion.js"></script>
+</body>
+</html>

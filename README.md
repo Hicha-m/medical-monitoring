@@ -38,6 +38,13 @@ Chaque commande accepte en argument un fichier `.properties` qui surcharge
 `src/main/resources/config.properties` (ports, seuils, nombre d'appareils, probabilité d'anomalie...).
 Les variables d'environnement `MEDMON_<CLE>` surchargent aussi la configuration (ex. `MEDMON_DB_URL`).
 
+## Régie de la simulation (panneau admin)
+
+Le simulateur sert aussi https://localhost:8444/ : contrôle complet des patients simulés (consignes, décès, urgences,
+fausses alertes, pannes de capteur et de réseau, attaques), bibliothèque de 29 scénarios avec leur résultat attendu
+et éditeur de scénarios. Comptes administrateurs séparés des soignants (`config/admins.properties`, le mot de passe
+du compte `admin` s'affiche au premier lancement). Mode d'emploi : [docs/regie-simulation.md](docs/regie-simulation.md).
+
 ## Déployer (VPS, Docker)
 
 ```bash

@@ -1,0 +1,20 @@
+@titre Arrêt cardiaque puis réanimation réussie
+@categorie urgence
+@description Arrêt cardiaque, massage cardiaque à partir de 20 s (la FC affichée suit les compressions),
+@description reprise d'une activité cardiaque spontanée à 1 min 30, puis retour progressif à la normale.
+@attendu FC CRITIQUE (asystolie), FR et SpO2 CRITIQUES, puis fermeture des alertes une à une pendant la
+@attendu récupération (5 s après le retour dans la plage, marge d'hystérésis comprise).
+0      FC 180 en 6s
+6s     FC 0 en 3s
+6s     FR 0 en 8s
+6s     PA 50/25 en 10s
+6s     SPO2 75 en 20s
+20s    note début du massage cardiaque
+20s    FC 105 en 3s
+20s    SPO2 80 en 30s
+1m30s  note reprise d'activité cardiaque spontanée
+1m30s  FC 118 en 20s
+1m30s  FR 18 en 30s
+1m30s  SPO2 95 en 1m
+1m30s  PA 105/62 en 1m
+4m     tout auto en 2m

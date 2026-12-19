@@ -1,0 +1,6 @@
+@titre Usurpation : se faire passer pour un autre appareil
+@categorie securite
+@description L'appareil envoie des mesures sous un autre identifiant d'appareil que celui de son certificat.
+@attendu Mesure REFUSÉE (usurpationsRefusees sur /api/sante) : l'identifiant doit correspondre au certificat TLS.
+0     usurpe appareil APP-999
+2s    usurpe appareil APP-998

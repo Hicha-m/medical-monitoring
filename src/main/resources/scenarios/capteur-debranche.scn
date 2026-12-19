@@ -1,0 +1,6 @@
+@titre Oxymètre débranché
+@categorie panne
+@description Le capteur de saturation est débranché pendant 1 minute ; les autres paramètres continuent.
+@attendu Alerte technique SIGNAL_PERDU sur la SpO2 10 s après la dernière mesure, fermée au rebranchement.
+0     SPO2 coupe
+1m    SPO2 retabli

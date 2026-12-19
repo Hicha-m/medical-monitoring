@@ -1,0 +1,531 @@
+package com.medmon.simulateur.regie;
+
+import com.medmon.modele.TypeParametre;
+import com.medmon.reception.ContexteTls;
+import com.medmon.securite.Authentification;
+import com.medmon.simulateur.AppareilSimule;
+import com.medmon.simulateur.GenerateurPilote;
+import com.medmon.simulateur.scenario.LangageScenario;
+import com.medmon.simulateur.scenario.Scenario;
+import com.medmon.web.Json;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsParameters;
+import com.sun.net.httpserver.HttpsServer;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Panneau de régie de la simulation (HTTPS), servi par le simulateur et non par le poste de surveillance :
+ * il fabrique les constantes des patients simulés, il n'a donc rien à faire dans le programme de l'hôpital
+ * (aucune porte dérobée capable d'inventer des mesures dans le serveur). Voir docs/adr/0015-regie-simulation.md.
+ * <ul>
+ *   <li>Comptes <b>administrateurs</b> séparés des soignants (fichier {@code simulateur.regie.comptes}), même
+ *       mécanisme (PBKDF2, session, anti force brute), cookie de nom différent ;</li>
+ *   <li>écoute par défaut sur 127.0.0.1 seulement (le poste de la régie) ;</li>
+ *   <li>toute commande est un POST avec l'en-tête {@code X-Medmon-Action} et une origine vérifiée (CSRF) ;</li>
+ *   <li>chaque commande est tracée dans le {@link JournalRegie} avec l'identifiant de l'administrateur.</li>
+ * </ul>
+ * API :
+ * <pre>
+ * GET  /api/etat?journal=N     patients (valeurs envoyées, consignes, capteurs, réseau), scénarios en cours, journal après N
+ * GET  /api/scenarios          bibliothèque (titre, catégorie, description, attendu, durée, texte)
+ * POST /api/verifier           script=...  → étapes lues ou erreurs avec numéro de ligne
+ * POST /api/executer           script=... | scenario=id, cibles=tous|hasard:N|PAT-001,PAT-002
+ * POST /api/arreter            id=N | id=tout, normaliser=1
+ * POST /api/normaliser         cibles=..., transition=10s
+ * </pre>
+ */
+public final class ServeurRegie implements AutoCloseable {
+    private static final Logger LOG = Logger.getLogger(ServeurRegie.class.getName());
+    static final String COOKIE = "__Host-medmon_regie";
+    private static final String RACINE = "/regie/";
+    private static final int TAILLE_MAX_FORMULAIRE = 64 * 1024;
+    private static final java.util.Set<String> PUBLICS = java.util.Set.of("/connexion.html", "/regie.css", "/connexion.js", "/favicon.svg");
+    private static final Map<String, String> TYPES = Map.of(
+            "html", "text/html; charset=utf-8", "css", "text/css; charset=utf-8",
+            "js", "text/javascript; charset=utf-8", "svg", "image/svg+xml");
+
+    private final HttpsServer serveur;
+    private final ExecutorService executeur = Executors.newVirtualThreadPerTaskExecutor();
+    private final Map<String, AppareilSimule> patients = new LinkedHashMap<>();
+    private final MoteurScenarios moteur;
+    private final CatalogueScenarios catalogue;
+    private final JournalRegie journal;
+    private final Authentification authentification;
+
+    /**
+     * @param authentification comptes administrateurs ; null : régie ouverte sans connexion (tests seulement)
+     */
+    public ServeurRegie(InetSocketAddress adresse, SSLContext tls, List<AppareilSimule> appareils,
+                        CatalogueScenarios catalogue, JournalRegie journal, Authentification authentification) {
+        for (AppareilSimule a : appareils) patients.put(a.patientId(), a);
+        this.catalogue = Objects.requireNonNull(catalogue);
+        this.journal = Objects.requireNonNull(journal);
+        this.moteur = new MoteurScenarios(journal);
+        this.authentification = authentification;
+        try {
+            serveur = HttpsServer.create(adresse, 0);
+        } catch (IOException e) {
+            throw new IllegalStateException("impossible d'ouvrir la régie sur " + adresse, e);
+        }
+        serveur.setHttpsConfigurator(new HttpsConfigurator(tls) {
+            @Override
+            public void configure(HttpsParameters p) {
+                SSLParameters ssl = getSSLContext().getDefaultSSLParameters();
+                ssl.setProtocols(ContexteTls.PROTOCOLES);
+                p.setSSLParameters(ssl);
+            }
+        });
+        serveur.setExecutor(executeur);
+        serveur.createContext("/api/connexion", gerer(this::connexion, false));
+        serveur.createContext("/api/deconnexion", gerer(this::deconnexion, false));
+        serveur.createContext("/api/etat", gerer(this::etat, true));
+        serveur.createContext("/api/scenarios", gerer(this::scenarios, true));
+        serveur.createContext("/api/verifier", gerer(this::verifier, true));
+        serveur.createContext("/api/executer", gerer(this::executer, true));
+        serveur.createContext("/api/arreter", gerer(this::arreter, true));
+        serveur.createContext("/api/normaliser", gerer(this::normaliser, true));
+        serveur.createContext("/", gerer(this::statique, true));
+    }
+
+    public void demarrer() { serveur.start(); }
+
+    public int port() { return serveur.getAddress().getPort(); }
+
+    public MoteurScenarios moteur() { return moteur; }
+
+    // ------------------------------------------------------------------ lecture
+
+    private void etat(HttpExchange ex) throws IOException {
+        if (!lecture(ex)) return;
+        long apres = 0;
+        try {
+            apres = Long.parseLong(parametres(ex.getRequestURI().getRawQuery()).getOrDefault("journal", "0"));
+        } catch (NumberFormatException ignoree) { /* tout le journal */ }
+        StringBuilder sb = new StringBuilder("{\"maintenant\":").append(System.currentTimeMillis());
+        sb.append(",\"utilisateur\":").append(Json.texte(utilisateur(ex)));
+        sb.append(",\"patients\":[");
+        boolean premier = true;
+        for (AppareilSimule a : patients.values()) {
+            if (!premier) sb.append(',');
+            premier = false;
+            patientJson(sb, a);
+        }
+        sb.append("],\"executions\":[");
+        premier = true;
+        for (MoteurScenarios.Execution e : moteur.executions()) {
+            if (!premier) sb.append(',');
+            premier = false;
+            sb.append("{\"id\":").append(e.id())
+              .append(",\"scenario\":").append(Json.texte(e.scenario().id()))
+              .append(",\"titre\":").append(Json.texte(e.scenario().titre()))
+              .append(",\"qui\":").append(Json.texte(e.qui()))
+              .append(",\"cibles\":").append(Json.tableau(e.cibles().stream().map(AppareilSimule::patientId).toList(), Json::texte))
+              .append(",\"debut\":").append(e.debutMs())
+              .append(",\"fin\":").append(e.finMs() == 0 ? "null" : Long.toString(e.finMs()))
+              .append(",\"duree\":").append(e.scenario().dureeMs())
+              .append(",\"etapes\":").append(e.etapes())
+              .append(",\"faites\":").append(e.etapesFaites())
+              .append(",\"etat\":").append(Json.texte(e.etat().name())).append('}');
+        }
+        sb.append("],\"journal\":[");
+        premier = true;
+        for (JournalRegie.Entree e : journal.depuis(apres)) {
+            if (!premier) sb.append(',');
+            premier = false;
+            sb.append("{\"n\":").append(e.numero()).append(",\"t\":").append(e.instantMs())
+              .append(",\"qui\":").append(Json.texte(e.qui())).append(",\"cible\":").append(Json.texte(e.cible()))
+              .append(",\"texte\":").append(Json.texte(e.texte())).append('}');
+        }
+        repondreJson(ex, 200, sb.append("]}").toString());
+    }
+
+    private static void patientJson(StringBuilder sb, AppareilSimule a) {
+        long maintenant = System.currentTimeMillis();
+        sb.append("{\"patient\":").append(Json.texte(a.patientId()))
+          .append(",\"appareil\":").append(Json.texte(a.appareilId()))
+          .append(",\"chambre\":").append(Json.texte(a.chambre()))
+          .append(",\"connecte\":").append(a.connecte())
+          .append(",\"silencieux\":").append(a.silencieux())
+          .append(",\"reseauCoupe\":").append(a.reseauCoupeJusqua() > maintenant)
+          .append(",\"reseauJusqua\":").append(a.reseauCoupeJusqua() == Long.MAX_VALUE ? "\"indefini\""
+                  : a.reseauCoupeJusqua() > maintenant ? Long.toString(a.reseauCoupeJusqua()) : "null")
+          .append(",\"decalageHorlogeMs\":").append(a.decalageHorlogeMs())
+          .append(",\"derniereEmission\":").append(a.derniereEmissionMs())
+          .append(",\"parametres\":[");
+        var valeurs = a.dernieresValeurs();
+        var coupes = a.parametresCoupes();
+        boolean premier = true;
+        for (AppareilSimule.Voie v : a.voies()) {
+            TypeParametre t = v.generateur().type();
+            if (!premier) sb.append(',');
+            premier = false;
+            sb.append("{\"type\":").append(Json.texte(t.name()))
+              .append(",\"code\":").append(Json.texte(LangageScenario.code(t)))
+              .append(",\"periodeMs\":").append(v.periode().toMillis())
+              .append(",\"valeur\":").append(valeurs.containsKey(t) ? Json.nombre(Math.round(valeurs.get(t) * 10) / 10.0) : "null")
+              .append(",\"coupe\":").append(coupes.contains(t))
+              .append(",\"episode\":").append(Json.texte(v.generateur().etat().name()));
+            if (v.generateur() instanceof GenerateurPilote p) {
+                sb.append(",\"pilote\":").append(p.pilote())
+                  .append(",\"cible\":").append(Json.nombre(p.cible()));
+            }
+            sb.append('}');
+        }
+        sb.append("]}");
+    }
+
+    private void scenarios(HttpExchange ex) throws IOException {
+        if (!lecture(ex)) return;
+        repondreJson(ex, 200, Json.tableau(catalogue.tous(), s -> "{\"id\":" + Json.texte(s.id())
+                + ",\"titre\":" + Json.texte(s.titre())
+                + ",\"categorie\":" + Json.texte(s.categorie())
+                + ",\"description\":" + Json.texte(s.description())
+                + ",\"attendu\":" + Json.texte(s.attendu())
+                + ",\"duree\":" + s.dureeMs()
+                + ",\"texte\":" + Json.texte(s.texte()) + "}"));
+    }
+
+    // ------------------------------------------------------------------ commandes
+
+    /** POST /api/verifier : lit le script sans l'exécuter (aide de l'éditeur). */
+    private void verifier(HttpExchange ex) throws IOException {
+        Map<String, String> f = formulaireCommande(ex);
+        if (f == null) return;
+        try {
+            Scenario s = LangageScenario.lire("brouillon", f.getOrDefault("script", ""));
+            repondreJson(ex, 200, "{\"ok\":true,\"titre\":" + Json.texte(s.titre()) + ",\"duree\":" + s.dureeMs()
+                    + ",\"etapes\":" + Json.tableau(s.etapes(), e -> "{\"t\":" + e.instantMs() + ",\"ligne\":" + e.ligne()
+                    + ",\"action\":" + Json.texte(e.action().decrire()) + "}") + "}");
+        } catch (LangageScenario.ErreurScenario e) {
+            repondreJson(ex, 200, "{\"ok\":false,\"erreurs\":" + Json.tableau(e.erreurs(), Json::texte) + "}");
+        }
+    }
+
+    /** POST /api/executer : un scénario de la bibliothèque (scenario=id) ou un script (script=...), sur des patients. */
+    private void executer(HttpExchange ex) throws IOException {
+        Map<String, String> f = formulaireCommande(ex);
+        if (f == null) return;
+        List<AppareilSimule> cibles;
+        try {
+            cibles = cibles(f.getOrDefault("cibles", ""));
+        } catch (IllegalArgumentException e) {
+            repondreJson(ex, 400, Json.erreur(e.getMessage()));
+            return;
+        }
+        Scenario s;
+        String id = f.getOrDefault("scenario", "");
+        if (!id.isEmpty()) {
+            var trouve = catalogue.trouver(id);
+            if (trouve.isEmpty()) {
+                repondreJson(ex, 404, Json.erreur("scénario inconnu"));
+                return;
+            }
+            s = trouve.get();
+        } else {
+            try {
+                String nom = f.getOrDefault("nom", "commande").strip();
+                s = LangageScenario.lire(nom.isEmpty() || nom.length() > 80 ? "commande" : nom, f.getOrDefault("script", ""));
+            } catch (LangageScenario.ErreurScenario e) {
+                repondreJson(ex, 400, "{\"erreur\":\"script invalide\",\"erreurs\":" + Json.tableau(e.erreurs(), Json::texte) + "}");
+                return;
+            }
+        }
+        var execution = moteur.lancer(s, cibles, utilisateur(ex));
+        repondreJson(ex, 200, "{\"id\":" + execution.id() + ",\"titre\":" + Json.texte(s.titre())
+                + ",\"patients\":" + cibles.size() + "}");
+    }
+
+    private void arreter(HttpExchange ex) throws IOException {
+        Map<String, String> f = formulaireCommande(ex);
+        if (f == null) return;
+        boolean normaliser = "1".equals(f.get("normaliser"));
+        String id = f.getOrDefault("id", "");
+        String qui = utilisateur(ex);
+        if (id.equals("tout")) {
+            int n = moteur.arreterTout(qui);
+            if (normaliser) moteur.normaliser(new ArrayList<>(patients.values()), 10_000, qui);
+            repondreJson(ex, 200, "{\"arretes\":" + n + "}");
+            return;
+        }
+        try {
+            boolean ok = moteur.arreter(Long.parseLong(id), normaliser, 10_000, qui);
+            repondreJson(ex, ok ? 200 : 404, ok ? "{\"arretes\":1}" : Json.erreur("exécution inconnue"));
+        } catch (NumberFormatException e) {
+            repondreJson(ex, 400, Json.erreur("'id' : un nombre ou « tout »"));
+        }
+    }
+
+    private void normaliser(HttpExchange ex) throws IOException {
+        Map<String, String> f = formulaireCommande(ex);
+        if (f == null) return;
+        try {
+            List<AppareilSimule> c = cibles(f.getOrDefault("cibles", "tous"));
+            long t = LangageScenario.duree(f.getOrDefault("transition", "10s"));
+            moteur.normaliser(c, t, utilisateur(ex));
+            repondreJson(ex, 200, "{\"patients\":" + c.size() + "}");
+        } catch (IllegalArgumentException e) {
+            repondreJson(ex, 400, Json.erreur(e.getMessage()));
+        }
+    }
+
+    /** « tous », « hasard:N » (N patients tirés au sort) ou une liste d'identifiants séparés par des virgules. */
+    List<AppareilSimule> cibles(String texte) {
+        String t = texte.strip();
+        if (t.isEmpty()) throw new IllegalArgumentException("aucun patient choisi");
+        if (t.equals("tous")) return new ArrayList<>(patients.values());
+        if (t.startsWith("hasard:")) {
+            int n;
+            try {
+                n = Integer.parseInt(t.substring(7));
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException("hasard:N attend un nombre");
+            }
+            if (n < 1) throw new IllegalArgumentException("hasard:N avec N ≥ 1");
+            List<AppareilSimule> tous = new ArrayList<>(patients.values());
+            Collections.shuffle(tous);
+            return tous.subList(0, Math.min(n, tous.size()));
+        }
+        List<AppareilSimule> r = new ArrayList<>();
+        for (String id : t.split(",")) {
+            AppareilSimule a = patients.get(id.strip());
+            if (a == null) throw new IllegalArgumentException("patient inconnu : " + com.medmon.securite.PourJournal.nettoyer(id.strip()));
+            if (!r.contains(a)) r.add(a);
+        }
+        return r;
+    }
+
+    // ------------------------------------------------------------------ connexion des administrateurs
+
+    private void connexion(HttpExchange ex) throws IOException {
+        if (!ex.getRequestMethod().equals("POST")) {
+            repondreTexte(ex, 405, "méthode non autorisée");
+            return;
+        }
+        if (authentification == null) {
+            rediriger(ex, "/");
+            return;
+        }
+        if (!origineAutorisee(ex)) {
+            repondreTexte(ex, 403, "origine refusée");
+            return;
+        }
+        byte[] corps = ex.getRequestBody().readNBytes(4097);
+        if (corps.length > 4096) {
+            repondreTexte(ex, 413, "formulaire trop long");
+            return;
+        }
+        Map<String, String> f = parametres(new String(corps, StandardCharsets.UTF_8));
+        String qui = com.medmon.securite.PourJournal.nettoyer(f.get("identifiant"));
+        String ip = ex.getRemoteAddress().getAddress().getHostAddress();
+        switch (authentification.connecter(f.getOrDefault("identifiant", "").strip(), f.getOrDefault("motdepasse", "").toCharArray(), ip)) {
+            case Authentification.Resultat.Reussie(String jeton) -> {
+                ex.getResponseHeaders().add("Set-Cookie", COOKIE + "=" + jeton + "; Path=/; Max-Age="
+                        + authentification.dureeSession().toSeconds() + "; Secure; HttpOnly; SameSite=Strict");
+                journal.noter(qui, null, "connexion à la régie depuis " + ip);
+                rediriger(ex, "/");
+            }
+            case Authentification.Resultat.Refusee() -> {
+                journal.noter(qui, null, "connexion refusée depuis " + ip);
+                rediriger(ex, "/connexion.html?erreur=identifiants");
+            }
+            case Authentification.Resultat.Bloquee(var reste) -> rediriger(ex, "/connexion.html?erreur=bloque");
+        }
+    }
+
+    private void deconnexion(HttpExchange ex) throws IOException {
+        if (!ex.getRequestMethod().equals("POST")) {
+            repondreTexte(ex, 405, "méthode non autorisée");
+            return;
+        }
+        if (authentification != null) {
+            String jeton = jeton(ex);
+            authentification.session(jeton).ifPresent(qui -> journal.noter(qui, null, "déconnexion"));
+            authentification.deconnecter(jeton);
+        }
+        ex.getResponseHeaders().add("Set-Cookie", COOKIE + "=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict");
+        rediriger(ex, "/connexion.html");
+    }
+
+    private String utilisateur(HttpExchange ex) {
+        return authentification == null ? "régie" : authentification.session(jeton(ex)).orElse("inconnu");
+    }
+
+    private static String jeton(HttpExchange ex) {
+        for (String entete : ex.getRequestHeaders().getOrDefault("Cookie", List.of())) {
+            for (String morceau : entete.split(";")) {
+                String m = morceau.strip();
+                if (m.startsWith(COOKIE + "=")) return m.substring(COOKIE.length() + 1);
+            }
+        }
+        return null;
+    }
+
+    // ------------------------------------------------------------------ HTTP
+
+    private void statique(HttpExchange ex) throws IOException {
+        if (!lecture(ex)) return;
+        String chemin = ex.getRequestURI().getPath();
+        if (chemin.equals("/")) chemin = "/index.html";
+        String relatif = chemin.substring(1);
+        String ext = relatif.substring(relatif.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        String type = TYPES.get(ext);
+        if (!relatif.matches("[a-z0-9-]+\\.[a-z0-9]+") || type == null) {
+            repondreTexte(ex, 404, "introuvable");
+            return;
+        }
+        String ressource = relatif.equals("favicon.svg") ? "/web/favicon.svg" : RACINE + relatif;
+        byte[] contenu;
+        try (InputStream in = ServeurRegie.class.getResourceAsStream(ressource)) {
+            if (in == null) {
+                repondreTexte(ex, 404, "introuvable");
+                return;
+            }
+            contenu = in.readAllBytes();
+        }
+        ex.getResponseHeaders().set("Content-Type", type);
+        ex.getResponseHeaders().set("Cache-Control", "no-cache");
+        if (ext.equals("html")) {
+            ex.getResponseHeaders().set("Content-Security-Policy",
+                    "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
+        }
+        envoyer(ex, 200, contenu);
+    }
+
+    @FunctionalInterface
+    private interface Traitement {
+        void traiter(HttpExchange ex) throws IOException;
+    }
+
+    /** En-têtes de sécurité, contrôle de session (si {@code protege}), erreurs journalisées, échange toujours fermé. */
+    private HttpHandler gerer(Traitement t, boolean protege) {
+        return ex -> {
+            try (ex) {
+                var h = ex.getResponseHeaders();
+                h.set("X-Content-Type-Options", "nosniff");
+                h.set("Strict-Transport-Security", "max-age=31536000");
+                h.set("X-Frame-Options", "DENY");
+                h.set("Referrer-Policy", "same-origin");
+                h.set("Cross-Origin-Opener-Policy", "same-origin");
+                h.set("Cross-Origin-Resource-Policy", "same-origin");
+                if (protege && authentification != null && !PUBLICS.contains(ex.getRequestURI().getPath())
+                        && authentification.session(jeton(ex)).isEmpty()) {
+                    String chemin = ex.getRequestURI().getPath();
+                    if (chemin.equals("/") || chemin.endsWith(".html")) rediriger(ex, "/connexion.html");
+                    else repondreJson(ex, 401, Json.erreur("connexion requise"));
+                    return;
+                }
+                t.traiter(ex);
+            } catch (IOException e) {
+                LOG.log(Level.FINE, "échange interrompu : " + ex.getRequestURI(), e);
+            } catch (RuntimeException e) {
+                LOG.log(Level.WARNING, "erreur sur " + ex.getRequestURI(), e);
+                try {
+                    repondreJson(ex, 500, Json.erreur("erreur interne"));
+                } catch (IOException | RuntimeException ignoree) { /* déjà répondu */ }
+            }
+        };
+    }
+
+    /** Formulaire d'une commande : POST, origine du même site, en-tête X-Medmon-Action ; null si refusé (déjà répondu). */
+    private Map<String, String> formulaireCommande(HttpExchange ex) throws IOException {
+        if (!ex.getRequestMethod().equals("POST")) {
+            ex.getResponseHeaders().set("Allow", "POST");
+            repondreTexte(ex, 405, "méthode non autorisée");
+            return null;
+        }
+        if (!origineAutorisee(ex) || ex.getRequestHeaders().getFirst("X-Medmon-Action") == null) {
+            repondreJson(ex, 403, Json.erreur("requête refusée"));
+            return null;
+        }
+        byte[] corps = ex.getRequestBody().readNBytes(TAILLE_MAX_FORMULAIRE + 1);
+        if (corps.length > TAILLE_MAX_FORMULAIRE) {
+            repondreJson(ex, 413, Json.erreur("script trop long"));
+            return null;
+        }
+        return parametres(new String(corps, StandardCharsets.UTF_8));
+    }
+
+    private static boolean origineAutorisee(HttpExchange ex) {
+        String origine = ex.getRequestHeaders().getFirst("Origin");
+        String hote = ex.getRequestHeaders().getFirst("Host");
+        if (origine == null || origine.equals("null")) return origine == null;
+        return hote != null && origine.equals("https://" + hote);
+    }
+
+    private static boolean lecture(HttpExchange ex) throws IOException {
+        String m = ex.getRequestMethod();
+        if (m.equals("GET") || m.equals("HEAD")) return true;
+        ex.getResponseHeaders().set("Allow", "GET, HEAD");
+        repondreTexte(ex, 405, "méthode non autorisée");
+        return false;
+    }
+
+    private static void rediriger(HttpExchange ex, String destination) throws IOException {
+        ex.getResponseHeaders().set("Location", destination);
+        envoyer(ex, 303, new byte[0]);
+    }
+
+    private static void repondreJson(HttpExchange ex, int statut, String json) throws IOException {
+        ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        envoyer(ex, statut, json.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void repondreTexte(HttpExchange ex, int statut, String texte) throws IOException {
+        ex.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+        envoyer(ex, statut, texte.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void envoyer(HttpExchange ex, int statut, byte[] corps) throws IOException {
+        if (ex.getRequestMethod().equals("HEAD")) {
+            ex.sendResponseHeaders(statut, -1);
+            return;
+        }
+        ex.sendResponseHeaders(statut, corps.length == 0 ? -1 : corps.length);
+        try (OutputStream out = ex.getResponseBody()) {
+            out.write(corps);
+        }
+    }
+
+    static Map<String, String> parametres(String requete) {
+        Map<String, String> p = new HashMap<>();
+        if (requete == null || requete.isEmpty()) return p;
+        for (String paire : requete.split("&")) {
+            int i = paire.indexOf('=');
+            try {
+                p.putIfAbsent(URLDecoder.decode(i < 0 ? paire : paire.substring(0, i), StandardCharsets.UTF_8),
+                        URLDecoder.decode(i < 0 ? "" : paire.substring(i + 1), StandardCharsets.UTF_8));
+            } catch (IllegalArgumentException ignoree) { /* encodage invalide : ignoré */ }
+        }
+        return p;
+    }
+
+    @Override
+    public void close() {
+        moteur.close();
+        serveur.stop(0);
+        executeur.shutdownNow();
+    }
+}
