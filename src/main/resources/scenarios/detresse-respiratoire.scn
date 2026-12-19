@@ -1,0 +1,8 @@
+@titre Détresse respiratoire (embolie pulmonaire)
+@categorie urgence
+@description Début brutal : la saturation chute en une minute, la respiration et le cœur s'accélèrent.
+@attendu SpO2 CRITIQUE (sous 92 %) 3 s après le passage, FR CRITIQUE (au-delà de 24), FC en avertissement.
+0     SPO2 86 en 1m
+0     FR 32 en 1m
+0     FC 122 en 1m
+1m    PA 102/66 en 30s

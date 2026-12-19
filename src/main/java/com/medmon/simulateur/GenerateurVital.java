@@ -40,7 +40,7 @@ public final class GenerateurVital implements GenerateurParametre {
 
     private final Profil profil;
     private final Random aleatoire;
-    private final double probabiliteAnomalie;
+    private volatile double probabiliteAnomalie;
     private final double base;
     private double valeur;
     private EtatPatient etat = EtatPatient.NORMAL;
@@ -60,6 +60,12 @@ public final class GenerateurVital implements GenerateurParametre {
     }
 
     @Override public TypeParametre type() { return profil.type(); }
+
+    @Override
+    public void definirProbabiliteAnomalie(double p) {
+        if (p < 0 || p > 1) throw new IllegalArgumentException("probabilité hors de [0, 1] : " + p);
+        probabiliteAnomalie = p;
+    }
 
     @Override public EtatPatient etat() { return etat; }
 

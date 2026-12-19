@@ -1,0 +1,6 @@
+@titre Bloc auriculo-ventriculaire complet
+@categorie urgence
+@description Le cœur ralentit à 34 bpm en 20 s, la tension baisse.
+@attendu FC CRITIQUE basse (sous 40) 3 s après le passage ; PAS en avertissement puis critique.
+0     FC 34 en 20s
+0     PA 88/50 en 1m

@@ -1,0 +1,8 @@
+@titre Horloge de l'appareil déréglée
+@categorie panne
+@description L'horloge de l'appareil avance de 2 minutes pendant 30 s, puis retarde d'1 minute pendant 30 s.
+@attendu Mesures REFUSÉES (horodatage hors de -30 s / +5 s) ; SIGNAL_PERDU au bout de 10 s ; tout revient
+@attendu quand l'horloge est remise à l'heure.
+0     horloge +2m
+30s   horloge -1m
+1m    horloge 0

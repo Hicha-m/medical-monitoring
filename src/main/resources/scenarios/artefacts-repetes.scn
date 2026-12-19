@@ -1,0 +1,24 @@
+@titre Artefacts répétés pendant 2 minutes
+@categorie fausse-alerte
+@description Pics brefs sur tous les paramètres rapides, de plus en plus rapprochés.
+@attendu AUCUNE alerte.
+0      FC 140
+2s     FC auto
+10s    SPO2 80
+12s    SPO2 auto
+20s    FR 30
+22s    FR auto
+30s    FC 35
+32s    FC auto
+38s    SPO2 85
+40s    SPO2 auto
+45s    FC 160
+47s    FC auto
+52s    FR 6
+54s    FR auto
+1m     FC 0
+1m2s   FC auto
+1m10s  SPO2 70
+1m12s  SPO2 auto
+1m30s  FC 120 en 1s
+1m36s  FC auto en 2s

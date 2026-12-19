@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Régie de la simulation · MedMon</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="regie.css">
+</head>
+<body>
+<header class="barre">
+  <div class="marque">
+    <span class="logo" aria-hidden="true">◎</span>
+    <div>
+      <h1>Régie de la simulation</h1>
+      <p class="sous-titre">Contrôle des patients et appareils simulés · n'affecte que la simulation</p>
+    </div>
+  </div>
+  <div class="etat-global" id="etat-global" aria-live="polite">…</div>
+  <div class="actions-globales">
+    <button type="button" class="bouton" id="tout-normal" title="Tous les patients reviennent à la normale en 10 s, capteurs et réseau rétablis">Tout normaliser</button>
+    <button type="button" class="bouton danger" id="tout-arreter" title="Arrête tous les scénarios en cours (les valeurs restent où elles sont)">Arrêter les scénarios</button>
+    <span class="utilisateur" id="utilisateur"></span>
+    <form method="post" action="/api/deconnexion"><button type="submit" class="bouton discret">Déconnexion</button></form>
+  </div>
+</header>
+
+<main class="grille">
+  <!-- ======================================================= patients -->
+  <section class="colonne patients" aria-labelledby="titre-patients">
+    <div class="entete-colonne">
+      <h2 id="titre-patients">Patients simulés</h2>
+      <div class="selection-outils">
+        <button type="button" class="lien" id="sel-tous">Tous</button>
+        <button type="button" class="lien" id="sel-aucun">Aucun</button>
+      </div>
+    </div>
+    <p class="aide">Cochez pour cibler plusieurs patients ; cliquez une carte pour la piloter.</p>
+    <div id="liste-patients" class="liste-patients"></div>
+  </section>
+
+  <!-- ======================================================= contrôle -->
+  <section class="colonne centre" aria-label="Contrôle">
+    <div class="cible" id="cible" aria-live="polite"></div>
+    <nav class="onglets" role="tablist">
+      <button type="button" role="tab" class="onglet actif" data-onglet="patient" aria-selected="true">Contrôle direct</button>
+      <button type="button" role="tab" class="onglet" data-onglet="scenarios" aria-selected="false">Scénarios</button>
+      <button type="button" role="tab" class="onglet" data-onglet="editeur" aria-selected="false">Éditeur</button>
+    </nav>
+
+    <!-- contrôle direct -->
+    <div class="panneau" id="onglet-patient" role="tabpanel">
+      <h3 class="titre-section">Constantes</h3>
+      <p class="aide">Une consigne amène la valeur vers la cible avec une rampe douce, puis la maintient. « Auto » rend la main au simulateur.</p>
+      <div id="parametres" class="parametres"></div>
+
+      <h3 class="titre-section">Appareil et réseau</h3>
+      <div class="boutons-groupe">
+        <button type="button" class="bouton" data-script="silence" title="Reste connecté mais n'envoie plus rien">Figer l'appareil</button>
+        <button type="button" class="bouton" data-script="reprise">Reprise des envois</button>
+        <button type="button" class="bouton" data-script="reseau coupe 5s">Micro-coupure 5 s</button>
+        <button type="button" class="bouton" data-script="reseau coupe 45s">Coupure 45 s</button>
+        <button type="button" class="bouton" data-script="reseau coupe">Débrancher</button>
+        <button type="button" class="bouton" data-script="reseau retabli">Rétablir le réseau</button>
+        <button type="button" class="bouton" data-script="tout coupe">Tous capteurs débranchés</button>
+        <button type="button" class="bouton" data-script="tout retabli">Rebrancher les capteurs</button>
+      </div>
+
+      <h3 class="titre-section">Pannes et attaques</h3>
+      <div class="boutons-groupe">
+        <button type="button" class="bouton" data-script="ligne invalide">Trame corrompue</button>
+        <button type="button" class="bouton" data-script="FC brut 400">Valeur impossible (FC 400)</button>
+        <button type="button" class="bouton" data-script="rafale 300">Inondation (300 mesures)</button>
+        <button type="button" class="bouton" data-script="horloge +2m">Horloge +2 min</button>
+        <button type="button" class="bouton" data-script="horloge 0">Remettre l'horloge</button>
+        <button type="button" class="bouton" data-script="usurpe patient PAT-999">Usurper un patient</button>
+        <button type="button" class="bouton" data-script="usurpe appareil APP-999">Usurper un appareil</button>
+      </div>
+
+      <h3 class="titre-section">Épisodes aléatoires</h3>
+      <div class="ligne-reglage">
+        <label for="anomalies">Probabilité par mesure</label>
+        <select id="anomalies">
+          <option value="0">0 · patient stable</option>
+          <option value="0.002">0,002 · rare</option>
+          <option value="0.005" selected>0,005 · par défaut</option>
+          <option value="0.01">0,01 · fréquent</option>
+          <option value="0.05">0,05 · très instable</option>
+        </select>
+        <button type="button" class="bouton" id="appliquer-anomalies">Appliquer</button>
+        <button type="button" class="bouton" data-script="normal en 10s">Retour à la normale</button>
+      </div>
+    </div>
+
+    <!-- scénarios -->
+    <div class="panneau" id="onglet-scenarios" role="tabpanel" hidden>
+      <div class="filtres" id="filtres"></div>
+      <div id="liste-scenarios" class="liste-scenarios"></div>
+    </div>
+
+    <!-- éditeur -->
+    <div class="panneau" id="onglet-editeur" role="tabpanel" hidden>
+      <div class="editeur">
+        <div class="editeur-gauche">
+          <div class="ligne-reglage">
+            <label for="nom-scenario">Nom</label>
+            <input id="nom-scenario" maxlength="80" placeholder="Mon scénario">
+          </div>
+          <textarea id="script" spellcheck="false" aria-label="Script du scénario" placeholder="@titre Mon scénario&#10;0    FC 150 en 20s&#10;20s  SPO2 85 en 30s&#10;2m   tout auto en 1m"></textarea>
+          <div class="boutons-groupe">
+            <button type="button" class="bouton" id="verifier">Vérifier</button>
+            <button type="button" class="bouton principal" id="lancer-script">Lancer sur la cible</button>
+            <button type="button" class="bouton" id="enregistrer">Enregistrer</button>
+            <button type="button" class="bouton" id="exporter">Exporter .scn</button>
+            <label class="bouton" for="importer">Importer .scn</label>
+            <input type="file" id="importer" accept=".scn,.txt" hidden>
+          </div>
+          <div id="resultat-verif" class="resultat-verif" aria-live="polite"></div>
+          <h3 class="titre-section">Mes scénarios (enregistrés dans ce navigateur)</h3>
+          <ul id="mes-scenarios" class="mes-scenarios"></ul>
+        </div>
+        <aside class="aide-syntaxe">
+          <h3>Syntaxe</h3>
+          <p>Une action par ligne, précédée de l'instant : <code>0</code>, <code>20s</code>, <code>1m30s</code>, ou <code>+5s</code> après la ligne précédente.</p>
+          <dl>
+            <dt>FC 140 en 30s</dt><dd>consigne avec rampe (FC, SPO2, PAS, PAD, FR, TEMP)</dd>
+            <dt>FC +20 · FC -15</dt><dd>consigne relative</dd>
+            <dt>PA 80/45 en 1m</dt><dd>systolique et diastolique</dd>
+            <dt>FC auto en 10s</dt><dd>rend la main au simulateur</dd>
+            <dt>tout auto en 1m</dt><dd>tous les paramètres</dd>
+            <dt>FC episode haut</dt><dd>épisode aléatoire (haut | bas)</dd>
+            <dt>SPO2 coupe · retabli</dt><dd>capteur débranché, rebranché</dd>
+            <dt>FC brut 400</dt><dd>une mesure brute (même impossible)</dd>
+            <dt>silence · reprise</dt><dd>appareil figé</dd>
+            <dt>reseau coupe 20s</dt><dd>coupure (sans durée : jusqu'à <code>reseau retabli</code>)</dd>
+            <dt>ligne invalide · rafale 300</dt><dd>trame corrompue, inondation</dd>
+            <dt>horloge +2m · horloge 0</dt><dd>horloge déréglée</dd>
+            <dt>usurpe patient PAT-002</dt><dd>aussi : usurpe appareil APP-999</dd>
+            <dt>anomalies 0.01</dt><dd>épisodes aléatoires (0 : stable)</dd>
+            <dt>normal en 10s</dt><dd>tout revient à la normale</dd>
+            <dt>note texte</dt><dd>repère dans le journal</dd>
+            <dt>@titre · @attendu</dt><dd>en-tête : titre, catégorie, description, résultat attendu</dd>
+          </dl>
+        </aside>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================================================= suivi -->
+  <section class="colonne suivi" aria-label="Suivi">
+    <h2>Scénarios en cours</h2>
+    <div id="executions" class="executions"></div>
+    <h2>Journal de la régie</h2>
+    <ol id="journal" class="journal" reversed></ol>
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" hidden></div>
+<script src="regie.js"></script>
+</body>
+</html>

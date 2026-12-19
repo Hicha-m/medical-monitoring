@@ -1,0 +1,15 @@
+@titre Arrêt cardiaque (décès)
+@categorie urgence
+@description Fibrillation ventriculaire puis asystolie : la FC s'emballe puis tombe à 0, la saturation chute
+@description puis l'oxymètre ne capte plus, la respiration s'arrête, la tension s'effondre. Aucune réanimation.
+@attendu FC CRITIQUE haute ~3 s après le passage de 150 bpm, puis FC CRITIQUE basse (asystolie) ; FR et SpO2
+@attendu CRITIQUES ; PAS et PAD CRITIQUES basses à la mesure suivante du brassard (≤ 30 s) ; perte de signal SpO2.
+0     note début de la fibrillation ventriculaire
+0     FC 190 en 8s
+0     SPO2 88 en 20s
+8s    FC 0 en 4s
+8s    FR 0 en 10s
+8s    PA 45/20 en 10s
+10s   SPO2 70 en 15s
+25s   SPO2 coupe
+25s   note asystolie et apnée : décès sans réanimation

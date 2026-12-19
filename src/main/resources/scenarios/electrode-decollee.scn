@@ -1,0 +1,8 @@
+@titre Électrode décollée (fausse asystolie)
+@categorie fausse-alerte
+@description Une électrode se décolle : la FC tombe à 0 pendant 2 secondes, deux fois.
+@attendu AUCUNE alerte : moins que le délai de confirmation critique (3 s).
+0     FC 0
+2s    FC auto
+40s   FC 0
+42s   FC auto

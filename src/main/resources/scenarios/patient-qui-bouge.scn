@@ -1,0 +1,14 @@
+@titre Patient qui bouge (pics passagers)
+@categorie fausse-alerte
+@description Le patient se lève, tousse, se retourne : FC à 130 et saturation à 93 % pendant quelques secondes.
+@attendu AUCUNE alerte : chaque pic dure moins que le délai de confirmation (10 s) et reste sous les seuils critiques.
+0     FC 132 en 1s
+0     SPO2 93 en 2s
+6s    FC auto en 2s
+6s    SPO2 auto en 2s
+30s   FC 128 en 1s
+36s   FC auto en 2s
+1m    FC 125 en 1s
+1m    SPO2 93.5 en 1s
+1m6s  FC auto en 2s
+1m6s  SPO2 auto en 2s

@@ -1,0 +1,7 @@
+@titre Tachycardie brutale puis cardioversion
+@categorie urgence
+@description Tachycardie supraventriculaire à 185 bpm en 5 secondes, arrêtée par une cardioversion après 1 minute.
+@attendu FC CRITIQUE ~3 s après le passage de 150 bpm ; fermeture ~5 s après le retour sous 97 bpm.
+0     FC 185 en 5s
+1m    note cardioversion
+1m    FC auto en 15s

@@ -1,0 +1,6 @@
+@titre Usurpation : écrire dans le dossier d'un autre patient
+@categorie securite
+@description L'appareil envoie une FC de 180 bpm au nom d'un autre patient.
+@attendu Mesure REFUSÉE (incoherencesPatient sur /api/sante) : l'appareil est attaché à son patient. Aucune alerte.
+0     usurpe patient PAT-999
+2s    usurpe patient PAT-998
