@@ -28,6 +28,9 @@ public final class SqliteFabrique extends FabriqueJdbc {
         public String scriptSchema() { return "/sql/sqlite/schema.sql"; }
 
         @Override
+        public String debutMinute(String colonne) { return "((" + colonne + " / 60000000) * 60000000)"; }
+
+        @Override
         public void ecrireInstant(PreparedStatement ps, int index, Instant instant) throws SQLException {
             if (instant == null) ps.setNull(index, Types.BIGINT);
             else ps.setLong(index, Math.addExact(Math.multiplyExact(instant.getEpochSecond(), 1_000_000L),

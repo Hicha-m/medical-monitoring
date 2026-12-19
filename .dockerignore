@@ -1,0 +1,8 @@
+target
+certs
+config/comptes.properties
+e2e/node_modules
+.git
+.claude
+*.db
+.env

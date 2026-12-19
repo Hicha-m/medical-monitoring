@@ -54,9 +54,17 @@ public final class Simulateur {
         for (AppareilSimule a : appareils) {
             threads.add(Thread.ofVirtual().name(a.appareilId()).start(a));
         }
-        com.medmon.simulateur.regie.ServeurRegie regie = demarrerRegie(config, appareils);
+        com.medmon.simulateur.regie.ServeurRegie regie;
+        try {
+            regie = demarrerRegie(config, appareils);
+        } catch (RuntimeException e) {
+            // La régie est un outil : les appareils simulés tournent même si elle ne peut pas démarrer.
+            JOURNAL.warning(() -> "régie de la simulation non démarrée : " + e.getMessage());
+            regie = null;
+        }
+        var regieLancee = regie;
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            if (regie != null) regie.close();
+            if (regieLancee != null) regieLancee.close();
             appareils.forEach(AppareilSimule::arreter);
         }));
         for (Thread t : threads) t.join();

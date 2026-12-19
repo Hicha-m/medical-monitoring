@@ -29,6 +29,9 @@ public final class PostgresFabrique extends FabriqueJdbc {
         public String scriptSchema() { return "/sql/postgres/schema.sql"; }
 
         @Override
+        public String debutMinute(String colonne) { return "date_trunc('minute', " + colonne + ")"; }
+
+        @Override
         public void ecrireInstant(PreparedStatement ps, int index, Instant instant) throws SQLException {
             if (instant == null) ps.setNull(index, Types.TIMESTAMP_WITH_TIMEZONE);
             else ps.setObject(index, OffsetDateTime.ofInstant(instant, ZoneOffset.UTC));

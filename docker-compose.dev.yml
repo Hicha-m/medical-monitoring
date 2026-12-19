@@ -1,0 +1,16 @@
+# Développement : seulement PostgreSQL, joignable depuis la machine (localhost:5432, medmon / medmon).
+# docker compose -f docker-compose.dev.yml up -d
+# Pour un déploiement complet (poste, base, simulateur), voir docker-compose.yml et docs/deploiement.md.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: medmon
+      POSTGRES_USER: medmon
+      POSTGRES_PASSWORD: medmon
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata-dev:/var/lib/postgresql/data
+volumes:
+  pgdata-dev:
