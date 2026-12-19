@@ -128,6 +128,12 @@ final class JdbcSejourRepository implements SejourRepository {
     }
 
     @Override
+    public List<Sejour> termines(int max) {
+        return lire("lire les séjours terminés", LIRE + "WHERE s.sortie IS NOT NULL ORDER BY s.sortie DESC LIMIT "
+                + Math.max(1, Math.min(max, 1000)), null);
+    }
+
+    @Override
     public Optional<Sejour> parId(String sejourId) {
         return lire("lire un séjour", LIRE + "WHERE s.id = ?", sejourId).stream().findFirst();
     }

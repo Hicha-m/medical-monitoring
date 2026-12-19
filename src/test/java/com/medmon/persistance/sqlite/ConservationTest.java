@@ -116,7 +116,7 @@ class ConservationTest {
         Conservation.Bilan bilan = c.executerUnTour();
 
         assertEquals(60, bilan.agregatsCrees());
-        assertEquals(2 * 20 * 60, bilan.mesuresSupprimees(), "purgées en plusieurs lots de 250");
+        assertEquals(2 * 20, bilan.mesuresSupprimees(), "20 blocs d'une minute par patient");
         assertEquals(10 * 60, mesures.historique("PAT-1", FREQUENCE_CARDIAQUE, T0, T0.plus(Duration.ofHours(2))).size());
         assertEquals(30, mesures.tendance("PAT-1", FREQUENCE_CARDIAQUE, T0, T0.plus(Duration.ofHours(2))).size(),
                 "les résumés des minutes purgées restent");
@@ -143,7 +143,7 @@ class ConservationTest {
         Conservation.Bilan bilan = conservation(mesures, Duration.ofHours(1), Duration.ofDays(1), 3,
                 T0.plus(Duration.ofDays(2))).executerUnTour();
         assertEquals(10, bilan.agregatsSupprimes());
-        assertEquals(600, bilan.mesuresSupprimees());
+        assertEquals(10, bilan.mesuresSupprimees(), "10 blocs d'une minute");
         assertTrue(mesures.tendance("PAT-1", FREQUENCE_CARDIAQUE, T0, T0.plus(Duration.ofDays(3))).isEmpty());
     }
 
@@ -160,9 +160,9 @@ class ConservationTest {
 
     @Test
     void auDelaDuBudgetDesBrutesLesPlusAnciennesPartentEtLeurResumeReste() {
-        remplir("PAT-1", 60);   // 3600 mesures × 55 octets ≈ 193 ko
+        remplir("PAT-1", 60);   // 120 blocs d'une minute × 141 octets ≈ 17 ko
         remplir("PAT-2", 60);
-        long limite = 100 * 1024;
+        long limite = 10 * 1024;
         Conservation c = avecBudgets(mesures, limite, 0, T0.plus(Duration.ofMinutes(63)));
 
         Conservation.Bilan bilan = c.executerUnTour();

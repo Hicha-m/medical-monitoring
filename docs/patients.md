@@ -100,3 +100,4 @@ Depuis la régie (port 8444) : « Faire sortir » (avec le motif choisi) et « A
 | Texte piégé dans un nom (balise, caractère de contrôle, `;`, `|`) | ligne refusée en entier | `CodecAdmissionTest` |
 | Base de données en panne pendant une admission ou une sortie | le patient est surveillé quand même avec ses seuils ; le prochain recensement réécrit la base | `RegistreSejoursTest.baseEnPanne…` |
 | Disque qui se remplit | budgets de place : résumés puis suppression des plus anciennes (ADR 0016) | `ConservationTest` |
+| Patient parti | détail gardé 48 h puis supprimé ; bilan du séjour, alertes et mesures autour de chaque alerte gardés à vie (ADR 0018) | `LongTermeTest` |

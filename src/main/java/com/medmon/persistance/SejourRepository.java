@@ -24,4 +24,7 @@ public interface SejourRepository {
     List<Sejour> enCours();
 
     Optional<Sejour> parId(String sejourId);
+
+    /** Séjours terminés, les plus récentes sorties d'abord. */
+    default List<Sejour> termines(int max) { return List.of(); }
 }

@@ -5,8 +5,11 @@ package com.medmon.persistance;
  * plus une donnée vieillit, moins elle est précise, et moins elle prend de place.
  */
 public enum NiveauDetail {
-    /** Chaque mesure reçue (table {@code mesure}). */
-    BRUTES("mesure", "horodatage"),
+    /**
+     * Chaque mesure reçue, rangée par blocs d'une minute (table {@code mesure_bloc}, ADR 0018). Les mesures des deux
+     * ou trois dernières minutes attendent dans la table {@code mesure} avant d'être rangées.
+     */
+    BRUTES("mesure_bloc", "debut"),
     /** Min, max, moyenne et nombre par patient, paramètre et minute (table {@code mesure_minute}). */
     MINUTE("mesure_minute", "minute"),
     /** Même résumé par heure (table {@code mesure_heure}) : 60 fois moins de lignes que par minute. */

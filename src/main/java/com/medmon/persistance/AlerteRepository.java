@@ -20,4 +20,12 @@ public interface AlerteRepository {
     default List<Alerte> recentes(java.time.Instant depuis) {
         return actives();
     }
+
+    /** Alertes d'un patient commencées entre deux instants (bilan d'un séjour), dans l'ordre. */
+    default List<Alerte> duPatient(String patientId, java.time.Instant depuis, java.time.Instant jusqua) {
+        return List.of();
+    }
+
+    /** Une alerte par son numéro. */
+    default java.util.Optional<Alerte> parId(long id) { return java.util.Optional.empty(); }
 }

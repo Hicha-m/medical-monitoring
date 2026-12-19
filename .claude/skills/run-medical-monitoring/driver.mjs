@@ -4,7 +4,8 @@
  *
  *   node .claude/skills/run-medical-monitoring/driver.mjs <commande> [args]
  *
- *   up [nbAppareils]         compile si besoin, lance l'application + le simulateur en arrière-plan
+ *   up [nbAppareils] [clé=valeur...]  compile si besoin, lance l'application + le simulateur en arrière-plan
+ *                            (clés du simulateur, ex. simulateur.sejours.acceleration=720 : un jour en 2 min)
  *   down                     arrête ce que `up` a lancé
  *   status                   processus vivants + /api/sante (si la branche l'a)
  *   reset                    vide les tables mesure et alerte (à faire après un changement de branche)
@@ -159,7 +160,8 @@ switch (cmd) {
     creerCompte();
     lancer('app', 'com.medmon.app.Application');
     await attendre(async () => (await fetch(URL)).ok, 'tableau de bord sur :8443 (voir target/run/app.log)');
-    fs.writeFileSync(path.join(RUN, 'simulateur.properties'), `simulateur.nombreAppareils=${nb}\n`);
+    fs.writeFileSync(path.join(RUN, 'simulateur.properties'),
+      [`simulateur.nombreAppareils=${nb}`, ...args.slice(1).filter((a) => a.includes('='))].join('\n') + '\n');
     fs.rmSync(path.join(RUN, 'sim.log'), { force: true });
     lancer('sim', 'com.medmon.simulateur.Simulateur', [path.join(RUN, 'simulateur.properties')]);
     // Les lits vides (moniteur en veille) ne se connectent pas : on attend les lits occupés.

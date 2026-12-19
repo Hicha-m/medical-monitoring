@@ -432,3 +432,45 @@ button.tuile[aria-pressed="true"] { border-color: var(--texte-3); box-shadow: in
 .identite .note { display: block; color: var(--vital); font-size: 11.5px; margin-top: 1px; }
 .identite .allergie dd { color: var(--haute); font-weight: 600; }
 @media (max-width: 640px) { .identite { grid-template-columns: 1fr; } }
+
+/* ---------- Long terme : revoir une alerte, bilans de séjour (ADR 0018) ---------- */
+.bouton-lien {
+  background: none;
+  border: 1px solid var(--filet-fort);
+  border-radius: var(--rayon-petit);
+  color: var(--info);
+  font: inherit;
+  font-size: 0.85em;
+  padding: 2px 10px;
+  cursor: pointer;
+}
+.bouton-lien:hover, .bouton-lien:focus-visible { background: var(--panneau-2); }
+.lien-retour { background: none; border: 0; color: var(--info); font: inherit; padding: 0 0 6px; cursor: pointer; }
+.issue-deces { color: var(--haute); }
+.bilan .identite { margin: 6px 20px 18px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.bilan > p, .bilan > h3, .bilan > ul, .bilan > .bilan-graphes { margin-left: 20px; margin-right: 20px; }
+.bilan > ul { margin-bottom: 20px; }
+.bilan-sous-titre { margin: 22px 0 8px; font-size: 0.95rem; color: var(--texte-2); font-weight: 600; }
+.bilan-graphes { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
+.bilan-graphe { margin: 0; background: var(--panneau-2); border: 1px solid var(--filet); border-radius: var(--rayon); padding: 12px 14px 6px; }
+.bilan-graphe figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; font-weight: 600; margin-bottom: 6px; }
+.bilan-chiffres { font-weight: 400; color: var(--texte-2); font-family: var(--police-chiffres); font-size: 0.8em; }
+.graphe { width: 100%; height: auto; display: block; }
+.graphe-zone { fill: var(--vital-fond); }
+.graphe-axe { fill: var(--texte-3); font-size: 11px; font-family: var(--police-chiffres); }
+.graphe-vide { fill: var(--texte-3); font-size: 13px; }
+.graphe-repere { stroke: var(--haute); stroke-width: 1.5; stroke-dasharray: 4 3; }
+#bilan-alertes li, .detail-liste li { gap: 10px; }
+#bilan-alertes li { display: flex; justify-content: space-between; align-items: center; }
+.revoir {
+  width: min(1100px, 94vw);
+  max-height: 90vh;
+  background: var(--panneau);
+  color: var(--texte);
+  border: 1px solid var(--filet-fort);
+  border-radius: var(--rayon);
+  padding: 18px 22px 22px;
+}
+.revoir::backdrop { background: rgba(0, 0, 0, 0.6); }
+.col-statut { white-space: nowrap; }
+.col-statut .bouton-lien { margin-left: 10px; }

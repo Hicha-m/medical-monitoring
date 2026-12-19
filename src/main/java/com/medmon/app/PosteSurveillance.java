@@ -43,6 +43,8 @@ public final class PosteSurveillance implements AutoCloseable {
     private final Instant demarrage = Instant.now();
     /** Résumé par minute puis purge des mesures anciennes (null si conservation.active=false). */
     private final com.medmon.persistance.Conservation conservation;
+    /** Bilan de chaque séjour terminé (ADR 0018). */
+    private final com.medmon.persistance.BilansSejours bilans;
     private final ScheduledExecutorService tacheConservation = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().name("conservation").daemon(true).factory());
 
@@ -98,12 +100,15 @@ public final class PosteSurveillance implements AutoCloseable {
         pipeline.definirSignalAttendu(registre::signalAttendu);
         reception.accepterAdmissions(registre, listeTexte(config.texte("reception.sourcesAdmission", "SIH")));
         web.definirSejours(registre::json);
+        web.definirDepotSejours(repositories.sejours());
         if (tlsMutuel) reception.exigerCertificatClient(config.booleen("reception.verifierIdentiteAppareil", true));
         if (config.texte("web.connexion").equals("obligatoire")) web.exigerConnexion(authentification(config));
         web.definirProxysDeConfiance(listeTexte(config.texte("web.proxysDeConfiance", "")));
         web.definirEtatSante(this::etatJson);
         web.definirTraces(repositories.traces());
         web.definirDernieres(pipeline::dernieresMesures);
+        bilans = new com.medmon.persistance.BilansSejours(repositories.mesures(), repositories.sejours(),
+                java.time.Clock.systemUTC());
         conservation = config.booleen("conservation.active", true)
                 ? new com.medmon.persistance.Conservation(repositories.mesures(), config.reglesConservation(),
                         java.time.Clock.systemUTC())
@@ -149,6 +154,7 @@ public final class PosteSurveillance implements AutoCloseable {
             tacheConservation.scheduleWithFixedDelay(() -> {
                 try {
                     conservation.executerUnTour();
+                    bilans.executerUnTour();
                 } catch (RuntimeException e) {
                     System.getLogger(PosteSurveillance.class.getName())
                             .log(System.Logger.Level.ERROR, "conservation des mesures : tour en échec", e);
@@ -208,6 +214,9 @@ public final class PosteSurveillance implements AutoCloseable {
             champ(sb, "agregatsHeureCrees", conservation.totalAgregatsHeure());
             champ(sb, "agregatsHeurePurges", conservation.totalAgregatsHeureSupprimes());
             champ(sb, "echecsConservation", conservation.echecs());
+            champ(sb, "contextesAlertesGardes", conservation.totalContextes());
+            champ(sb, "blocsPatientsPartisSupprimes", conservation.totalPartisSupprimes());
+            champ(sb, "bilansSejourCalcules", bilans.calcules());
             var volumes = conservation.derniersVolumes();
             if (volumes != null) {
                 // Place estimée (lignes × octets mesurés) face aux budgets ; taille réelle des fichiers à part.

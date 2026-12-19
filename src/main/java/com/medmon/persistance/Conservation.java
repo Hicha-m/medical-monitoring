@@ -17,6 +17,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *   <li><b>Budget des mesures brutes</b> ({@code limiteBrutes}, 1 Go par défaut) : au-delà, les plus anciennes
  *       mesures brutes sont supprimées (leur résumé par minute reste). Elles le sont aussi au-delà de {@code brutes}
  *       (âge maximal).</li>
+ *   <li><b>Long terme</b> (ADR 0018) : les mesures autour de chaque alerte sont copiées à part ; le détail d'un
+ *       patient parti depuis plus de {@code apresSortie} (48 h) est supprimé ; les bilans de séjour sont faits par
+ *       {@link BilansSejours}. Tout cela est gardé à vie.</li>
  *   <li><b>Budget total</b> ({@code limiteTotale}, 2 Go par défaut, brutes comprises) : au-delà, les résumés par
  *       minute les plus anciens sont supprimés (leur résumé par heure reste) ; si cela ne suffit pas, les résumés
  *       par heure les plus anciens sont supprimés à leur tour : c'est la seule perte définitive.</li>
@@ -34,23 +37,35 @@ public final class Conservation {
     /** Taille d'une plage d'agrégation : une requête courte plutôt qu'une énorme au premier démarrage. */
     static final Duration PAS = Duration.ofMinutes(10);
     static final Duration PAS_HEURES = Duration.ofHours(6);
+    /** Mesures gardées autour du début de chaque alerte (ADR 0018). */
+    public static final Duration AUTOUR_ALERTE = Duration.ofMinutes(5);
+    /** Le détail des patients partis est cherché une fois par heure (parcourt les blocs anciens). */
+    static final Duration INTERVALLE_PARTIS = Duration.ofHours(1);
     /** Un budget dépassé est ramené à cette fraction de sa limite. */
     static final double CIBLE = 0.9;
 
     /**
-     * @param brutes       âge maximal des mesures brutes (au moins {@link #MARGE})
+     * @param brutes       âge maximal des mesures brutes (au moins {@link #MARGE}) ; {@link Duration#ZERO} = sans
+     *                     limite d'âge (ADR 0018 : le détail suit le séjour, voir {@code apresSortie})
      * @param agregats     âge maximal des résumés par minute ; {@link Duration#ZERO} = limité seulement par la taille
      * @param lot          nombre maximal de lignes supprimées par requête
      * @param limiteBrutes place maximale des mesures brutes, en octets (0 = pas de limite de taille)
      * @param limiteTotale place maximale de toutes les mesures (brutes et résumés), en octets (0 = pas de limite)
+     * @param apresSortie  détail gardé après la sortie du patient ; {@link Duration#ZERO} = pas de suppression
+     *                     liée au séjour
      */
-    public record Regles(Duration brutes, Duration agregats, int lot, long limiteBrutes, long limiteTotale) {
+    public record Regles(Duration brutes, Duration agregats, int lot, long limiteBrutes, long limiteTotale,
+                         Duration apresSortie) {
         public Regles {
+            Objects.requireNonNull(apresSortie, "apresSortie");
+            if (apresSortie.isNegative()) throw new IllegalArgumentException("apresSortie doit être ≥ 0");
             Objects.requireNonNull(brutes, "brutes");
             Objects.requireNonNull(agregats, "agregats");
-            if (brutes.compareTo(MARGE) < 0) throw new IllegalArgumentException("brutes doit être ≥ " + MARGE);
+            if (brutes.isNegative() || (!brutes.isZero() && brutes.compareTo(MARGE) < 0)) {
+                throw new IllegalArgumentException("brutes doit être 0 (sans limite d'âge) ou ≥ " + MARGE);
+            }
             if (agregats.isNegative()) throw new IllegalArgumentException("agregats doit être ≥ 0");
-            if (!agregats.isZero() && agregats.compareTo(brutes) < 0) {
+            if (!agregats.isZero() && !brutes.isZero() && agregats.compareTo(brutes) < 0) {
                 throw new IllegalArgumentException("agregats doit être ≥ brutes (ou 0 pour sans limite)");
             }
             if (lot < 1) throw new IllegalArgumentException("lot doit être ≥ 1");
@@ -59,6 +74,11 @@ public final class Conservation {
                 throw new IllegalArgumentException("la limite totale (" + Octets.lisible(limiteTotale)
                         + ") doit être ≥ la limite des mesures brutes (" + Octets.lisible(limiteBrutes) + ")");
             }
+        }
+
+        /** Détail gardé sans limite après la sortie (seuls l'âge et les budgets comptent). */
+        public Regles(Duration brutes, Duration agregats, int lot, long limiteBrutes, long limiteTotale) {
+            this(brutes, agregats, lot, limiteBrutes, limiteTotale, Duration.ZERO);
         }
 
         /** Sans limite de taille (comportement de l'ADR 0014). */
@@ -100,6 +120,9 @@ public final class Conservation {
     private final AtomicLong totalAgregatsSupprimes = new AtomicLong();
     private final AtomicLong totalAgregatsHeureSupprimes = new AtomicLong();
     private final AtomicLong echecs = new AtomicLong();
+    private final AtomicLong totalContextes = new AtomicLong();
+    private final AtomicLong totalPartisSupprimes = new AtomicLong();
+    private Instant dernierePurgePartis;
     private volatile Bilan dernierBilan;
     private volatile Volumes derniersVolumes;
 
@@ -134,9 +157,34 @@ public final class Conservation {
                 curseurHeure = borne;
             }
 
+            // 1 bis) Contexte des alertes : les blocs autour de chaque alerte sont copiés à part (gardés à vie), dès que
+            // les 5 minutes qui suivent son début sont rangées en blocs.
+            Instant alertesAvant = curseur.minus(AUTOUR_ALERTE).minus(Duration.ofMinutes(1));
+            int n;
+            do {
+                n = mesures.capturerContextes(alertesAvant, AUTOUR_ALERTE);
+                totalContextes.addAndGet(n);
+            } while (n >= 50);
+
             // 2) Mesures brutes : âge maximal, puis budget. Jamais au-delà de ce qui est déjà résumé.
-            long supprimees = purger(NiveauDetail.BRUTES, min(maintenant.minus(regles.brutes()), curseur));
+            long supprimees = regles.brutes().isZero() ? 0
+                    : purger(NiveauDetail.BRUTES, min(maintenant.minus(regles.brutes()), curseur));
             supprimees += reduire(NiveauDetail.BRUTES, regles.limiteBrutes(), curseur, maintenant);
+
+            // 2 bis) Détail des patients partis depuis plus de apresSortie (ou jamais admis) : supprimé, une fois par heure.
+            if (!regles.apresSortie().isZero()
+                    && (dernierePurgePartis == null || !maintenant.isBefore(dernierePurgePartis.plus(INTERVALLE_PARTIS)))) {
+                Instant limite = min(maintenant.minus(regles.apresSortie()), curseur);
+                long partis = 0;
+                int p;
+                do {
+                    p = mesures.purgerPartis(Instant.EPOCH, limite, maintenant.minus(regles.apresSortie()), regles.lot());
+                    partis += p;
+                } while (p >= regles.lot());
+                totalPartisSupprimes.addAndGet(partis);
+                supprimees += partis;
+                dernierePurgePartis = maintenant;
+            }
 
             // 3) Résumés par minute : âge maximal (s'il y en a un), jamais au-delà de ce qui est résumé par heure.
             long agregatsSupprimes = regles.agregats().isZero() ? 0
@@ -246,6 +294,10 @@ public final class Conservation {
     public long totalAgregatsSupprimes() { return totalAgregatsSupprimes.get(); }
     public long totalAgregatsHeureSupprimes() { return totalAgregatsHeureSupprimes.get(); }
     public long echecs() { return echecs.get(); }
+    /** Alertes dont les mesures autour ont été gardées. */
+    public long totalContextes() { return totalContextes.get(); }
+    /** Blocs de mesures supprimés parce que le patient est parti depuis plus de apresSortie. */
+    public long totalPartisSupprimes() { return totalPartisSupprimes.get(); }
     /** Bilan du dernier tour réussi, ou null. */
     public Bilan dernierBilan() { return dernierBilan; }
     /** Place estimée au dernier tour réussi, ou null. */

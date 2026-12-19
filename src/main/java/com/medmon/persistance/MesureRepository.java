@@ -82,4 +82,32 @@ public interface MesureRepository {
     default List<AgregatMinute> tendanceHoraire(String patientId, TypeParametre type, Instant depuis, Instant jusqua) {
         return List.of();
     }
+
+    // --- Long terme (ADR 0018) --------------------------------------------------------------------------------
+
+    /**
+     * Supprime au plus {@code lotMax} blocs de mesures de [depuis, avant[ dont le patient n'est plus là : séjour
+     * terminé avant {@code partiAvant}, ou jamais admis. Les patients présents gardent tout leur détail.
+     */
+    default int purgerPartis(Instant depuis, Instant avant, Instant partiAvant, int lotMax) { return 0; }
+
+    /**
+     * Copie, pour les alertes commencées avant {@code alertesAvant} et pas encore traitées (50 au plus), les blocs de
+     * mesures de tous les paramètres du patient de {@code autour} avant à {@code autour} après leur début.
+     *
+     * @return nombre d'alertes traitées
+     */
+    default int capturerContextes(Instant alertesAvant, java.time.Duration autour) { return 0; }
+
+    /** Mesures gardées autour d'une alerte (tous paramètres), triées ; vide si non capturées. */
+    default List<Mesure> contexte(long alerteId) { return List.of(); }
+
+    /** Séjours terminés avant {@code sortisAvant} qui n'ont pas encore de bilan. */
+    default List<String> sejoursSansBilan(Instant sortisAvant, int max) { return List.of(); }
+
+    /** Enregistre le bilan d'un séjour (liste vide : séjour sans mesure). Rejouer ne change rien. */
+    default void enregistrerBilan(String sejourId, List<com.medmon.modele.BilanParametre> bilan) { }
+
+    /** Bilan d'un séjour terminé, ou vide s'il n'est pas (encore) calculé. */
+    default List<com.medmon.modele.BilanParametre> bilan(String sejourId) { return List.of(); }
 }

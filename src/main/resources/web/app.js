@@ -65,9 +65,12 @@
   const sejours = new Map();
   /** Seuil d'un paramètre pour un patient : le sien (pathologie), sinon celui par défaut. */
   /** « DUPONT J. (IPP) » pour les listes ; l'IPP seul si le patient est sorti ou inconnu. */
+  /** Noms déjà vus : un patient sorti garde son nom dans le journal des alertes. */
+  const nomsConnus = new Map();
   const nomCourt = (patientId) => {
     const s = sejours.get(patientId);
-    return s ? `${s.nom.toLocaleUpperCase('fr-FR')} ${s.prenom.charAt(0)}. (${patientId})` : `IPP ${patientId}`;
+    if (s) nomsConnus.set(patientId, `${s.nom.toLocaleUpperCase('fr-FR')} ${s.prenom.charAt(0)}. (${patientId})`);
+    return nomsConnus.get(patientId) || `IPP ${patientId}`;
   };
   const seuilDe = (patientId, type) => sejours.get(patientId)?.seuils?.[type] || seuils[type];
   const debit = { seaux: new Array(NB_SEAUX_DEBIT).fill(0), seauCourant: Math.floor(Date.now() / SEAU_DEBIT_MS) };
@@ -80,6 +83,7 @@
   const fmtHeureCourte = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
   const fmtJour = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
   const fmtDateHeure = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const instantMs = (v) => (typeof v === 'number' ? v : Date.parse(v));
   const fmtDate = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   // Formateurs créés une fois : toLocaleString à chaque appel coûte cher à des milliers de mesures/s.
   const formatsNombre = [0, 1, 2].map((d) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }));
@@ -767,6 +771,15 @@
           s.className = `statut ${a.fin == null ? 'active' : 'terminee'}`;
           s.textContent = a.fin == null ? (acquittees.has(a.id) ? `En cours · ${texteAcquittement(a.id)}` : 'En cours') : `Terminée à ${fmtHeure.format(a.fin)}`;
           td.appendChild(s);
+          if (a.id != null) {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.className = 'bouton-lien';
+            b.textContent = 'Revoir';
+            b.title = 'Mesures de 5 min avant à 5 min après le début';
+            b.addEventListener('click', (e) => { e.stopPropagation(); revoirAlerte(a.id); });
+            td.appendChild(b);
+          }
         } else td.textContent = texte;
         tr.appendChild(td);
       }
@@ -1093,13 +1106,195 @@
     bloc.hidden = false;
   }
 
+  // ------------------------------------------------------------------ long terme : revoir une alerte, bilans (ADR 0018)
+  const SVG = 'http://www.w3.org/2000/svg';
+  const svgEl = (nom, attrs = {}) => {
+    const e = document.createElementNS(SVG, nom);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    return e;
+  };
+
+  /**
+   * Petit graphique SVG : bande min–max (bilan) et/ou courbe, plage normale en fond, repère vertical (début d'une
+   * alerte). Les valeurs absentes (null) coupent la courbe : un trou reste un trou.
+   */
+  function graphe({ type, debut, fin, ligne = [], bande = [], seuil = null, repere = null }) {
+    const L = 600, H = 150, G = 38, D = 8, Hh = 10, B = 22;
+    const svg = svgEl('svg', { viewBox: `0 0 ${L} ${H}`, class: 'graphe', role: 'img' });
+    const valeurs = [...ligne.filter((p) => p[1] != null).map((p) => p[1]), ...bande.flatMap((p) => [p[1], p[2]]).filter((v) => v != null)];
+    if (seuil) { if (seuil.min != null) valeurs.push(seuil.min); if (seuil.max != null) valeurs.push(seuil.max); }
+    if (!valeurs.length) {
+      const t = svgEl('text', { x: L / 2, y: H / 2, class: 'graphe-vide', 'text-anchor': 'middle' });
+      t.textContent = 'Aucune mesure';
+      svg.appendChild(t);
+      return svg;
+    }
+    let vmin = Math.min(...valeurs), vmax = Math.max(...valeurs);
+    const marge = Math.max((vmax - vmin) * 0.08, 1);
+    vmin -= marge; vmax += marge;
+    const x = (t) => G + ((t - debut) / Math.max(1, fin - debut)) * (L - G - D);
+    const y = (v) => Hh + (1 - (v - vmin) / (vmax - vmin)) * (H - Hh - B);
+    if (seuil && seuil.min != null && seuil.max != null) {
+      svg.appendChild(svgEl('rect', { x: G, y: y(Math.min(seuil.max, vmax)), width: L - G - D,
+        height: Math.max(0, y(Math.max(seuil.min, vmin)) - y(Math.min(seuil.max, vmax))), class: 'graphe-zone' }));
+    }
+    for (const v of [vmin + marge, vmax - marge]) {
+      const t = svgEl('text', { x: G - 6, y: y(v) + 4, class: 'graphe-axe', 'text-anchor': 'end' });
+      t.textContent = nombre(v, infoType(type).dec);
+      svg.appendChild(t);
+    }
+    for (const [t, ancre] of [[debut, 'start'], [fin, 'end']]) {
+      const e = svgEl('text', { x: x(t), y: H - 6, class: 'graphe-axe', 'text-anchor': ancre });
+      e.textContent = fin - debut > 36 * 3600e3 ? fmtDateHeure.format(t) : fmtHeureCourte.format(t);
+      svg.appendChild(e);
+    }
+    const couleur = couleurType(type);
+    // Bande min–max : un polygone par suite de points présents.
+    let suite = [];
+    const fermer = () => {
+      if (suite.length) {
+        const haut = suite.map((p) => `${x(p[0]).toFixed(1)},${y(p[2]).toFixed(1)}`);
+        const bas = suite.slice().reverse().map((p) => `${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`);
+        svg.appendChild(svgEl('polygon', { points: [...haut, ...bas].join(' '), fill: couleur, 'fill-opacity': '0.22' }));
+      }
+      suite = [];
+    };
+    for (const p of bande) { if (p[1] == null) fermer(); else suite.push(p); }
+    fermer();
+    let d = '';
+    let leve = true;
+    for (const [t, v] of ligne) {
+      if (v == null) { leve = true; continue; }
+      d += `${leve ? 'M' : 'L'}${x(t).toFixed(1)},${y(v).toFixed(1)}`;
+      leve = false;
+    }
+    if (d) svg.appendChild(svgEl('path', { d, fill: 'none', stroke: couleur, 'stroke-width': '1.6' }));
+    if (repere != null) {
+      svg.appendChild(svgEl('line', { x1: x(repere), x2: x(repere), y1: Hh, y2: H - B, class: 'graphe-repere' }));
+    }
+    return svg;
+  }
+
+  function blocGraphe(titre, detailTexte, svg) {
+    const f = document.createElement('figure');
+    f.className = 'bilan-graphe';
+    const c = document.createElement('figcaption');
+    const t = document.createElement('span'); t.textContent = titre;
+    const n = document.createElement('span'); n.className = 'bilan-chiffres'; n.textContent = detailTexte;
+    c.append(t, n);
+    f.append(c, svg);
+    return f;
+  }
+
+  async function revoirAlerte(id) {
+    const r = await lireJson(`/api/alertes/contexte?id=${encodeURIComponent(id)}`);
+    if (!r) return;
+    const a = r.alerte;
+    const debutAlerte = instantMs(a.debut);
+    $('revoir-surtitre').textContent = `Chambre ${a.chambre} · ${nomCourt(a.patientId)}`;
+    $('revoir-titre').textContent = `${a.libelle} · ${libelleNiveau(a)} · ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`;
+    $('revoir-note').textContent = `Début ${fmtDateHeure.format(debutAlerte)} · mesures de 5 min avant à 5 min après`
+      + (r.garde ? ' (gardées avec l’alerte)' : ' (encore dans le détail récent)');
+    const parType = new Map();
+    for (const m of r.mesures) {
+      if (!parType.has(m.type)) parType.set(m.type, []);
+      parType.get(m.type).push([instantMs(m.horodatage), m.valeur]);
+    }
+    const types = [...parType.keys()].sort((x, y) => infoType(x).ordre - infoType(y).ordre);
+    const debut = debutAlerte - 5 * 60e3, fin = debutAlerte + 5 * 60e3;
+    $('revoir-graphes').replaceChildren(...(types.length ? types.map((t) => {
+      const pts = parType.get(t);
+      const vals = pts.map((p) => p[1]);
+      return blocGraphe(libelleType(t), `min ${valeurAffichee(Math.min(...vals), t)} · max ${valeurAffichee(Math.max(...vals), t)}`,
+        graphe({ type: t, debut, fin, ligne: pts, seuil: seuilDe(a.patientId, t), repere: debutAlerte }));
+    }) : [Object.assign(document.createElement('p'), { className: 'vide', textContent: 'Aucune mesure autour de cette alerte (appareil muet ou débranché).' })]));
+    $('revoir').showModal();
+  }
+
+  function libelleType(t) {
+    return { FREQUENCE_CARDIAQUE: 'Fréquence cardiaque', SATURATION_OXYGENE: 'Saturation en oxygène',
+      PRESSION_SYSTOLIQUE: 'Pression artérielle systolique', PRESSION_DIASTOLIQUE: 'Pression artérielle diastolique',
+      FREQUENCE_RESPIRATOIRE: 'Fréquence respiratoire', TEMPERATURE: 'Température' }[t] || t;
+  }
+
+  async function chargerDossiers() {
+    $('bilan').hidden = true;
+    $('dossiers-liste').hidden = false;
+    const liste = (await lireJson('/api/sejours/termines?nombre=100')) || [];
+    $('dossiers-vide').hidden = liste.length > 0;
+    $('dossiers-corps').replaceChildren(...liste.map((s) => {
+      const tr = document.createElement('tr');
+      tr.tabIndex = 0;
+      const sortie = instantMs(s.sortie), admission = instantMs(s.admission);
+      for (const [texte, classe] of [[fmtDateHeure.format(sortie), 'heure'], [s.chambre, ''],
+        [`${s.nom} ${s.prenom} · ${s.age} ans`, ''], [s.pathologieLibelle || s.motif, ''],
+        [duree(sortie - admission), 'num'], [s.motifSortieLibelle || '—', s.motifSortie === 'DECES' ? 'issue-deces' : '']]) {
+        const td = document.createElement('td');
+        if (classe) td.className = classe;
+        td.textContent = texte;
+        tr.appendChild(td);
+      }
+      tr.addEventListener('click', () => ouvrirBilan(s.sejour));
+      tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') ouvrirBilan(s.sejour); });
+      return tr;
+    }));
+  }
+
+  async function ouvrirBilan(id) {
+    const r = await lireJson(`/api/sejours/bilan?sejour=${encodeURIComponent(id)}`);
+    if (!r) return;
+    const s = r.sejour;
+    $('dossiers-liste').hidden = true;
+    $('bilan').hidden = false;
+    const admission = instantMs(s.admission), sortie = instantMs(s.sortie);
+    $('bilan-titre').textContent = `${s.nom} ${s.prenom}`;
+    $('bilan-sous-titre').textContent = `${s.age} ans · ${s.sexe === 'F' ? 'femme' : 'homme'} · chambre ${s.chambre} · `
+      + `${fmtDateHeure.format(admission)} → ${fmtDateHeure.format(sortie)} (${duree(sortie - admission)}) · ${s.motifSortieLibelle}`;
+    const dl = $('bilan-identite');
+    dl.replaceChildren();
+    for (const [k, v] of [['Motif', s.motif], ['Pathologie', s.pathologieLibelle], ['Médecin', s.medecin],
+      ['Entrée', s.modeEntree], ['Allergies', s.allergies], ['Antécédents', s.antecedents], ['IPP', s.patientId]]) {
+      const dt = document.createElement('dt'); dt.textContent = k;
+      const dd = document.createElement('dd'); dd.textContent = v || '—';
+      const div = document.createElement('div'); div.append(dt, dd); dl.append(div);
+    }
+    $('bilan-attente').hidden = r.parametres.length > 0;
+    const params = r.parametres.slice().sort((x, y) => infoType(x.type).ordre - infoType(y.type).ordre);
+    $('bilan-graphes').replaceChildren(...params.map((p) => {
+      const t0 = instantMs(p.debut), pas = p.pasSecondes * 1000;
+      const bande = p.points.map((v, i) => [t0 + i * pas + pas / 2, v && v[0], v && v[1]]);
+      const ligne = p.points.map((v, i) => [t0 + i * pas + pas / 2, v && v[2]]);
+      const seuil = s.seuils && s.seuils[p.type];
+      const pasTexte = pas >= 3600e3 ? `${pas / 3600e3} h` : `${pas / 60e3} min`;
+      return blocGraphe(libelleType(p.type),
+        `moy. ${valeurAffichee(p.moyenne, p.type)} · min ${valeurAffichee(p.min, p.type)} · max ${valeurAffichee(p.max, p.type)} ${p.unite} · un point toutes les ${pasTexte}`,
+        graphe({ type: p.type, debut: admission, fin: sortie, ligne, bande, seuil }));
+    }));
+    const ul = $('bilan-alertes');
+    ul.replaceChildren(...(r.alertes.length ? r.alertes.map((a) => {
+      const li = document.createElement('li');
+      const t = document.createElement('span');
+      t.textContent = `${fmtDateHeure.format(instantMs(a.debut))} · ${a.libelle} · ${libelleNiveau(a)} · ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`
+        + (a.fin ? ` · ${duree(instantMs(a.fin) - instantMs(a.debut))}` : '');
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'bouton-lien'; b.textContent = 'Revoir';
+      b.addEventListener('click', () => revoirAlerte(a.id));
+      li.append(t, b);
+      return li;
+    }) : [Object.assign(document.createElement('li'), { textContent: 'Aucune alerte pendant le séjour.' })]));
+  }
+
   // ------------------------------------------------------------------ navigation
+  const TITRES_VUES = { ensemble: "Vue d'ensemble", journal: 'Journal des alertes', dossiers: 'Patients sortis' };
+
   function changerVue(nouvelle) {
-    vue = nouvelle === 'journal' ? 'journal' : 'ensemble';
+    vue = TITRES_VUES[nouvelle] ? nouvelle : 'ensemble';
     $('vue-ensemble').hidden = vue !== 'ensemble';
     $('vue-journal').hidden = vue !== 'journal';
+    $('vue-dossiers').hidden = vue !== 'dossiers';
     $('filtres').hidden = vue !== 'ensemble';
-    $('titre-vue').textContent = vue === 'journal' ? 'Journal des alertes' : "Vue d'ensemble";
+    $('titre-vue').textContent = TITRES_VUES[vue];
+    if (vue === 'dossiers') chargerDossiers();
     for (const a of document.querySelectorAll('.menu a')) {
       if (a.dataset.vue === vue) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     }
@@ -1220,6 +1415,9 @@
     });
   }
   $('detail-fermer').addEventListener('click', fermerDetail);
+  $('revoir-fermer').addEventListener('click', () => $('revoir').close());
+  $('revoir').addEventListener('click', (e) => { if (e.target === $('revoir')) $('revoir').close(); });
+  $('bilan-retour').addEventListener('click', chargerDossiers);
   $('voile').addEventListener('click', fermerDetail);
   $('detail-acquitter').addEventListener('click', acquitterDetail);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fermerDetail(); });
