@@ -50,6 +50,7 @@ public final class Simulateur {
         JOURNAL.info(() -> "Simulateur : " + nombre + " appareils vers " + hote + ":" + port + ", paramètres "
                 + periodes.entrySet().stream().map(e -> e.getKey().name() + " toutes les " + e.getValue().toMillis() + " ms")
                         .collect(java.util.stream.Collectors.joining(", ")));
+        HopitalSimule hopital = demarrerHopital(config, appareils, periodes, contextes, hote, port, reconnexion, probabilite);
         List<Thread> threads = new ArrayList<>();
         for (AppareilSimule a : appareils) {
             threads.add(Thread.ofVirtual().name(a.appareilId()).start(a));
@@ -57,6 +58,7 @@ public final class Simulateur {
         com.medmon.simulateur.regie.ServeurRegie regie;
         try {
             regie = demarrerRegie(config, appareils);
+            if (regie != null && hopital != null) regie.relierHopital(hopital);
         } catch (RuntimeException e) {
             // La régie est un outil : les appareils simulés tournent même si elle ne peut pas démarrer.
             JOURNAL.warning(() -> "régie de la simulation non démarrée : " + e.getMessage());
@@ -65,9 +67,40 @@ public final class Simulateur {
         var regieLancee = regie;
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             if (regieLancee != null) regieLancee.close();
+            if (hopital != null) hopital.close();
             appareils.forEach(AppareilSimule::arreter);
         }));
         for (Thread t : threads) t.join();
+    }
+
+    /**
+     * Hôpital simulé (simulateur.sejours=actifs, ADR 0017) : les lits reçoivent des patients générés, qui sortent en
+     * fin de traitement ; le SIH prévient le poste par sa propre liaison TLS (certificat SIH). Avec
+     * simulateur.sejours=desactives, comportement d'avant : un patient fixe PAT-xxx par appareil (bancs de charge).
+     */
+    static HopitalSimule demarrerHopital(Configuration config, List<AppareilSimule> appareils,
+                                         java.util.Map<TypeParametre, Duration> periodes,
+                                         java.util.function.Function<String, SSLContext> contextes, String hote, int port,
+                                         Duration reconnexion, double probabilite) {
+        if (!config.choix("simulateur.sejours", "actifs", "desactives").equals("actifs")) return null;
+        var reglages = new HopitalSimule.Reglages(
+                config.texte("simulateur.unite", "USC"),
+                Long.parseLong(config.texte("simulateur.graine", "2027").strip()),
+                config.decimal("simulateur.sejours.acceleration", 0.001, 1_000_000),
+                config.decimal("simulateur.sejours.tauxOccupation", 0, 1),
+                Duration.ofMinutes(config.entier("simulateur.sejours.menageMinMinutes", 60, 0, 10_000)),
+                Duration.ofMinutes(config.entier("simulateur.sejours.menageMaxMinutes", 180, 0, 10_000)),
+                config.decimal("simulateur.pannesParLitEtParJour", 0, 10_000),
+                probabilite);
+        HopitalSimule hopital = new HopitalSimule(reglages, appareils, periodes, java.time.Clock.systemUTC());
+        LiaisonSih liaison = new LiaisonSih(contextes.apply("SIH").getSocketFactory(), hote, port, reconnexion,
+                hopital::etatPourReconnexion);
+        hopital.relierSih(liaison::envoyer);
+        Thread.ofVirtual().name("liaison-sih").start(liaison);
+        hopital.demarrer();
+        JOURNAL.info(() -> String.format("Hôpital simulé : unité %s, %d lits dont %d occupés, durées de séjour accélérées x%s",
+                reglages.unite(), appareils.size(), hopital.litsOccupes(), reglages.acceleration()));
+        return hopital;
     }
 
     /**

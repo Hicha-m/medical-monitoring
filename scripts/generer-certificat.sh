@@ -6,6 +6,7 @@
 #   certs/serveur.p12         certificat du poste de surveillance (CN=localhost), signé par l'autorité
 #   certs/appareils/APP-1xx.p12  un certificat par appareil simulé (CN = identifiant de l'appareil)
 #   certs/appareils/commun.p12   un certificat partagé (CN=SIMULATEUR) pour les bancs à 1000 appareils
+#   certs/appareils/SIH.p12      le système d'information de l'hôpital simulé (admissions et sorties)
 #
 # Usage : scripts/generer-certificat.sh [nombre d'appareils, 6 par défaut]
 # Mot de passe des fichiers : variable MEDMON_TLS_MOTDEPASSE (changeit par défaut, développement seulement).
@@ -44,6 +45,8 @@ for i in $(seq 1 "$NB"); do
   signer "$J/appareils/APP-$((100 + i)).p12" "APP-$((100 + i))" -ext EKU=clientAuth
 done
 signer "$J/appareils/commun.p12" SIMULATEUR -ext EKU=clientAuth
+# Le système d'information de l'hôpital simulé (admissions, sorties) : CN=SIH, seul autorisé à déclarer un séjour.
+signer "$J/appareils/SIH.p12" SIH -ext EKU=clientAuth
 
 rm -rf "$J/tmp"
-echo "Certificats créés dans $J/ : autorité, serveur et $NB appareils (+ commun.p12)."
+echo "Certificats créés dans $J/ : autorité, serveur, $NB appareils, SIH (+ commun.p12)."

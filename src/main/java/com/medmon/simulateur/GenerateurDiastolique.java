@@ -36,6 +36,7 @@ public final class GenerateurDiastolique implements GenerateurParametre {
     @Override
     public double suivante() {
         double pas = systolique.getAsDouble();
+        if (Double.isNaN(pas)) pas = 120;   // diastolique tirée avant la toute première systolique
         double v = pas * rapport + (aleatoire.nextDouble() * 4 - 2);
         return Math.max(25, Math.min(pas - 20, v));
     }

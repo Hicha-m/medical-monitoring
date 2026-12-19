@@ -21,6 +21,7 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
     private final JdbcMesureRepository mesures;
     private final JdbcAlerteRepository alertes;
     private final JdbcTraceRepository traces;
+    private final JdbcSejourRepository sejours;
 
     protected FabriqueJdbc(PoolConnexions pool, Dialecte dialecte) {
         this.pool = pool;
@@ -28,6 +29,7 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
         this.mesures = new JdbcMesureRepository(pool, dialecte);
         this.alertes = new JdbcAlerteRepository(pool, dialecte);
         this.traces = new JdbcTraceRepository(pool, dialecte);
+        this.sejours = new JdbcSejourRepository(pool, dialecte);
     }
 
     /** Exécute le script de schéma, instruction par instruction (idempotent : CREATE ... IF NOT EXISTS). */
@@ -35,6 +37,7 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
     public void initialiserSchema() {
         String script = lireScript(dialecte.scriptSchema());
         pool.avecConnexion("initialiser le schéma", c -> {
+            migrerFormatCompact(c);
             try (Statement st = c.createStatement()) {
                 for (String instruction : instructions(script)) {
                     try {
@@ -47,8 +50,45 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
                     }
                 }
             }
+            // Libellés des codes de paramètres (table de référence pour lire la base à la main).
+            try (java.sql.PreparedStatement ps = c.prepareStatement(
+                    "INSERT INTO type_parametre (code, nom, unite) VALUES (?, ?, ?) ON CONFLICT (code) DO NOTHING")) {
+                for (com.medmon.modele.TypeParametre t : com.medmon.modele.TypeParametre.values()) {
+                    ps.setShort(1, t.code());
+                    ps.setString(2, t.name());
+                    ps.setString(3, t.unite());
+                    ps.addBatch();
+                }
+                ps.executeBatch();
+            }
             return null;
         });
+    }
+
+    /**
+     * Bases créées avant le format compact (ADR 0016) : les tables {@code mesure} et {@code mesure_minute} avaient une
+     * colonne {@code chambre}. Elles sont renommées en {@code *_v1} (rien n'est supprimé) et le script recrée les
+     * nouvelles. Les anciennes se suppriment à la main une fois vérifiées : {@code DROP TABLE mesure_v1}.
+     */
+    static void migrerFormatCompact(java.sql.Connection c) throws java.sql.SQLException {
+        for (String table : new String[]{"mesure", "mesure_minute"}) {
+            boolean ancienFormat;
+            try (java.sql.ResultSet rs = c.getMetaData().getColumns(null, null, table, "chambre")) {
+                ancienFormat = rs.next();
+            }
+            if (!ancienFormat) continue;
+            try (Statement st = c.createStatement()) {
+                st.execute("ALTER TABLE " + table + " RENAME TO " + table + "_v1");
+                if (c.getMetaData().getDatabaseProductName().toLowerCase(java.util.Locale.ROOT).contains("postgres")
+                        && table.equals("mesure_minute")) {
+                    // Le nom de la clé primaire resterait pris par l'ancienne table.
+                    st.execute("ALTER TABLE mesure_minute_v1 RENAME CONSTRAINT mesure_minute_pkey TO mesure_minute_v1_pkey");
+                }
+            }
+            System.getLogger(FabriqueJdbc.class.getName()).log(System.Logger.Level.WARNING,
+                    "Ancien format de la table " + table + " : renommée en " + table + "_v1 (données conservées, "
+                            + "à supprimer avec DROP TABLE " + table + "_v1 une fois vérifiées)");
+        }
     }
 
     /** Découpe un script SQL simple (sans ';' dans les chaînes) et retire les commentaires « -- ». */
@@ -85,6 +125,9 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
 
     @Override
     public com.medmon.persistance.TraceRepository traces() { return traces; }
+
+    @Override
+    public com.medmon.persistance.SejourRepository sejours() { return sejours; }
 
     @Override
     public void close() { pool.close(); }

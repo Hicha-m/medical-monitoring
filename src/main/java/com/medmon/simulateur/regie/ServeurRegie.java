@@ -79,7 +79,8 @@ public final class ServeurRegie implements AutoCloseable {
      */
     public ServeurRegie(InetSocketAddress adresse, SSLContext tls, List<AppareilSimule> appareils,
                         CatalogueScenarios catalogue, JournalRegie journal, Authentification authentification) {
-        for (AppareilSimule a : appareils) patients.put(a.patientId(), a);
+        // Clé : l'appareil (le lit). Le patient d'un lit change à chaque séjour (hôpital simulé).
+        for (AppareilSimule a : appareils) patients.put(a.appareilId(), a);
         this.catalogue = Objects.requireNonNull(catalogue);
         this.journal = Objects.requireNonNull(journal);
         this.moteur = new MoteurScenarios(journal);
@@ -115,6 +116,44 @@ public final class ServeurRegie implements AutoCloseable {
 
     public MoteurScenarios moteur() { return moteur; }
 
+    /** Hôpital simulé : la régie affiche l'identité et le séjour de chaque lit, et peut faire sortir ou admettre. */
+    private volatile com.medmon.simulateur.HopitalSimule hopital;
+
+    public void relierHopital(com.medmon.simulateur.HopitalSimule h) {
+        this.hopital = h;
+        serveur.createContext("/api/sortie", gerer(this::faireSortir, true));
+        serveur.createContext("/api/admettre", gerer(this::admettre, true));
+    }
+
+    /** POST /api/sortie : appareil=APP-101, motif=RETOUR_DOMICILE (DECES, TRANSFERT_REANIMATION...). */
+    private void faireSortir(HttpExchange ex) throws IOException {
+        Map<String, String> f = formulaireCommande(ex);
+        if (f == null) return;
+        var h = hopital;
+        com.medmon.patients.MotifSortie motif;
+        try {
+            motif = com.medmon.patients.MotifSortie.valueOf(f.getOrDefault("motif", "RETOUR_DOMICILE"));
+        } catch (IllegalArgumentException e) {
+            repondreJson(ex, 400, Json.erreur("motif inconnu"));
+            return;
+        }
+        String appareil = f.getOrDefault("appareil", "");
+        boolean ok = h != null && h.faireSortir(appareil, motif);
+        if (ok) journal.noter(utilisateur(ex), appareil, "sortie demandée (" + motif.libelle() + ")");
+        repondreJson(ex, ok ? 200 : 404, ok ? "{\"ok\":true}" : Json.erreur("aucun patient dans ce lit"));
+    }
+
+    /** POST /api/admettre : appareil=APP-101 (lit vide) : un nouveau patient arrive tout de suite. */
+    private void admettre(HttpExchange ex) throws IOException {
+        Map<String, String> f = formulaireCommande(ex);
+        if (f == null) return;
+        var h = hopital;
+        String appareil = f.getOrDefault("appareil", "");
+        boolean ok = h != null && h.admettreMaintenant(appareil);
+        if (ok) journal.noter(utilisateur(ex), appareil, "admission demandée");
+        repondreJson(ex, ok ? 200 : 404, ok ? "{\"ok\":true}" : Json.erreur("lit inconnu ou déjà occupé"));
+    }
+
     // ------------------------------------------------------------------ lecture
 
     private void etat(HttpExchange ex) throws IOException {
@@ -125,12 +164,13 @@ public final class ServeurRegie implements AutoCloseable {
         } catch (NumberFormatException ignoree) { /* tout le journal */ }
         StringBuilder sb = new StringBuilder("{\"maintenant\":").append(System.currentTimeMillis());
         sb.append(",\"utilisateur\":").append(Json.texte(utilisateur(ex)));
+        sb.append(",\"hopital\":").append(hopital != null);
         sb.append(",\"patients\":[");
         boolean premier = true;
         for (AppareilSimule a : patients.values()) {
             if (!premier) sb.append(',');
             premier = false;
-            patientJson(sb, a);
+            patientJson(sb, a, hopital);
         }
         sb.append("],\"executions\":[");
         premier = true;
@@ -141,7 +181,7 @@ public final class ServeurRegie implements AutoCloseable {
               .append(",\"scenario\":").append(Json.texte(e.scenario().id()))
               .append(",\"titre\":").append(Json.texte(e.scenario().titre()))
               .append(",\"qui\":").append(Json.texte(e.qui()))
-              .append(",\"cibles\":").append(Json.tableau(e.cibles().stream().map(AppareilSimule::patientId).toList(), Json::texte))
+              .append(",\"cibles\":").append(Json.tableau(e.cibles().stream().map(AppareilSimule::appareilId).toList(), Json::texte))
               .append(",\"debut\":").append(e.debutMs())
               .append(",\"fin\":").append(e.finMs() == 0 ? "null" : Long.toString(e.finMs()))
               .append(",\"duree\":").append(e.scenario().dureeMs())
@@ -161,9 +201,23 @@ public final class ServeurRegie implements AutoCloseable {
         repondreJson(ex, 200, sb.append("]}").toString());
     }
 
-    private static void patientJson(StringBuilder sb, AppareilSimule a) {
+    private static void patientJson(StringBuilder sb, AppareilSimule a, com.medmon.simulateur.HopitalSimule h) {
         long maintenant = System.currentTimeMillis();
         sb.append("{\"patient\":").append(Json.texte(a.patientId()))
+          .append(",\"enVeille\":").append(a.enVeille());
+        if (h != null) {
+            var s = h.sejourDe(a.appareilId());
+            if (s.isPresent()) {
+                var p = s.get().patient();
+                sb.append(",\"nom\":").append(Json.texte(p.nomAffiche()))
+                  .append(",\"age\":").append(p.age(java.time.LocalDate.now()))
+                  .append(",\"sexe\":").append(Json.texte(p.sexe()))
+                  .append(",\"motif\":").append(Json.texte(s.get().motif()))
+                  .append(",\"sejour\":").append(Json.texte(s.get().id()));
+            }
+            h.prochainEvenement(a.appareilId()).ifPresent(t -> sb.append(",\"prochain\":").append(t.toEpochMilli()));
+        }
+        sb
           .append(",\"appareil\":").append(Json.texte(a.appareilId()))
           .append(",\"chambre\":").append(Json.texte(a.chambre()))
           .append(",\"connecte\":").append(a.connecte())
@@ -294,7 +348,8 @@ public final class ServeurRegie implements AutoCloseable {
     List<AppareilSimule> cibles(String texte) {
         String t = texte.strip();
         if (t.isEmpty()) throw new IllegalArgumentException("aucun patient choisi");
-        if (t.equals("tous")) return new ArrayList<>(patients.values());
+        // Lits vides exclus : un scénario sur un moniteur en veille ne montrerait rien.
+        if (t.equals("tous")) return new ArrayList<>(patients.values().stream().filter(a -> !a.enVeille()).toList());
         if (t.startsWith("hasard:")) {
             int n;
             try {
@@ -303,13 +358,15 @@ public final class ServeurRegie implements AutoCloseable {
                 throw new IllegalArgumentException("hasard:N attend un nombre");
             }
             if (n < 1) throw new IllegalArgumentException("hasard:N avec N ≥ 1");
-            List<AppareilSimule> tous = new ArrayList<>(patients.values());
+            List<AppareilSimule> tous = new ArrayList<>(patients.values().stream().filter(a -> !a.enVeille()).toList());
             Collections.shuffle(tous);
             return tous.subList(0, Math.min(n, tous.size()));
         }
         List<AppareilSimule> r = new ArrayList<>();
         for (String id : t.split(",")) {
+            // Identifiant d'appareil, ou du patient actuellement branché.
             AppareilSimule a = patients.get(id.strip());
+            if (a == null) a = patients.values().stream().filter(x -> x.patientId().equals(id.strip())).findFirst().orElse(null);
             if (a == null) throw new IllegalArgumentException("patient inconnu : " + com.medmon.securite.PourJournal.nettoyer(id.strip()));
             if (!r.contains(a)) r.add(a);
         }

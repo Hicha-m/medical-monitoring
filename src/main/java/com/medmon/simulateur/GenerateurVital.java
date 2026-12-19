@@ -41,7 +41,7 @@ public final class GenerateurVital implements GenerateurParametre {
     private final Profil profil;
     private final Random aleatoire;
     private volatile double probabiliteAnomalie;
-    private final double base;
+    private volatile double base;
     private double valeur;
     private EtatPatient etat = EtatPatient.NORMAL;
     private double cibleEpisode;
@@ -58,6 +58,20 @@ public final class GenerateurVital implements GenerateurParametre {
         this.base = entre(profil.baseMin(), profil.baseMax());
         this.valeur = base;
     }
+
+    /** Base imposée (pathologie du patient, voir {@link HopitalSimule}). */
+    public GenerateurVital(Profil profil, Random aleatoire, double probabiliteAnomalie, double base) {
+        this(profil, aleatoire, probabiliteAnomalie);
+        this.base = base;
+        this.valeur = base;
+    }
+
+    /** Change la valeur de base (le patient s'améliore avec le traitement) ; la valeur y revient doucement. */
+    public void definirBase(double nouvelle) { this.base = nouvelle; }
+
+    public double base() { return base; }
+
+    public Profil profil() { return profil; }
 
     @Override public TypeParametre type() { return profil.type(); }
 

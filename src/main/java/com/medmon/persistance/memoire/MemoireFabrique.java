@@ -80,9 +80,41 @@ public final class MemoireFabrique implements FabriqueRepositories {
 
     private final MemoireTraces traces = new MemoireTraces(repoAlertes);
 
+    private final Map<String, com.medmon.patients.Sejour> sejoursParId = new ConcurrentHashMap<>();
+
+    private final com.medmon.persistance.SejourRepository sejours = new com.medmon.persistance.SejourRepository() {
+        @Override
+        public synchronized boolean enregistrer(com.medmon.patients.Sejour s) {
+            var existant = sejoursParId.get(s.id());
+            if (existant != null && !existant.enCours()) return false;
+            sejoursParId.put(s.id(), s);
+            return true;
+        }
+
+        @Override
+        public synchronized boolean cloturer(String id, Instant sortie, com.medmon.patients.MotifSortie motif) {
+            var s = sejoursParId.get(id);
+            if (s == null || !s.enCours()) return false;
+            sejoursParId.put(id, s.cloture(sortie, motif));
+            return true;
+        }
+
+        @Override
+        public List<com.medmon.patients.Sejour> enCours() {
+            return sejoursParId.values().stream().filter(com.medmon.patients.Sejour::enCours)
+                    .sorted(Comparator.comparing(com.medmon.patients.Sejour::chambre)).toList();
+        }
+
+        @Override
+        public java.util.Optional<com.medmon.patients.Sejour> parId(String id) {
+            return java.util.Optional.ofNullable(sejoursParId.get(id));
+        }
+    };
+
     @Override public void initialiserSchema() { }
     @Override public com.medmon.persistance.TraceRepository traces() { return traces; }
     @Override public MesureRepository mesures() { return mesures; }
     @Override public AlerteRepository alertes() { return repoAlertes; }
+    @Override public com.medmon.persistance.SejourRepository sejours() { return sejours; }
     @Override public void close() { }
 }
