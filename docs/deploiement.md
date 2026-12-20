@@ -153,3 +153,10 @@ une seule fois au premier lancement, à relire sur le VPS :
 `cd ~/medical-monitoring && docker compose logs simulateur | grep -A2 "Compte administrateur"`.
 Le compte est gardé dans le volume `regie`. Changer le mot de passe :
 `docker compose exec simulateur java -cp "/app/medical-monitoring.jar:/app/lib/*" com.medmon.securite.OutilCompte admin /app/donnees/admins.properties`.
+
+### Exposer la régie sur un nom public (facultatif)
+
+Dans le tunnel Cloudflare, ajouter un Public Hostname : service **HTTPS** `localhost:8444`, **No TLS Verify**.
+Le nom doit être à **un seul niveau** sous le domaine Cloudflare (`admin-medical.hicham.dpdns.org`, pas
+`admin.medical.hicham.dpdns.org`) : le certificat gratuit de Cloudflare ne couvre que `*.hicham.dpdns.org`, un
+nom à deux niveaux échoue avec « handshake failure ». Protéger ce nom par Cloudflare Access (fiche de menaces R5, R6).
