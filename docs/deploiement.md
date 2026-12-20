@@ -139,3 +139,17 @@ Cloud : « security list » du VCN et iptables de l'image).
 
 Le connecteur tourne sur le réseau de l'hôte ; le poste ne croit `X-Forwarded-For` que de la part de la passerelle Docker (172.28.0.1, port lié à 127.0.0.1), pour que le
 blocage après échecs de connexion vise le vrai visiteur.
+
+## 10. Régie de la simulation sur le VPS
+
+La régie (panneau admin du simulateur, port 8444) n'est publiée que sur `127.0.0.1` du VPS. Depuis son PC :
+
+```bash
+ssh -L 8444:127.0.0.1:8444 <utilisateur>@<vps>       # laisser ouvert
+```
+
+puis ouvrir `https://localhost:8444/` (alerte de certificat normale). Identifiant `admin` ; mot de passe affiché
+une seule fois au premier lancement, à relire sur le VPS :
+`cd ~/medical-monitoring && docker compose logs simulateur | grep -A2 "Compte administrateur"`.
+Le compte est gardé dans le volume `regie`. Changer le mot de passe :
+`docker compose exec simulateur java -cp "/app/medical-monitoring.jar:/app/lib/*" com.medmon.securite.OutilCompte admin /app/donnees/admins.properties`.
