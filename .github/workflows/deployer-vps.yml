@@ -124,7 +124,7 @@ jobs:
             sleep 5
           done
           $SSH 'cd ~/medical-monitoring && docker compose logs --tail 40 tunnel'
-          echo "::error::https://$DOMAINE/api/sante répond $c (vérifier le nom public du tunnel : service https://poste:8443, No TLS Verify)"; exit 1
+          echo "::error::https://$DOMAINE/api/sante répond $c (vérifier le nom public du tunnel : service https://127.0.0.1:8443, No TLS Verify)"; exit 1
 
       - name: Nettoyer
         if: always()
