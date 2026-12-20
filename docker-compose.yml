@@ -84,9 +84,17 @@ services:
       MEDMON_SIMULATEUR_HOTE: poste
       MEDMON_SIMULATEUR_NOMBREAPPAREILS: ${MEDMON_SIMULATEUR_NOMBREAPPAREILS:-20}
       MEDMON_SIMULATEUR_CERTIFICATS: individuels
+      # Régie (panneau admin) : écoute dans le conteneur, publiée seulement sur 127.0.0.1 de l'hôte
+      # (accès par tunnel SSH : ssh -L 8444:127.0.0.1:8444 ...). Compte admin créé au 1er lancement, gardé
+      # dans le volume regie ; mot de passe : docker compose logs simulateur | grep -A2 "Compte administrateur".
+      MEDMON_SIMULATEUR_REGIE_ADRESSE: 0.0.0.0
+      MEDMON_SIMULATEUR_REGIE_COMPTES: /app/donnees/admins.properties
+    ports:
+      - "127.0.0.1:8444:8444"
     volumes:
       - certs:/certs:ro
       - appareils:/appareils:ro
+      - regie:/app/donnees
     restart: unless-stopped
     networks: [interne]
 
@@ -139,3 +147,4 @@ volumes:
   comptes:
   pgdata:
   caddy-donnees:
+  regie:
