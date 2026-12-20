@@ -121,3 +121,21 @@ que `/api/sante` réponde.
    (clé privée dont la clé publique est dans `~/.ssh/authorized_keys` du VPS) et `MEDMON_COMPTE_MOTDEPASSE`.
 2. Onglet Actions > « Déployer sur le VPS » > Run workflow (case « simulateur » cochée pour la démonstration).
 3. Ouvrir `https://<VPS_HOTE>:8443/` et se connecter avec `infirmier` et ce mot de passe.
+
+## 9. HTTPS public par Cloudflare Tunnel (conseillé sur Oracle Cloud)
+
+Avec un tunnel, le VPS n'ouvre **aucun port** : le connecteur `cloudflared` sort vers Cloudflare, qui sert le
+domaine en HTTPS avec un vrai certificat. Plus besoin de toucher aux règles réseau de l'hébergeur (sur Oracle
+Cloud : « security list » du VCN et iptables de l'image).
+
+1. Cloudflare Zero Trust > Networks > Tunnels > Create a tunnel > Cloudflared, nom `medmon`. Copier le jeton
+   (la longue valeur après `--token`) dans le secret GitHub `TUNNEL_TOKEN`.
+2. Onglet « Public Hostname » du tunnel : sous-domaine `medmon`, votre domaine, service **HTTPS** `poste:8443`,
+   puis Additional application settings > TLS > **No TLS Verify** activé (le poste a un certificat de
+   l'autorité du déploiement, inconnue de Cloudflare ; le trafic reste chiffré dans le réseau Docker).
+3. Secret GitHub `MEDMON_DOMAINE` = `medmon.votredomaine.fr`, puis lancer « Déployer sur le VPS » (case
+   « tunnel » cochée). Le workflow ajoute le jeton au `.env`, ne publie plus 8443 et 9443 que sur
+   `127.0.0.1`, démarre le service `tunnel` et vérifie `https://<domaine>/api/sante`.
+
+Le poste ne croit `X-Forwarded-For` que de la part du connecteur (adresse fixe 172.28.0.11), pour que le
+blocage après échecs de connexion vise le vrai visiteur.

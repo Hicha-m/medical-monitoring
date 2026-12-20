@@ -8,6 +8,8 @@
 #   MEDMON_COMPTE_MOTDEPASSE mot de passe du premier compte soignant « infirmier » (10 caractères min.),
 #                            utilisé seulement au premier déploiement, quand .env n'existe pas encore.
 # Facultatif : VPS_PORT_SSH (22 par défaut).
+# Cloudflare Tunnel : TUNNEL_TOKEN (jeton du tunnel) et MEDMON_DOMAINE (ex. medmon.mondomaine.fr, pour la
+#   vérification finale). Avec ce jeton, le poste n'est plus publié sur Internet que par le tunnel.
 name: Déployer sur le VPS
 
 on:
@@ -21,6 +23,10 @@ on:
         description: "Lancer Caddy (HTTPS Let's Encrypt, exige un domaine qui pointe vers le VPS)"
         type: boolean
         default: false
+      tunnel:
+        description: "Publier par Cloudflare Tunnel (exige le secret TUNNEL_TOKEN)"
+        type: boolean
+        default: true
 
 concurrency: { group: deploiement-vps, cancel-in-progress: false }
 
@@ -74,9 +80,23 @@ jobs:
             deploiement/env.exemple > .env"
           echo "::notice::.env créé sur le VPS (compte initial : infirmier)"
 
+      - name: Configurer Cloudflare Tunnel
+        if: ${{ inputs.tunnel }}
+        env:
+          JETON: ${{ secrets.TUNNEL_TOKEN }}
+        run: |
+          [ -n "$JETON" ] || { echo "::error::Secret TUNNEL_TOKEN manquant (ou décocher « tunnel »)"; exit 1; }
+          # Le jeton passe par l'entrée standard, jamais dans une ligne de commande ni dans le journal.
+          # Les ports 8443 et 9443 ne sont plus publiés que sur la machine elle-même.
+          printf '%s' "$JETON" | $SSH 'cd ~/medical-monitoring && J=$(cat) && umask 077 &&
+            grep -vE "^(MEDMON_TUNNEL_TOKEN|MEDMON_ADRESSE_WEB|MEDMON_ADRESSE_RECEPTION)=" .env > .env.neuf &&
+            printf "MEDMON_TUNNEL_TOKEN=%s\nMEDMON_ADRESSE_WEB=127.0.0.1\nMEDMON_ADRESSE_RECEPTION=127.0.0.1\n" "$J" >> .env.neuf &&
+            mv .env.neuf .env'
+
       - name: Construire et démarrer
         run: |
           P=""
+          [ "${{ inputs.tunnel }}" = "true" ] && P="$P --profile tunnel"
           [ "${{ inputs.simulateur }}" = "true" ] && P="$P --profile simulateur"
           [ "${{ inputs.domaine }}" = "true" ] && P="$P --profile domaine"
           $SSH "cd ~/medical-monitoring && docker compose $P up -d --build --remove-orphans"
@@ -91,6 +111,20 @@ jobs:
           done
           $SSH 'cd ~/medical-monitoring && docker compose ps && docker compose logs --tail 80 poste'
           echo "::error::Le poste ne répond pas après 5 min"; exit 1
+
+      - name: Vérifier l'adresse publique
+        if: ${{ inputs.tunnel }}
+        env:
+          DOMAINE: ${{ secrets.MEDMON_DOMAINE }}
+        run: |
+          [ -n "$DOMAINE" ] || { echo "::warning::Secret MEDMON_DOMAINE absent : vérification publique sautée"; exit 0; }
+          for i in $(seq 1 24); do
+            c=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "https://$DOMAINE/api/sante" || true)
+            [ "$c" = 200 ] && { echo "En ligne : https://$DOMAINE/"; exit 0; }
+            sleep 5
+          done
+          $SSH 'cd ~/medical-monitoring && docker compose logs --tail 40 tunnel'
+          echo "::error::https://$DOMAINE/api/sante répond $c (vérifier le nom public du tunnel : service https://poste:8443, No TLS Verify)"; exit 1
 
       - name: Nettoyer
         if: always()

@@ -58,7 +58,7 @@ services:
       MEDMON_DB_MOTDEPASSE: ${MEDMON_DB_MOTDEPASSE}
       MEDMON_COMPTE_INITIAL: ${MEDMON_COMPTE_INITIAL:-}
       MEDMON_COMPTE_INITIAL_MOTDEPASSE: ${MEDMON_COMPTE_INITIAL_MOTDEPASSE:-}
-      MEDMON_WEB_PROXYSDECONFIANCE: 172.28.0.10   # Caddy (profil domaine), seul autorisé à transmettre l'IP client
+      MEDMON_WEB_PROXYSDECONFIANCE: 172.28.0.10,172.28.0.11   # Caddy et Cloudflare Tunnel, seuls autorisés à transmettre l'IP client
       MEDMON_CONSERVATION_MESURESBRUTESHEURES: ${MEDMON_CONSERVATION_MESURESBRUTESHEURES:-24}
       MEDMON_CONSERVATION_AGREGATSJOURS: ${MEDMON_CONSERVATION_AGREGATSJOURS:-30}
       MEDMON_RECEPTION_APPAREILSREVOQUES: ${MEDMON_RECEPTION_APPAREILSREVOQUES:-}
@@ -110,6 +110,22 @@ services:
     networks:
       interne:
         ipv4_address: 172.28.0.10
+
+  # HTTPS public par Cloudflare Tunnel : aucun port à ouvrir sur le VPS, le connecteur sort vers Cloudflare.
+  # Le tunnel et son nom public (service https://poste:8443, No TLS Verify) se créent dans le tableau de bord
+  # Cloudflare Zero Trust ; son jeton va dans MEDMON_TUNNEL_TOKEN. Voir docs/deploiement.md, section 9.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    command: ["tunnel", "--no-autoupdate", "run"]
+    depends_on:
+      poste: { condition: service_healthy }
+    environment:
+      TUNNEL_TOKEN: ${MEDMON_TUNNEL_TOKEN:?à définir dans .env pour le profil tunnel}
+    restart: unless-stopped
+    networks:
+      interne:
+        ipv4_address: 172.28.0.11
 
 networks:
   interne:
