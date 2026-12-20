@@ -107,6 +107,8 @@ public final class PosteSurveillance implements AutoCloseable {
         web.definirEtatSante(this::etatJson);
         web.definirTraces(repositories.traces());
         web.definirDernieres(pipeline::dernieresMesures);
+        web.definirFenetre(new com.medmon.web.FenetreRecente(
+                java.time.Duration.ofSeconds(config.entier("web.fenetreRecenteSecondes", 120, 60, 3600))));
         bilans = new com.medmon.persistance.BilansSejours(repositories.mesures(), repositories.sejours(),
                 java.time.Clock.systemUTC());
         conservation = config.booleen("conservation.active", true)

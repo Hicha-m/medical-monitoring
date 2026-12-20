@@ -1,0 +1,117 @@
+# Profilage du poste déployé (lecture seule) : ressources du VPS, temps de réponse sur la machine elle-même,
+# puis chargement réel de la page depuis Internet (Cloudflare) dans Chromium. Rien n'est modifié sur le VPS ;
+# le banc se connecte avec le compte « infirmier » (une ligne « connexion » au journal d'audit par essai).
+# Lancer : onglet Actions > « Profilage du VPS » > Run workflow. Résultats : résumé du run + artefact « profilage ».
+# Lire les chiffres : docs/performances.md (section 4).
+name: Profilage du VPS
+
+on:
+  workflow_dispatch:
+    inputs:
+      essais:
+        description: "Chargements de page par mesure"
+        default: "3"
+  push:
+    branches: [claude/project-thread-i7pmbe]
+    paths: [.github/workflows/profilage-vps.yml, e2e/profilage-chargement.js]
+
+concurrency: { group: profilage-vps, cancel-in-progress: false }
+
+jobs:
+  vps:
+    name: Sur le VPS (sans réseau entre le navigateur et le poste)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HOTE: ${{ secrets.VPS_HOTE }}
+      UTIL: ${{ secrets.VPS_UTILISATEUR }}
+      PORT: ${{ secrets.VPS_PORT_SSH || '22' }}
+    steps:
+      - name: Préparer SSH
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.VPS_CLE_SSH }}" > ~/.ssh/id_vps && chmod 600 ~/.ssh/id_vps
+          ssh-keyscan -p "$PORT" -H "$HOTE" >> ~/.ssh/known_hosts 2>/dev/null
+          echo "SSH=ssh -i $HOME/.ssh/id_vps -p $PORT -o BatchMode=yes $UTIL@$HOTE" >> "$GITHUB_ENV"
+
+      - name: Ressources de la machine
+        run: |
+          $SSH 'echo "## Machine"; echo "- Cœurs : $(nproc)"; lscpu | grep -E "^(Model name|Architecture)" | sed "s/^/- /"
+                echo "- Charge (1/5/15 min) : $(cut -d" " -f1-3 /proc/loadavg)"
+                echo; echo "### Mémoire (Mo)"; echo "\`\`\`"; free -m; swapon --show; echo "\`\`\`"
+                echo "### Disque"; echo "\`\`\`"; df -h / | tail -1; echo "\`\`\`"
+                echo "### Conteneurs (instantané)"; echo "\`\`\`"
+                docker stats --no-stream --format "table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.NetIO}}\t{{.BlockIO}}"
+                echo "\`\`\`"
+                echo "### CPU volé par l hyperviseur et attente disque (vmstat 1 s × 5)"; echo "\`\`\`"; vmstat 1 5; echo "\`\`\`"' | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: État du poste
+        run: |
+          $SSH 'echo "### /api/sante"; echo "\`\`\`"; curl -sk https://localhost:8443/api/sante; echo; echo "\`\`\`"
+                cd ~/medical-monitoring
+                echo "### Journal du poste, dernière heure"
+                echo "- avertissements : $(docker compose logs --since 1h poste 2>/dev/null | grep -c WARNING)"
+                echo "- erreurs graves : $(docker compose logs --since 1h poste 2>/dev/null | grep -c SEVERE)"
+                echo "- clients SSE trop lents : $(docker compose logs --since 1h poste 2>/dev/null | grep -c "client SSE trop lent")"
+                echo "- pool de connexions saturé : $(docker compose logs --since 1h poste 2>/dev/null | grep -ci "aucune connexion disponible")"' | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Temps de réponse sur la machine (sans Internet ni Cloudflare)
+        env:
+          MDP: ${{ secrets.MEDMON_COMPTE_MOTDEPASSE }}
+        run: |
+          # Le mot de passe passe par l'entrée standard : jamais dans une ligne de commande ni dans le journal.
+          printf '%s' "$MDP" | $SSH 'MDP=$(cat); B=https://localhost:8443
+            J=$(mktemp); curl -sk -c "$J" -o /dev/null --data-urlencode identifiant=infirmier --data-urlencode "motdepasse=$MDP" $B/api/connexion
+            P=$(curl -sk -b "$J" $B/api/dernieres | grep -o "\"patientId\":\"[^\"]*\"" | head -1 | cut -d\" -f4)
+            echo "### Temps de réponse locaux (10 appels, médiane et max, ms)"; echo "| Route | Médiane | Max | Code | Octets |"; echo "|---|---|---|---|---|"
+            for r in /connexion.html /app.js /api/sejours /api/dernieres /api/alertes/recentes?heures=24 "/api/historique?patient=$P&type=FREQUENCE_CARDIAQUE&minutes=1" "/api/historique?patient=$P&type=FREQUENCE_CARDIAQUE&minutes=10" "/api/recentes?secondes=70"; do
+              for i in $(seq 1 10); do curl -sk -b "$J" -o /dev/null -w "%{time_total} %{http_code} %{size_download}\n" "$B$r"; done |
+                sort -n | awk -v r="$r" "{t[NR]=\$1*1000; c=\$2; o=\$3} END {printf \"| %s | %.0f | %.0f | %s | %s |\n\", r, t[int(NR/2)+1], t[NR], c, o}"
+            done
+            rm -f "$J"' | sed 's/patient=[^&]*&/patient=…\&/' | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Nettoyer
+        if: always()
+        run: rm -f ~/.ssh/id_vps
+
+  internet:
+    name: Depuis Internet (Chromium, comme l'infirmière)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DOMAINE: ${{ secrets.MEDMON_DOMAINE || 'medical.hicham.dpdns.org' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+
+      - name: Réseau jusqu'au poste (DNS, TCP, TLS, premier octet)
+        run: |
+          { echo "## Réseau depuis le runner GitHub jusqu'à https://$DOMAINE"
+            echo "| Essai | DNS | TCP | TLS | 1er octet | Total (ms) |"; echo "|---|---|---|---|---|---|"
+            for i in $(seq 1 8); do
+              curl -s -o /dev/null -w "| $i | %{time_namelookup} | %{time_connect} | %{time_appconnect} | %{time_starttransfer} | %{time_total} |\n" "https://$DOMAINE/connexion.html"
+            done | awk -F'|' 'BEGIN{OFS="|"} {for(i=3;i<=7;i++) $i=sprintf(" %.0f ", $i*1000)} 1'
+            echo; echo "En-têtes de /connexion.html :"; echo '```'
+            curl -sI -H 'Accept-Encoding: gzip, br' "https://$DOMAINE/connexion.html" | grep -iE '^(server|cf-|content-encoding|alt-svc|cache-control|etag)'
+            echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Chargement de la page dans Chromium
+        env:
+          MEDMON_URL: https://${{ secrets.MEDMON_DOMAINE || 'medical.hicham.dpdns.org' }}/
+          MEDMON_IDENTIFIANT: infirmier
+          MEDMON_MOTDEPASSE: ${{ secrets.MEDMON_COMPTE_MOTDEPASSE }}
+          PROFIL_CPU: "1"
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1 >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+          node e2e/profilage-chargement.js profilage 0 "${{ inputs.essais || '3' }}"
+          node e2e/analyser-profil-cpu.js profilage/chargement-0ms.cpuprofile 15 > profilage/profil-cpu.txt || true
+          { echo; cat profilage/rapport.md; echo; echo '```'; head -40 profilage/profil-cpu.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: profilage
+          path: profilage/
+          if-no-files-found: ignore
