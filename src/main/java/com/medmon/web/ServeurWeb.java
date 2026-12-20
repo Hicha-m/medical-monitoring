@@ -201,6 +201,35 @@ public final class ServeurWeb implements AutoCloseable {
     }
 
     /** Source des dernières mesures de chaque patient et paramètre (ex. {@code pipeline::dernieresMesures}). */
+    /**
+     * Lectures d'historique en base simultanées (P-12). Mesuré sur le VPS : derrière Cloudflare (HTTP/2), les
+     * ≈ 120 requêtes d'historique d'un chargement arrivaient en même temps, prenaient les 8 connexions du pool
+     * (« aucune connexion disponible », 39 fois en une heure) et l'enregistrement des alertes, qui se fait dans le
+     * fil de l'appareil, attendait : des mesures arrivaient jusqu'à 7 s en retard à l'écran. On garde toujours
+     * des connexions pour l'écriture : au-delà de cette limite, une lecture attend son tour (au plus 5 s).
+     */
+    private volatile java.util.concurrent.Semaphore lecturesBase = new java.util.concurrent.Semaphore(4);
+
+    public void definirLecturesBaseMax(int max) {
+        lecturesBase = new java.util.concurrent.Semaphore(max);
+    }
+
+    /** Exécute une lecture en base dans la limite des lectures simultanées ; null si l'attente dépasse 5 s. */
+    private String lireEnBase(java.util.function.Supplier<String> lecture) {
+        java.util.concurrent.Semaphore s = lecturesBase;
+        try {
+            if (!s.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS)) return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        try {
+            return lecture.get();
+        } finally {
+            s.release();
+        }
+    }
+
     /** Courbes récentes en mémoire pour {@code /api/recentes} (alimentées par le diffuseur). */
     public void definirFenetre(FenetreRecente fenetre) {
         this.fenetre = fenetre;
@@ -329,8 +358,10 @@ public final class ServeurWeb implements AutoCloseable {
             return;
         }
         Instant maintenant = Instant.now();
-        repondreJson(ex, 200, Json.mesures(
+        String json = lireEnBase(() -> Json.mesures(
                 mesures.historique(patient, type, maintenant.minus(Duration.ofMinutes(minutes)), maintenant)));
+        if (json == null) repondreJson(ex, 503, Json.erreur("base occupée, réessayer"));
+        else repondreJson(ex, 200, json);
     }
 
     /** Résumés par minute sur plusieurs heures : au plus 30 jours (≈ 43 000 points par paramètre). */
@@ -420,8 +451,10 @@ public final class ServeurWeb implements AutoCloseable {
             return;
         }
         Instant maintenant = Instant.now();
-        repondreJson(ex, 200, Json.agregats(
+        String json = lireEnBase(() -> Json.agregats(
                 mesures.tendance(patient, type, maintenant.minus(Duration.ofHours(heures)), maintenant)));
+        if (json == null) repondreJson(ex, 503, Json.erreur("base occupée, réessayer"));
+        else repondreJson(ex, 200, json);
     }
 
     private void statique(HttpExchange ex) throws IOException {

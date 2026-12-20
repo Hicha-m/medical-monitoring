@@ -10,11 +10,13 @@ La latence d'Internet est simulée dans le navigateur (0 ms = même machine, 40 
 
 ## 1. Verdict
 
-Ce n'était **pas le serveur** (CPU ≈ 3 % à 170 patients, pauses GC < 12 ms, historique servi en 13 ms) et
-**pas le temps réel** (une mesure met 2 à 4 ms de l'appareil à la page, 16 à 23 ms au 95ᵉ centile).
-C'était **la façon dont la page se remplissait** : ≈ 6 requêtes HTTP par patient, servies 6 par 6 par le
-navigateur, chacune payant un aller-retour réseau. Plus la connexion est lente et plus il y a de patients,
-plus c'est long : la connexion **amplifie** le problème, elle ne le crée pas.
+Ce n'était **pas la puissance du serveur** (CPU ≈ 3 % à 170 patients, pauses GC < 12 ms ; le VPS est à 98 %
+inactif) ni le calcul du temps réel (2 à 4 ms de l'appareil à la page en local).
+C'était **la façon dont la page se remplissait** : ≈ 6 requêtes HTTP par patient. En local, le navigateur les
+sert 6 par 6 et chacune paie un aller-retour. **Sur le VPS, la connexion joue bien** : à travers Cloudflare,
+un aller-retour coûte ≈ 100 ms au lieu de 8, et les requêtes arrivent toutes en même temps (HTTP/2), si bien
+qu'elles saturaient le pool de connexions à la base et **retardaient aussi le temps réel** (jusqu'à 7 s).
+La connexion amplifiait le problème ; la cause était le nombre de requêtes.
 
 | Mesure (170 patients) | Avant | Après |
 | --- | --- | --- |
@@ -44,7 +46,8 @@ sans latence, 0,30 à 0,37 s à 40 ms).
 | P-08 | Cartes hors de l'écran | Chiffres mis à jour seulement quand la carte devient visible | Voulu : le coût suit l'écran, pas le nombre de patients | Bon comportement, gardé |
 | P-09 | Serveur (réception, alertes, base) | JFR 135 s à 170 patients : CPU 3 % en moyenne, 9,8 % au pire, 9 GC < 12 ms ; historique 10 min : 13 ms médian, 21 ms au pire | Aucun | Pas en cause |
 | P-10 | Flux temps réel (SSE) | Appareil → page : 2 à 4 ms médian, ≤ 23 ms au 95ᵉ centile ; diffusion 2,4 µs par mesure vers 5 écrans | Aucun en local | Pas en cause localement. Cloudflare Tunnel envoie chaque morceau sans le retenir pour un flux sans `Content-Length` ([`shouldFlush` de cloudflared](https://github.com/cloudflare/cloudflared/blob/master/connection/connection.go)) |
-| P-11 | VPS (CPU, mémoire, échange disque) et trajet Cloudflare | Non mesurable depuis le conteneur de développement | ? | **À mesurer** : workflow « Profilage du VPS » (section 4) |
+| P-11 | **Trajet Internet → Cloudflare → tunnel → VPS** | Depuis GitHub (Virginie) : ≈ 100 à 120 ms par requête, 300 ms pour le 1er octet de la page, contre 8 à 14 ms sur le VPS lui-même | Chaque aller-retour coûte ≈ 10 fois plus qu'en local : c'est ce qui rendait P-01 et P-02 visibles | **Rendu inoffensif** par P-01/P-02 (≈ 30 requêtes en parallèle au lieu de 128 à la file). Le VPS lui-même est large (2 cœurs ARM, 12 Go, CPU 98 % libre, pas de vol d'hyperviseur) |
+| P-12 | **Pool de connexions à la base saturé par les lectures** | Sur le VPS : « aucune connexion disponible » 39 fois en une heure. Derrière Cloudflare (HTTP/2), les ≈ 126 requêtes d'historique arrivent **en même temps** : temps serveur 206 ms en moyenne (11 ms à froid), la dernière finit à 16,5 s | L'enregistrement d'une alerte se fait dans le fil de l'appareil : il attendait une connexion, et des mesures arrivaient **jusqu'à 7 s en retard** à l'écran (95ᵉ centile de fraîcheur : 7 083 ms) | **Corrigé** : P-01 supprime la rafale ; en plus, au plus `web.lecturesBaseMax` (4) lectures d'historique simultanées, le reste du pool reste aux écritures (`PerformanceChargementTest.lesLecturesDHistorique…`) |
 
 ## 3. Tests et outils
 
@@ -81,6 +84,19 @@ fait le travail depuis GitHub, sans rien modifier :
 
 Lecture : si les temps « sur la machine » sont bons et ceux « depuis Internet » mauvais, c'est le réseau
 (Cloudflare, distance) ; si les deux sont mauvais, c'est le VPS (regarder `st`, la mémoire, l'échange disque).
+
+### Premier passage (20/12/2026, version de `main` avant ces corrections)
+
+| Mesure | Résultat |
+| --- | --- |
+| Machine | 2 cœurs ARM Neoverse-N1, 12 Go (1,5 Go utilisés), pas d'échange disque, charge 0,15, CPU 98 % libre, vol d'hyperviseur 0 à 1 % |
+| Conteneurs | poste 287 Mo, simulateur 224 Mo, PostgreSQL 87 Mo, tunnel 21 Mo ; tous < 1 % de CPU |
+| Sur le VPS (sans réseau) | page 8 ms, séjours 8 ms, dernières valeurs 8 ms, alertes 24 h 14 ms, historique 1 min 11 ms, 10 min 14 ms |
+| Journal, dernière heure | 39 « aucune connexion disponible », 46 avertissements, 8 erreurs graves |
+| Réseau depuis GitHub (Virginie) | DNS + TCP + TLS ≈ 20 ms (Cloudflare tout proche), 1er octet ≈ 300 ms (aller jusqu'au VPS), Brotli appliqué par Cloudflare |
+| Page dans Chromium, 19 patients | 141 requêtes ; flux temps réel ouvert à 0,7 à 1,3 s ; écran complet 1,0 à 1,7 s ; historique : 206 ms de temps serveur en moyenne, dernière à 16,5 s ; fraîcheur médiane 48 ms mais **95ᵉ centile 7,1 s** ; détail 10 min 0,85 s, 1 h 1,46 s |
+
+À relancer après déploiement de ces corrections pour remplir la colonne « après ».
 
 ## 5. Reproduire
 
