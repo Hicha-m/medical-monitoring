@@ -280,4 +280,47 @@ class PerformanceChargementTest {
             assertTrue(us < 100, "1000 patients à 2 mesures/s = 2000 mesures/s, budget 100 µs chacune : " + us);
         }
     }
+
+    @Test
+    void lesLecturesDHistoriqueLaissentDesConnexionsPourLEcriture() throws Exception {
+        // Dépôt lent (50 ms par lecture) qui compte les lectures simultanées : 60 requêtes arrivent ensemble,
+        // comme derrière Cloudflare en HTTP/2. Il ne doit jamais y en avoir plus que la limite en base.
+        java.util.concurrent.atomic.AtomicInteger enCours = new java.util.concurrent.atomic.AtomicInteger(), max = new java.util.concurrent.atomic.AtomicInteger();
+        MesureRepository lent = new MesureRepository() {
+            @Override public void enregistrer(Mesure m) { }
+            @Override public List<Mesure> historique(String p, TypeParametre t, Instant d, Instant j) {
+                max.accumulateAndGet(enCours.incrementAndGet(), Math::max);
+                try { Thread.sleep(50); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                enCours.decrementAndGet();
+                return List.of();
+            }
+        };
+        ServeurWeb s = new ServeurWeb(0, ServeurWeb.chargerContexteSsl(dossier.resolve("perf.p12"), MDP), lent, new DemoWeb.AlertesMemoire());
+        s.definirLecturesBaseMax(4);
+        s.demarrer();
+        try (HttpClient h2 = HttpClient.newBuilder().sslContext(clientSsl()).build();
+             ExecutorService ex = Executors.newVirtualThreadPerTaskExecutor()) {
+            List<java.util.concurrent.Future<Integer>> codes = new ArrayList<>();
+            for (int i = 0; i < 60; i++) {
+                codes.add(ex.submit(() -> h2.send(HttpRequest.newBuilder(URI.create("https://localhost:" + s.port()
+                        + "/api/historique?patient=P1&type=FREQUENCE_CARDIAQUE&minutes=1")).build(),
+                        HttpResponse.BodyHandlers.discarding()).statusCode()));
+            }
+            for (var c : codes) assertEquals(200, c.get());
+        } finally {
+            s.close();
+        }
+        noter("lectures-base", "lectures simultanees max (limite 4)", max.get(), "lectures");
+        assertTrue(max.get() <= 4, "lectures simultanées : " + max.get());
+    }
+
+    private static SSLContext clientSsl() throws Exception {
+        KeyStore confiance = KeyStore.getInstance("PKCS12");
+        try (InputStream in = Files.newInputStream(dossier.resolve("perf.p12"))) { confiance.load(in, MDP); }
+        TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+        tmf.init(confiance);
+        SSLContext ssl = SSLContext.getInstance("TLS");
+        ssl.init(null, tmf.getTrustManagers(), null);
+        return ssl;
+    }
 }
