@@ -97,7 +97,9 @@
     if (m < 60) return `${m} min ${String(s % 60).padStart(2, '0')}`;
     return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`;
   }
-  const comparerChambres = (a, b) => a.localeCompare(b, 'fr', { numeric: true });
+  // Un seul comparateur créé une fois : localeCompare(…, options) en recrée un à chaque appel, et le tri des
+  // chambres à chaque nouvelle carte coûtait 330 ms de calcul au chargement de 170 patients (P-04).
+  const comparerChambres = new Intl.Collator('fr', { numeric: true }).compare;
 
   // ------------------------------------------------------------------ alertes : requêtes d'état
   const estActive = (a) => a.fin == null;
@@ -455,8 +457,10 @@
 
     // Insertion triée par numéro de chambre.
     const grille = $('grille');
-    const suivante = [...chambres.keys()].filter((k) => k !== chambre && comparerChambres(k, chambre) > 0)
-        .sort(comparerChambres)[0];
+    let suivante = null;   // plus petite chambre après celle-ci : un parcours, sans tri
+    for (const k of chambres.keys()) {
+      if (k !== chambre && comparerChambres(k, chambre) > 0 && (suivante == null || comparerChambres(k, suivante) < 0)) suivante = k;
+    }
     grille.insertBefore(el, suivante ? chambres.get(suivante).el : null);
     observateur?.observe(el);
     $('vide').hidden = true;
@@ -496,7 +500,9 @@
           canvas: el.querySelector('.trace'), valeurEl: el.querySelector('.valeur'), plageEl: el.querySelector('.plage') };
     c.parametres.set(type, p);
     majPlage(p);
-    chargerHistoriqueCarte(c, p);
+    // Au chargement, toutes les courbes arrivent en une requête (chargerRecentes) ; ensuite, seule une carte
+    // créée en cours de route (nouveau patient, paramètre apparu) va chercher sa dernière minute.
+    if (recentesChargees) chargerHistoriqueCarte(c, p);
     return p;
   }
 
@@ -507,6 +513,37 @@
   function majPlage(p) {
     const s = seuilDe(p.carte?.patientId, p.type);
     p.plageEl.textContent = s ? `${nombre(s.min, infoType(p.type).dec)}–${nombre(s.max, infoType(p.type).dec)}` : '';
+  }
+
+  /**
+   * Courbes de la dernière minute de tous les patients en UNE requête (P-01). Avant : une requête /api/historique
+   * par carte et par paramètre, ≈ 1 000 à 170 patients, servies 6 par 6 par le navigateur.
+   */
+  let recentesChargees = false;
+  async function chargerRecentes() {
+    const liste = await lireJson('/api/recentes?secondes=' + Math.ceil((FENETRE_CARTE_MS + RETARD_MAX_MS) / 1000 + 5));
+    if (liste) {
+      for (const s of liste) {
+        const c = carte(s.chambre, s.patientId, s.appareilId);
+        const p = parametre(c, s.type, s.libelle, s.unite);
+        const deja = new Set(p.points.map((x) => x.t));
+        let t = s.t0;
+        for (let i = 0; i < s.v.length; i++) {
+          if (i > 0) t += s.dt[i - 1];
+          if (!deja.has(t)) p.points.push({ t, v: s.v[i] });
+        }
+        p.points.sort((a, b) => a.t - b.t);
+        const derniere = p.points.at(-1)?.t || 0;
+        c.derniere = Math.max(c.derniere, derniere);
+        c.derniereHorodatage = Math.max(c.derniereHorodatage || 0, derniere);
+        c.historiqueCharge = true;
+        cartesSales.add(c);
+      }
+    }
+    // Échec (ancien serveur sans /api/recentes) : chaque carte retombe sur sa propre requête.
+    const echec = !liste;
+    recentesChargees = true;
+    if (echec) for (const c of chambres.values()) for (const p of c.parametres.values()) chargerHistoriqueCarte(c, p);
   }
 
   async function chargerHistoriqueCarte(c, p) {
@@ -903,22 +940,27 @@
     if (!c) return;
     const chambreDemandee = detail.chambre, minutes = detail.minutes;
     const patient = encodeURIComponent(c.patientId);
-    for (const p of c.parametres.values()) {
+    // Toutes les requêtes partent ensemble (P-05) : avant, elles s'enchaînaient (6 à 12 allers-retours
+    // à l'ouverture du détail, soit ≈ 1 à 2 s à 150 ms de latence).
+    const series = await Promise.all([...c.parametres.values()].map(async (p) => {
       // Mesures brutes pour les 10 dernières minutes ; au-delà, résumés par minute (les brutes anciennes sont
       // purgées par le budget de stockage, et les relire toutes coûterait cher à la base).
-      const brutes = await lireJson(`/api/historique?patient=${patient}&type=${p.type}&minutes=${Math.min(minutes, 10)}`);
+      const [brutes, resumes] = await Promise.all([
+        lireJson(`/api/historique?patient=${patient}&type=${p.type}&minutes=${Math.min(minutes, 10)}`),
+        minutes > 10 ? lireJson(`/api/tendance?patient=${patient}&type=${p.type}&heures=${Math.ceil(minutes / 60)}`) : null,
+      ]);
       let points = (brutes || []).map((m) => ({ t: m.horodatage, v: m.valeur }));
       if (minutes > 10) {
-        const resumes = await lireJson(`/api/tendance?patient=${patient}&type=${p.type}&heures=${Math.ceil(minutes / 60)}`);
         const debutBrutes = points.length ? points[0].t : Infinity;
         const depuis = Date.now() - minutes * 60000;
         const anciens = (resumes || []).filter((a) => a.minute >= depuis && a.minute + 60000 <= debutBrutes)
             .map((a) => ({ t: a.minute + 30000, v: a.moyenne }));
         points = anciens.concat(points);
       }
-      if (detail.chambre !== chambreDemandee || detail.minutes !== minutes) return;   // l'utilisateur a changé d'avis
-      detail.series.set(p.type, { type: p.type, unite: p.unite, points });
-    }
+      return { type: p.type, unite: p.unite, points };
+    }));
+    if (detail.chambre !== chambreDemandee || detail.minutes !== minutes) return;   // l'utilisateur a changé d'avis
+    for (const s of series) detail.series.set(s.type, s);
     planifierRedessin('detail');
   }
 
@@ -1344,6 +1386,20 @@
     }
   }
 
+  /**
+   * Photo complète de l'état : tout part en même temps (P-02). Avant, les requêtes s'enchaînaient
+   * (seuils → flux temps réel → séjours → dernières valeurs → historiques) : 4 à 5 allers-retours avant
+   * d'identifier les patients. Les séjours passent avant les courbes pour que chaque carte naisse identifiée.
+   */
+  function chargerPhoto() {
+    const sejoursCharges = chargerSejours();
+    return Promise.all([
+      chargerSeuils(), chargerAlertes(), chargerAcquittements(),
+      sejoursCharges.then(() => Promise.all([chargerDernieres(), chargerRecentes()])),
+    ]);
+  }
+
+  let premiereOuverture = true;
   let source = null;
   let delai = 1000;
   let minuterie = null;
@@ -1362,10 +1418,9 @@
     source.addEventListener('open', () => {
       delai = 1000;
       etatConnexion('ok', 'Temps réel');
-      chargerSeuils();
-      chargerAlertes();
-      chargerAcquittements();
-      chargerSejours().then(chargerDernieres);
+      // Le premier chargement est déjà parti avec la page (demarrer) ; après une coupure, on resynchronise.
+      if (premiereOuverture) { premiereOuverture = false; return; }
+      chargerPhoto();
     });
     source.addEventListener('mesure', (e) => lire(e, recevoirMesure));
     // Mesures regroupées par le serveur (une cinquantaine de ms) : un seul événement pour toutes.
@@ -1428,5 +1483,6 @@
   setInterval(tic, 1000);
   requestAnimationFrame(boucleRendu);
   chargerSession();
-  chargerSeuils().then(connecter);
+  connecter();      // flux temps réel et photo de l'état en parallèle, sans s'attendre
+  chargerPhoto();
 })();
