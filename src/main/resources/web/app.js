@@ -1419,7 +1419,13 @@
       delai = 1000;
       etatConnexion('ok', 'Temps réel');
       // Le premier chargement est déjà parti avec la page (demarrer) ; après une coupure, on resynchronise.
-      if (premiereOuverture) { premiereOuverture = false; return; }
+      if (premiereOuverture) {
+        premiereOuverture = false;
+        // Une alerte levée entre la photo et l'ouverture du flux ne serait dans aucun des deux : on relit
+        // l'état des alertes une fois le flux ouvert, après la photo (chargerAlertes ne se chevauche pas).
+        photoInitiale.finally(() => { chargerSejours(); chargerAlertes(); chargerAcquittements(); });
+        return;
+      }
       chargerPhoto();
     });
     source.addEventListener('mesure', (e) => lire(e, recevoirMesure));
@@ -1483,6 +1489,7 @@
   setInterval(tic, 1000);
   requestAnimationFrame(boucleRendu);
   chargerSession();
-  connecter();      // flux temps réel et photo de l'état en parallèle, sans s'attendre
-  chargerPhoto();
+  // Flux temps réel et photo de l'état en parallèle, sans s'attendre.
+  const photoInitiale = chargerPhoto();
+  connecter();
 })();
