@@ -135,6 +135,14 @@ erDiagram
 
 Plus d'index B-tree sur `mesure` : il pesait 67 octets par ligne, plus que la ligne elle-même (D-23).
 
+### Identités chiffrées et révocations
+
+- `patient` : les colonnes nominatives contiennent `c1:…` (AES-256-GCM, [ADR 0021](adr/0021-chiffrement-au-repos.md)).
+  `date_naissance` ne garde que l'année (1er janvier) ; la date complète est dans `naissance`, chiffrée. Une recherche par
+  nom se fait donc dans le programme, pas en SQL.
+- `revocation (appareil_id, serie, motif, revoque_par, revoque_le)` : certificats refusés, `serie = '*'` pour tous ceux
+  de l'appareil ([ADR 0020](adr/0020-revocation.md)).
+
 ## Volumétrie
 
 | Hypothèse | Valeur |

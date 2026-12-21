@@ -59,7 +59,8 @@ public final class ContratChiffrement {
                 assertTrue(assertThrows(PersistanceException.class, f::initialiserSchema).getMessage().contains("clé de chiffrement"));
             }
             try (FabriqueJdbc f = base.get()) {
-                assertThrows(PersistanceException.class, f::initialiserSchema);
+                f.initialiserSchema();
+                assertThrows(PersistanceException.class, () -> f.sejours().parId("S-CHIFFRE"));
             }
 
             // 4) Révocations.
@@ -89,10 +90,11 @@ public final class ContratChiffrement {
     private static void vider(Connexion directe) throws Exception {
         try (Connection c = directe.ouvrir(); Statement st = c.createStatement()) {
             for (String t : new String[]{"sejour", "patient", "revocation"}) {
-                try (ResultSet rs = c.getMetaData().getTables(null, null, t, null)) {
-                    if (!rs.next()) continue;
+                try {
+                    st.execute("DELETE FROM " + t);
+                } catch (java.sql.SQLException e) {
+                    // première fois : la table n'existe pas encore
                 }
-                st.execute("DELETE FROM " + t);
             }
         }
     }

@@ -141,6 +141,7 @@ final class JdbcSejourRepository implements SejourRepository {
      * @return nombre de patients chiffrés
      */
     int preparerChiffrement() {
+        if (chiffreur == null) return 0;   // une identité chiffrée sera refusée à la lecture (lireProtege)
         List<Patient> enClair = pool.avecConnexion("vérifier la clé de chiffrement", c -> {
             List<Patient> r = new ArrayList<>();
             try (PreparedStatement ps = c.prepareStatement("SELECT * FROM patient WHERE nom LIKE 'c1:%' LIMIT 1");
@@ -151,7 +152,6 @@ final class JdbcSejourRepository implements SejourRepository {
                         + "(db.chiffrement.fichierCle), par exemple depuis une sauvegarde. Sur un poste de développement, on peut "
                         + "aussi repartir de zéro : TRUNCATE patient, sejour", e);
             }
-            if (chiffreur == null) return r;
             try (PreparedStatement ps = c.prepareStatement("SELECT * FROM patient WHERE nom NOT LIKE 'c1:%'");
                  ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) r.add(patient(rs));

@@ -8,6 +8,8 @@
 #   MEDMON_COMPTE_MOTDEPASSE mot de passe du premier compte soignant « infirmier » (10 caractères min.),
 #                            utilisé seulement au premier déploiement, quand .env n'existe pas encore.
 # Facultatif : VPS_PORT_SSH (22 par défaut).
+#   MEDMON_SAUVEGARDE_MOTDEPASSE  mot de passe des sauvegardes chiffrées (conseillé : vous le connaissez, il est donc
+#                            gardé ailleurs que sur le VPS). Sans lui, il est tiré au hasard sur le VPS.
 # Cloudflare Tunnel : TUNNEL_TOKEN (jeton du tunnel) et MEDMON_DOMAINE (ex. medmon.mondomaine.fr, pour la
 #   vérification finale). Avec ce jeton, le poste n'est plus publié sur Internet que par le tunnel.
 name: Déployer sur le VPS
@@ -75,10 +77,23 @@ jobs:
           printf '%s' "$MDP_COMPTE" | $SSH "cd ~/medical-monitoring && umask 077 && MDP=\$(cat) && sed \
             -e \"s|^MEDMON_TLS_MOTDEPASSE=.*|MEDMON_TLS_MOTDEPASSE=\$(openssl rand -hex 24)|\" \
             -e \"s|^MEDMON_DB_MOTDEPASSE=.*|MEDMON_DB_MOTDEPASSE=\$(openssl rand -hex 24)|\" \
+            -e \"s|^MEDMON_SAUVEGARDE_MOTDEPASSE=.*|MEDMON_SAUVEGARDE_MOTDEPASSE=|\" \
             -e \"s|^MEDMON_NOM_PUBLIC=.*|MEDMON_NOM_PUBLIC=$HOTE|\" \
             -e \"s|^MEDMON_COMPTE_INITIAL_MOTDEPASSE=.*|MEDMON_COMPTE_INITIAL_MOTDEPASSE=\$MDP|\" \
             deploiement/env.exemple > .env"
           echo "::notice::.env créé sur le VPS (compte initial : infirmier)"
+
+      - name: Configurer le mot de passe des sauvegardes
+        env:
+          MDP_SAUVEGARDE: ${{ secrets.MEDMON_SAUVEGARDE_MOTDEPASSE }}
+        run: |
+          # Un mot de passe déjà en place n'est jamais remplacé : les anciennes sauvegardes deviendraient illisibles.
+          printf '%s' "$MDP_SAUVEGARDE" | $SSH 'cd ~/medical-monitoring && M=$(cat) && umask 077 &&
+            if grep -qE "^MEDMON_SAUVEGARDE_MOTDEPASSE=.+" .env; then echo "Mot de passe des sauvegardes déjà en place"; exit 0; fi
+            if [ -z "$M" ]; then M=$(openssl rand -hex 24)
+              echo "::warning::Mot de passe des sauvegardes tiré sur le VPS. Le recopier ailleurs : grep SAUVEGARDE_MOTDEPASSE ~/medical-monitoring/.env"; fi
+            grep -v "^MEDMON_SAUVEGARDE_MOTDEPASSE=" .env > .env.neuf
+            printf "MEDMON_SAUVEGARDE_MOTDEPASSE=%s\n" "$M" >> .env.neuf && mv .env.neuf .env'
 
       - name: Configurer Cloudflare Tunnel
         if: ${{ inputs.tunnel }}

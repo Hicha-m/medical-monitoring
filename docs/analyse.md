@@ -58,9 +58,11 @@ Chaque exigence a un identifiant pour être citée dans les ADR, les tests et la
 | N2 | Tenir au moins 1000 patients | débit et latence stables à 1000 appareils | mesuré |
 | N3 | Confidentialité des données en transit | TLS 1.3/1.2 partout, aucun port en clair | fait |
 | N4 | Seuls les vrais appareils envoient des mesures | TLS mutuel, CN = identifiant de l'appareil | fait |
-| N5 | Seuls les soignants voient les données | connexion obligatoire, mots de passe hachés | fait |
+| N5 | Seuls les soignants voient les données, chacun selon son rôle | connexion obligatoire, mots de passe hachés, droits vérifiés par le serveur (ADR 0019) | fait |
 | N6 | Tout réglage hors du code | config.properties + variables MEDMON_* | fait |
 | N7 | Robustesse : une panne de base ne bloque pas l'affichage ni les alertes | écran d'abord, file d'écriture bornée | fait |
+| N9 | Confidentialité des données stockées | identités chiffrées en base (ADR 0021), sauvegardes chiffrées (ADR 0022) | fait |
+| N10 | Repartir après un sinistre, savoir que le poste est tombé | sauvegarde quotidienne restaurée pour vérification, supervision externe (ADR 0022) | fait |
 | N8 | Choix justifiés par des mesures | tableau de décision chiffré | en cours |
 
 ## 4. Contraintes imposées

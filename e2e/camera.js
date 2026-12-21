@@ -18,6 +18,21 @@ function ffmpegPresent() {
   try { execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' }); return true; } catch { return false; }
 }
 
+/** Dimensions lues dans l'en-tête d'un JPEG (marqueur SOF). */
+function dimensions(jpeg) {
+  for (let i = 2; i < jpeg.length; i += 2 + jpeg.readUInt16BE(i + 2)) {
+    if (jpeg[i + 1] >= 0xC0 && jpeg[i + 1] <= 0xC2) return `${jpeg.readUInt16BE(i + 7)}x${jpeg.readUInt16BE(i + 5)}`;
+  }
+  return null;
+}
+
+/**
+ * Réglages du navigateur : page de 1440 × 750 affichée à l'échelle 4/3, donc filmée nette en 1920 × 1000. Sans l'option
+ * de lancement, Chromium ne filme qu'en 1440 × 750 même avec deviceScaleFactor.
+ */
+const NAVIGATEUR = { args: [`--force-device-scale-factor=${LARGEUR / 1440}`] };
+const ECRAN = { viewport: { width: 1440, height: HAUTEUR_PAGE * 1440 / LARGEUR }, deviceScaleFactor: LARGEUR / 1440 };
+
 class Montage {
   constructor(dossier) {
     this.dossier = path.join(dossier, 'montage');
@@ -39,7 +54,9 @@ class Montage {
     if (!this.actif) return;
     const cdp = await page.context().newCDPSession(page);
     cdp.on('Page.screencastFrame', (f) => {
-      this.images.set(page, Buffer.from(f.data, 'base64'));
+      const image = Buffer.from(f.data, 'base64');
+      // Une image d'une autre taille (il en sort pendant une capture d'écran) ferait dérailler ffmpeg : ignorée.
+      if (dimensions(image) === `${LARGEUR}x${HAUTEUR_PAGE}`) this.images.set(page, image);
       // Accusé retardé : 20 images par seconde suffisent, inutile de charger le navigateur pour 60.
       setTimeout(() => cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {}), 1000 / IPS - 10);
     });
@@ -107,7 +124,7 @@ class Montage {
     clearInterval(this.minuterie);
     await new Promise((ok) => { this.ffmpeg.once('close', ok); this.ffmpeg.stdin.end(); });
 
-    const page = await navigateur.newPage({ viewport: { width: LARGEUR, height: HAUTEUR_LEGENDE } });
+    const page = await navigateur.newPage({ viewport: { width: LARGEUR, height: HAUTEUR_LEGENDE }, deviceScaleFactor: 1 });
     let liste = '';
     for (const [i, p] of this.plans.entries()) {
       if (!p.images) continue;
@@ -124,12 +141,12 @@ class Montage {
     execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-i', this.brut,
       '-f', 'concat', '-i', path.join(this.dossier, 'legendes.txt'),
       '-f', 's16le', '-ar', '24000', '-ac', '1', '-i', path.join(this.dossier, 'son.pcm'),
-      '-filter_complex', `[0:v]scale=${LARGEUR}:${HAUTEUR_PAGE},setsar=1[p];[1:v]fps=${IPS},setsar=1[l];[p][l]vstack=shortest=1,format=yuv420p[v]`,
+      '-filter_complex', `[0:v]setsar=1[p];[1:v]fps=${IPS},setsar=1[l];[p][l]vstack=shortest=1,format=yuv420p[v]`,
       '-map', '[v]', '-map', '2:a', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-c:a', 'aac', '-b:a', '96k',
       '-t', String(this.duree), '-movflags', '+faststart', sortie], { stdio: 'inherit' });
-    fs.rmSync(this.dossier, { recursive: true, force: true });
+    if (!process.env.GARDER_MONTAGE) fs.rmSync(this.dossier, { recursive: true, force: true });
     return sortie;
   }
 }
 
-module.exports = { Montage, LARGEUR, HAUTEUR_PAGE };
+module.exports = { Montage, NAVIGATEUR, ECRAN };

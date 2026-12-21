@@ -20,7 +20,7 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const tls = require('tls');
-const { Montage } = require('./camera');
+const { Montage, NAVIGATEUR, ECRAN } = require('./camera');
 
 const RACINE = path.resolve(__dirname, '..');
 const SORTIE = path.resolve(process.argv[2] || path.join(RACINE, 'target', 'parcours'));
@@ -166,7 +166,7 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
   const { reglages, mdp } = preparer();
   let poste = lancerJava('com.medmon.app.Application', [reglages], 'poste.log');
   let simulateur = null;
-  const navigateur = await chromium.launch();
+  const navigateur = await chromium.launch({ ...NAVIGATEUR, handleSIGINT: false, handleSIGTERM: false });
   const montage = new Montage(SORTIE);
   const nettoyer = async () => {
     await navigateur.close().catch(() => {});
@@ -175,10 +175,10 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
     try { psql('postgres', `DROP DATABASE IF EXISTS ${DB.base}`); } catch { /* base encore occupée : sans gravité */ }
     fs.rmSync(PRIVE, { recursive: true, force: true });
   };
-  process.once('SIGINT', () => nettoyer().finally(() => process.exit(130)));
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => nettoyer().finally(() => process.exit(130)));
 
   async function ecran(url) {
-    const contexte = await navigateur.newContext({ viewport: { width: 1440, height: 750 }, deviceScaleFactor: 4 / 3,
+    const contexte = await navigateur.newContext({ ...ECRAN,
       ignoreHTTPSErrors: true, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
     await contexte.addInitScript(pointeur);
     const page = await contexte.newPage();
@@ -337,7 +337,7 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
     await etape('8. Personne ne répond : rappel, puis appel du médecin', async () => {
       med = await ecran(POSTE);
       await connecter(med, 'medecin', mdp['comptes.medecin']);
-      await attendre(async () => (await texte(inf, '#liste-alertes')).includes('rappel'), 'rappel dans le bandeau', 30000);
+      await attendre(async () => (await texte(inf, '#liste-alertes')).includes('sans réponse'), 'rappel dans le bandeau', 30000);
       const rappel = Math.round((Date.now() - debutAlerte) / 1000);
       montage.antenne(inf, 'Personne n’acquitte : rappel, l’alarme insiste');
       await pause(5000);
@@ -486,7 +486,9 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
       await attendre(async () => inf.url().includes('connexion') || (await texte(inf, '#connexion')).includes('Temps réel'), 'reconnexion', 40000);
       if (inf.url().includes('connexion')) await connecter(inf, 'infirmier', mdp['comptes.infirmier']);
       await attendre(async () => (await texte(inf, '#connexion')).includes('Temps réel'), 'temps réel');
-      await attendre(async () => /acquittee/.test(await classes(inf, C)), 'alerte et acquittement retrouvés', 20000);
+      await attendre(async () => (await classes(inf, C)).includes('BASSE'), 'alerte retrouvée sur la carte', 20000);
+      const acquittes = await inf.evaluate(() => fetch('/api/acquittements').then((r) => r.json()));
+      verifier(acquittes.some((x) => x.par === 'infirmier'), 'acquittement oublié');
       await pause(3000);
       montage.coupe();
       verifier(alertes(C, 'AND fin IS NULL') >= Math.min(ouvertes, 1), 'alertes perdues');
@@ -515,6 +517,8 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
       await inf.setViewportSize({ width: 390, height: 844 });
       await pause(800);
       const depasse = await inf.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      await inf.locator('.menu a[data-vue="ensemble"]').click();
+      await pause(500);
       await capture(inf, 'telephone');
       verifier(depasse <= 0, `la page dépasse de ${depasse} px`);
       return '390 × 844, sans défilement horizontal';

@@ -2,7 +2,7 @@
 # Point d'entrée de l'image medical-monitoring.
 #   poste               (défaut) le poste de surveillance : réception TLS + tableau de bord HTTPS
 #   simulateur          les appareils simulés (MEDMON_SIMULATEUR_*)
-#   compte <identifiant>  crée ou change le mot de passe d'un soignant (demandé au clavier)
+#   compte <identifiant> [infirmier|medecin|admin]  crée un compte ou change son mot de passe (demandé au clavier)
 #   certificats         crée les certificats manquants (voir certificats.sh)
 set -euo pipefail
 CP="/app/medical-monitoring.jar:/app/lib/*"
@@ -26,8 +26,8 @@ case "$commande" in
   simulateur)
     exec java $JAVA_OPTS -cp "$CP" com.medmon.simulateur.Simulateur "$@" ;;
   compte)
-    [ $# -ge 1 ] || { echo "Usage : compte <identifiant>" >&2; exit 2; }
-    exec java -cp "$CP" com.medmon.securite.OutilCompte "$1" "${MEDMON_WEB_COMPTES:-/app/donnees/comptes.properties}" ;;
+    [ $# -ge 1 ] || { echo "Usage : compte <identifiant> [infirmier|medecin|admin]" >&2; exit 2; }
+    exec java -cp "$CP" com.medmon.securite.OutilCompte "$1" "${MEDMON_WEB_COMPTES:-/app/donnees/comptes.properties}" ${2:+"$2"} ;;
   certificats)
     exec /app/certificats.sh ;;
   *)

@@ -605,7 +605,8 @@
     if (!infoType(p.type).courbe && PARAMETRES[p.type]) return;   // case chiffrée, pas de courbe
     const active = activeDe(c.patientId, p.type);
     const silencieuse = c.el.classList.contains('silencieuse');
-    const coul = silencieuse || active?.niveau === 'SIGNAL_PERDU' ? C.silence
+    const enAlerte = c.el.classList.contains('HAUTE') || c.el.classList.contains('BASSE');
+    const coul = (silencieuse && !enAlerte) || active?.niveau === 'SIGNAL_PERDU' ? C.silence
         : active ? (active.niveau === 'HAUTE' ? C.haute : C.basse) : couleurType(p.type);
     // La fenêtre glisse en continu ; la courbe a un intervalle de retard sur le chiffre affiché.
     const fin = maintenant - retardCourbe(p);
@@ -1563,6 +1564,8 @@
     source.addEventListener('error', () => {
       if (source.readyState === EventSource.CLOSED) {
         etatConnexion('perdue', 'Connexion perdue');
+        // Le poste a redémarré ou la session a expiré : l'écran resterait figé, sans alarme. lireJson renvoie à la connexion.
+        lireJson('/api/session');
         minuterie = setTimeout(connecter, delai);
         delai = Math.min(delai * 2, RECONNEXION_MAX_MS);
       } else {
