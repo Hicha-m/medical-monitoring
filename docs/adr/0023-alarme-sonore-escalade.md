@@ -46,8 +46,11 @@ le rétablit : on ne peut pas oublier une alarme coupée.
 - Nous nous inspirons de la norme, nous ne la respectons pas : le niveau sonore dépend des haut-parleurs du poste et
   nos fréquences et espacements n'ont pas été mesurés avec un appareil.
 - Un navigateur interdit le son avant le premier geste sur la page : le bouton le signale, le premier clic débloque.
+- Écran déconnecté : l'indicateur passe au rouge mais rien ne sonne, puisque plus rien n'arrive. Après un redémarrage du
+  poste, l'écran revient à la page de connexion (avant, il restait figé : défaut trouvé par `e2e/parcours.js`).
 - Personne n'est joint hors du poste. L'événement `Escalade.Evenement` est l'endroit où brancher un bip ou un DECT.
 
 ## Mesures
 `EscaladeTest` (9 cas : un seul passage par niveau, acquittement, aggravation, base en panne, redémarrage), D-33.
-Vérifié à l'écran avec les délais de la démonstration : alarme critique, rappel, puis appel du médecin.
+`e2e/parcours.js`, délais de la démonstration (20 s et 45 s) : rappel après 21 s et médecin après 46 à 47 s, deux lignes
+au journal d'audit, silence sur l'autre écran après l'acquittement.
