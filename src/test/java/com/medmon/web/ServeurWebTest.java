@@ -254,4 +254,43 @@ class ServeurWebTest {
         assertTrue(get("/api/acquittements").body().contains("\"alerteId\":" + a.id()));
         assertEquals("ACQUITTEMENT", traces.audit(10).get(0).action());
     }
+
+    /** P-13 : sur 2 cœurs, 2 connexions muettes figeaient tout le programme quand les threads web étaient virtuels. */
+    @Test
+    @Timeout(60)
+    void desConnexionsMuettesOuUnEcranFigeNeBloquentPersonne() throws Exception {
+        assertEquals(200, get("/api/sante").statusCode());
+        int n = 2 * Runtime.getRuntime().availableProcessors() + 2;
+        java.util.List<java.net.Socket> ouvertes = new java.util.ArrayList<>();
+        try {
+            for (int i = 0; i < n; i++) {   // poignée de main TLS faite, aucune requête (préconnexion d'un navigateur)
+                var s = (javax.net.ssl.SSLSocket) client.sslContext().getSocketFactory().createSocket("localhost", serveur.port());
+                ouvertes.add(s);
+                s.startHandshake();
+            }
+            Thread.sleep(300);
+            verifierToutRepond("connexions muettes");
+
+            for (int i = 0; i < n; i++) {   // écrans figés : ils demandent le flux et ne le lisent jamais
+                var s = (javax.net.ssl.SSLSocket) client.sslContext().getSocketFactory().createSocket("localhost", serveur.port());
+                ouvertes.add(s);
+                s.getOutputStream().write("GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n".getBytes());
+                assertEquals('H', s.getInputStream().read());
+            }
+            String gros = "\"" + "x".repeat(100_000) + "\"";
+            for (int i = 0; i < 200; i++) serveur.diffuseur().publier("test", gros);   // 20 Mo : les tampons TCP débordent
+            Thread.sleep(500);
+            verifierToutRepond("écrans figés");
+        } finally {
+            for (java.net.Socket s : ouvertes) s.close();
+        }
+    }
+
+    private void verifierToutRepond(String cas) throws Exception {
+        var reponse = client.sendAsync(HttpRequest.newBuilder(uri("/api/sante")).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, reponse.get(5, TimeUnit.SECONDS).statusCode(), cas + " : les pages");
+        var virtuel = new java.util.concurrent.CountDownLatch(1);   // les appareils sont servis par des threads virtuels
+        Thread.ofVirtual().start(virtuel::countDown);
+        assertTrue(virtuel.await(5, TimeUnit.SECONDS), cas + " : la réception des appareils");
+    }
 }
