@@ -2,7 +2,7 @@
 .admin-entete { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 28px; border-bottom: 1px solid var(--filet); }
 .admin-entete .marque { padding: 0; }
 .admin-session { display: flex; align-items: center; gap: 12px; color: var(--texte-2); }
-.admin { max-width: 1080px; margin: 0 auto; padding: 24px 28px 48px; display: grid; gap: 20px; }
+.admin { max-width: 1080px; margin: 0 auto; padding: 24px 28px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 .admin > * { min-width: 0; }
 .admin:focus { outline: none; }
 .admin-corps { padding: 16px 20px; }
@@ -37,4 +37,5 @@
 .admin-dialogue label { display: grid; gap: 6px; color: var(--texte-2); font-size: 12.5px; }
 .admin-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .admin-mdp { display: block; padding: 14px; border-radius: var(--rayon-petit); background: var(--fond); font: 600 20px var(--police-chiffres); text-align: center; user-select: all; }
-@media (max-width: 640px) { .admin-entete, .admin { padding-left: 16px; padding-right: 16px; } }
+@media (max-width: 640px) { .admin-entete { flex-wrap: wrap; } .admin .panneau-entete { flex-wrap: wrap; } .admin-entete, .admin { padding-left: 16px; padding-right: 16px; } }
+.admin .tableau-defilant { position: relative; }   /* contient les textes « lecteur-seul », sinon la page déborde sur mobile */
