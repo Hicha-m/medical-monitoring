@@ -31,7 +31,8 @@ import java.util.logging.Logger;
  *
  * <h2>Un navigateur lent ne doit ralentir personne (décision D-07)</h2>
  * Avec {@code capaciteFile > 0} (par défaut), publier un événement ne fait que le déposer dans la file
- * de chaque client ; un thread virtuel par client écrit sur le réseau, en regroupant les événements en
+ * de chaque client ; un thread système par client (P-13 : virtuel, il figerait un cœur
+ * entier sur un navigateur lent) écrit sur le réseau, en regroupant les événements en
  * attente dans un seul envoi. Si un client accumule plus de {@code capaciteFile} événements (onglet gelé,
  * réseau saturé), il est déconnecté ; le navigateur se reconnecte seul et relit les alertes actives.
  * Avec {@code capaciteFile = 0}, l'écriture est synchrone dans le thread qui publie (ancien comportement,
@@ -167,7 +168,8 @@ public final class DiffuseurSse implements DiffuseurEvenements, AutoCloseable {
             this.sortie = sortie;
             this.diffuseur = diffuseur;
             this.file = capacite > 0 ? new ArrayBlockingQueue<>(capacite) : null;
-            this.ecrivain = capacite > 0 ? Thread.ofVirtual().name("sse-client").start(this::boucleEcriture) : null;
+            this.ecrivain = capacite > 0
+                    ? Thread.ofPlatform().daemon(true).name("sse-client").start(this::boucleEcriture) : null;
         }
 
         /** Dépose (ou écrit, en mode synchrone) ; renvoie false si le client est parti ou trop lent. */

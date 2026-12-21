@@ -67,7 +67,9 @@ public final class ServeurRegie implements AutoCloseable {
             "js", "text/javascript; charset=utf-8", "svg", "image/svg+xml");
 
     private final HttpsServer serveur;
-    private final ExecutorService executeur = Executors.newVirtualThreadPerTaskExecutor();
+    static { com.medmon.web.ExecuteurWeb.preparerServeurHttp(); }
+
+    private final ExecutorService executeur = com.medmon.web.ExecuteurWeb.creer("regie");
     private final Map<String, AppareilSimule> patients = new LinkedHashMap<>();
     private final MoteurScenarios moteur;
     private final CatalogueScenarios catalogue;
