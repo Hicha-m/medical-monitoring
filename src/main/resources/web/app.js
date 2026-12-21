@@ -9,7 +9,10 @@
  *   - /api/sejours             : patients hospitalisés (identité, motif, seuils adaptés à leur pathologie),
  *                                tenus à jour par les événements « sejour » (admission) et « sortie » ;
  *   - /api/acquittements       : alertes déjà prises en compte (partagé entre tous les écrans, événement « acquittement ») ;
- *   - /api/session             : soignant connecté.
+ *   - /api/escalades           : alertes restées sans réponse (événement « escalade ») : rappel, puis appel du médecin ;
+ *   - /api/tendance            : résumés (min, max, moyenne) pour les courbes longues de la vue détail ;
+ *   - /api/session             : soignant connecté, son rôle et ses droits.
+ * L'alarme sonore est dans alarme.js.
  * Tout est générique par type de paramètre : libellé et unité viennent des événements.
  */
 (() => {
@@ -49,6 +52,8 @@
 
   const $ = (id) => document.getElementById(id);
 
+  const alarme = window.MedmonAlarme.creer({ bouton: $('son'), annoncer: (t) => annoncer('annonce-info', t) });
+
   // ------------------------------------------------------------------ état
   /** chambre -> { chambre, patientId, appareilId, el, derniere, parametres: Map(type -> p) } */
   const chambres = new Map();
@@ -60,6 +65,11 @@
   let recuesPendantChargement = null;
   /** id d'alerte -> { par, a } : acquittements enregistrés par le serveur, identiques sur tous les écrans. */
   const acquittees = new Map();
+  /** clé d'alerte -> { niveau, a } : alertes sans réponse (1 : rappel, 2 : médecin appelé), décidé par le serveur. */
+  const escalades = new Map();
+  const ESCALADE_MEDECIN = 2;
+  /** Soignant connecté : { identifiant, role, droits }. */
+  let session = {};
   let seuils = {};
   /** patientId (IPP) -> séjour en cours : identité, motif, seuils propres au patient. */
   const sejours = new Map();
@@ -83,6 +93,7 @@
   const fmtHeureCourte = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' });
   const fmtJour = new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' });
   const fmtDateHeure = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const fmtJourHeure = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
   const instantMs = (v) => (typeof v === 'number' ? v : Date.parse(v));
   const fmtDate = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   // Formateurs créés une fois : toLocaleString à chaque appel coûte cher à des milliers de mesures/s.
@@ -137,6 +148,15 @@
     return a.gravite === 'CRITIQUE' ? `Critique · ${n}` : n.replace(/^./, (x) => x.toUpperCase());
   }
   const classesAlerte = (a) => `${a.niveau}${a.gravite === 'CRITIQUE' && estClinique(a) ? ' CRITIQUE' : ''}`;
+  /** Niveau d'escalade d'une alerte en cours : 0 si elle est acquittée ou terminée. */
+  const niveauEscalade = (a) => (estActive(a) && !acquittees.has(a.id) ? escalades.get(cleAlerte(a))?.niveau || 0 : 0);
+  const estCritique = (a) => estClinique(a) && a.gravite === 'CRITIQUE';
+  /** Ordre du bandeau : médecin appelé, critiques, rappels, avertissements, signaux perdus, puis les acquittées. */
+  function rang(a) {
+    if (acquittees.has(a.id)) return 5;
+    const e = niveauEscalade(a);
+    return e === ESCALADE_MEDECIN ? 0 : estCritique(a) ? 1 : e ? 2 : estClinique(a) ? 3 : 4;
+  }
   const texteAcquittement = (id) => {
     const q = acquittees.get(id);
     return q ? `acquittée par ${q.par} à ${fmtHeureCourte.format(q.a)}` : '';
@@ -193,12 +213,12 @@
    * point brillant sur la dernière valeur. Utilisé par les cartes et par la vue détail.
    */
   function tracerSerie(canvas, { type, points, debut, fin, couleurLigne, periodesAlerte = [], axes = false, tRendu = null,
-                                 seuil = seuils[type] }) {
+                                 seuil = seuils[type], bande = false }) {
     const { ctx, w, h } = preparer(canvas);
     if (w < 10 || h < 10) return;   // pas encore mis en page
     const marge = axes ? { g: 34, d: 8, h: 8, b: 22 } : { g: 2, d: 6, h: 6, b: 6 };
     const lw = w - marge.g - marge.d, lh = h - marge.h - marge.b;
-    const { lo, hi } = bornesY(type, points.map((p) => p.v), seuil);
+    const { lo, hi } = bornesY(type, bande ? points.flatMap((p) => [p.min ?? p.v, p.max ?? p.v]) : points.map((p) => p.v), seuil);
     const X = (t) => marge.g + ((t - debut) / (fin - debut)) * lw;
     const Y = (v) => marge.h + (1 - (v - lo) / (hi - lo)) * lh;
 
@@ -240,7 +260,7 @@
       for (let i = 0; i <= nbTicks; i++) {
         const t = debut + ((fin - debut) * i) / nbTicks;
         ctx.textAlign = i === 0 ? 'left' : i === nbTicks ? 'right' : 'center';
-        ctx.fillText((fin - debut < 10 * 60000 ? fmtHeure : fmtHeureCourte).format(t), X(t), marge.h + lh + 6);
+        ctx.fillText((fin - debut < 10 * 60000 ? fmtHeure : fin - debut > 36 * 3600e3 ? fmtJourHeure : fmtHeureCourte).format(t), X(t), marge.h + lh + 6);
       }
     }
 
@@ -252,17 +272,29 @@
     ctx.rect(marge.g, 0, lw, h);
     ctx.clip();
 
+    // Bande minimum–maximum : une chute brève reste visible, la moyenne seule l'effacerait.
+    if (bande) {
+      ctx.beginPath();
+      visibles.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(p.max ?? p.v)) : ctx.moveTo(X(p.t), Y(p.max ?? p.v))));
+      for (let i = visibles.length - 1; i >= 0; i--) ctx.lineTo(X(visibles[i].t), Y(visibles[i].min ?? visibles[i].v));
+      ctx.closePath();
+      ctx.fillStyle = alpha(couleurLigne, 0.22);
+      ctx.fill();
+    }
+
     // Remplissage léger sous la courbe.
     ctx.beginPath();
     visibles.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(p.v)) : ctx.moveTo(X(p.t), Y(p.v))));
     ctx.lineTo(X(visibles.at(-1).t), marge.h + lh);
     ctx.lineTo(X(visibles[0].t), marge.h + lh);
     ctx.closePath();
-    const degrade = ctx.createLinearGradient(0, marge.h, 0, marge.h + lh);
-    degrade.addColorStop(0, alpha(couleurLigne, 0.18));
-    degrade.addColorStop(1, alpha(couleurLigne, 0));
-    ctx.fillStyle = degrade;
-    ctx.fill();
+    if (!bande) {
+      const degrade = ctx.createLinearGradient(0, marge.h, 0, marge.h + lh);
+      degrade.addColorStop(0, alpha(couleurLigne, 0.18));
+      degrade.addColorStop(1, alpha(couleurLigne, 0));
+      ctx.fillStyle = degrade;
+      ctx.fill();
+    }
 
     // Ligne lumineuse.
     ctx.beginPath();
@@ -590,7 +622,8 @@
     const silencieuse = signalPerdu || ((c.derniere > 0 || c.historiqueCharge) && Date.now() - c.derniere > SILENCE_MS);
     const toutesAcquittees = actives.length > 0 && actives.every((a) => acquittees.has(a.id));
     // Rien n'a changé depuis la dernière fois : on ne touche pas au DOM (évite des recalculs de mise en page).
-    let signature = `${niveau}|${critique}|${signalPerdu}|${silencieuse}|${toutesAcquittees}`;
+    const escalade = actives.reduce((n, a) => Math.max(n, niveauEscalade(a)), 0);
+    let signature = `${niveau}|${critique}|${signalPerdu}|${silencieuse}|${toutesAcquittees}|${escalade}`;
     for (const p of c.parametres.values()) signature += `|${p.type}:${activeDe(c.patientId, p.type)?.niveau}`;
     if (signature === c.signature) return;
     c.signature = signature;
@@ -599,6 +632,7 @@
     c.el.classList.toggle('CRITIQUE', critique);
     c.el.classList.toggle('SIGNAL_PERDU', signalPerdu);
     c.el.classList.toggle('acquittee', toutesAcquittees);
+    c.el.classList.toggle('escaladee', escalade > 0);
     c.el.classList.toggle('silencieuse', silencieuse);
     c.el.querySelector('.silence').hidden = !silencieuse;
     const gravite = critique ? 'critique ' : '';
@@ -655,7 +689,12 @@
     if (recuesPendantChargement && enDirect) recuesPendantChargement.add(cle);
     // Alerte rattrapée en base après une panne : elle remplace sa version provisoire (sans id).
     const provisoire = a.id != null ? alertes.get(cleProvisoire(a)) : undefined;
-    if (provisoire) alertes.delete(cleProvisoire(a));
+    if (provisoire) {
+      const k = cleProvisoire(a);
+      alertes.delete(k);
+      if (escalades.has(k)) { escalades.set(cle, escalades.get(k)); escalades.delete(k); }
+    }
+    if (a.fin != null) escalades.delete(cle);
     const avant = alertes.get(cle) || provisoire;
     alertes.set(cle, a);
     invaliderActives();
@@ -706,40 +745,109 @@
   // ------------------------------------------------------------------ bandeau, indicateurs, journal
   /** Les vues globales (bandeau, indicateurs, journal) sont reconstruites par la boucle de rendu, au plus 4 fois/s. */
   let alertesSales = false;
-  function majAlertesGlobales() { alertesSales = true; }
+  function majAlertesGlobales() {
+    alertesSales = true;
+    // Le son ne passe pas par la boucle de rendu : elle s'arrête quand l'onglet est caché, l'alarme non.
+    if (sonPrevu) return;
+    sonPrevu = true;
+    queueMicrotask(() => { sonPrevu = false; majSon(); });
+  }
+  let sonPrevu = false;
+  function majSon(initial = false) {
+    alarme.mettreAJour([...alertes].filter(([, a]) => estActive(a) && !acquittees.has(a.id)).map(([cle, a]) => ({
+      cle, motif: estCritique(a) ? 'critique' : estClinique(a) ? 'avertissement' : 'technique', escalade: niveauEscalade(a),
+    })), initial);
+  }
   function appliquerAlertesGlobales() {
     alertesSales = false;
     majBandeau();
+    majAppelMedecin();
     majIndicateurs();
     majBadge();
     if (vue === 'journal') majJournal();
     if (detail.chambre) majDetailAlertes();
   }
 
+  /**
+   * Alertes affichées dans le bandeau replié (P-07) : à 170 patients, 69 alertes occupaient tout le premier écran et
+   * cachaient les patients. Les plus urgentes d'abord ; le reste derrière un bouton, dans une zone qui défile.
+   */
+  const BANDEAU_MAX = 8;
+  let bandeauDeplie = false;
   function majBandeau() {
-    const actives = toutesActives();
+    const actives = toutesActives().map((a) => [rang(a), a]).sort((x, y) => x[0] - y[0] || x[1].debut - y[1].debut).map((x) => x[1]);
     const bandeau = $('bandeau');
     bandeau.hidden = actives.length === 0;
-    $('bandeau-titre').textContent = `${actives.length} alerte${actives.length > 1 ? 's' : ''} en cours`;
+    const critiques = actives.filter((a) => estCritique(a) && !acquittees.has(a.id)).length;
+    $('bandeau-titre').textContent = `${actives.length} alerte${actives.length > 1 ? 's' : ''} en cours`
+        + (critiques ? `, dont ${critiques} critique${critiques > 1 ? 's' : ''}` : '');
+    // Une seule en trop ne vaut pas un bouton.
+    const replie = !bandeauDeplie && actives.length > BANDEAU_MAX + 1;
+    const visibles = replie ? actives.slice(0, BANDEAU_MAX) : actives;
+    const plus = $('bandeau-plus');
+    plus.hidden = actives.length <= BANDEAU_MAX + 1;
+    plus.textContent = replie ? `+ ${actives.length - BANDEAU_MAX} autres` : 'Réduire';
+    plus.setAttribute('aria-expanded', String(!replie));
     const liste = $('liste-alertes');
-    liste.replaceChildren(...actives.map((a) => {
+    liste.classList.toggle('depliee', !replie && actives.length > BANDEAU_MAX + 1);
+    const defilement = liste.scrollTop;
+    liste.replaceChildren(...visibles.map((a) => {
       const li = document.createElement('li');
       const b = document.createElement('button');
+      const escalade = niveauEscalade(a);
       b.type = 'button';
-      b.className = `${classesAlerte(a)}${acquittees.has(a.id) ? ' acquittee' : ''}`;
+      b.className = `${classesAlerte(a)}${acquittees.has(a.id) ? ' acquittee' : ''}${escalade ? ' escaladee' : ''}`;
       if (acquittees.has(a.id)) b.title = texteAcquittement(a.id);
       b.dataset.chambre = a.chambre;
-      b.innerHTML = '<span class="niveau"></span><span class="quoi"></span><span class="duree"></span>';
+      b.innerHTML = '<span class="niveau"></span><span class="quoi"></span><span class="sans-reponse"></span><span class="duree"></span>';
       b.querySelector('.niveau').textContent = libelleNiveau(a);
       b.querySelector('.quoi').textContent = a.niveau === 'SIGNAL_PERDU'
           ? `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} · aucune mesure`
           : `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`;
+      b.querySelector('.sans-reponse').textContent = escalade === ESCALADE_MEDECIN ? 'médecin appelé' : escalade ? 'sans réponse' : '';
       b.querySelector('.duree').dataset.debut = a.debut;
       b.querySelector('.duree').textContent = duree(Date.now() - a.debut);
       b.addEventListener('click', () => ouvrirDetail(a.chambre));
       li.appendChild(b);
       return li;
     }));
+    liste.scrollTop = defilement;
+  }
+
+  /** Bandeau d'appel : la plus ancienne alerte arrivée au niveau « médecin », avec de quoi agir tout de suite. */
+  function majAppelMedecin() {
+    const appels = toutesActives().filter((a) => niveauEscalade(a) === ESCALADE_MEDECIN);
+    const bloc = $('appel-medecin');
+    bloc.hidden = appels.length === 0;
+    if (!appels.length) return;
+    const a = appels[0];
+    const s = sejours.get(a.patientId);
+    $('appel-titre').textContent = session.role === 'MEDECIN' ? 'Vous êtes appelé' : 'Médecin appelé';
+    $('appel-texte').textContent = `Ch. ${a.chambre}${s ? ` · ${s.nom.toLocaleUpperCase('fr-FR')} ${s.prenom}` : ''} · ${
+      libelleNiveau(a).toLowerCase()} · ${a.niveau === 'SIGNAL_PERDU' ? `${abreviation(a.type, a.libelle)} aucune mesure`
+      : `${abreviation(a.type, a.libelle)} ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`} · sans réponse depuis ${
+      duree(Date.now() - a.debut)}${s?.medecin ? ` · ${s.medecin}` : ''}${appels.length > 1 ? ` · et ${appels.length - 1} autre${appels.length > 2 ? 's' : ''}` : ''}`;
+    $('appel-ouvrir').dataset.chambre = a.chambre;
+  }
+
+  /** Le serveur signale une alerte restée sans réponse. */
+  function recevoirEscalade(e) {
+    const cle = cleAlerte(e.alerte);
+    if (fermees.has(cle)) return;
+    escalades.set(cle, { niveau: e.niveau, a: e.a });
+    annoncer('annonce-alerte', `${e.niveau === ESCALADE_MEDECIN ? 'Médecin appelé' : 'Alerte sans réponse'}, chambre ${e.alerte.chambre}`);
+    const c = chambres.get(e.alerte.chambre);
+    if (c) majEtatCarte(c);
+    majAlertesGlobales();
+  }
+
+  async function chargerEscalades() {
+    const liste = await lireJson('/api/escalades');
+    if (!liste) return;
+    escalades.clear();
+    for (const e of liste) escalades.set(cleAlerte(e.alerte), { niveau: e.niveau, a: e.a });
+    for (const c of chambres.values()) majEtatCarte(c);
+    majAlertesGlobales();
   }
 
   function majBadge() {
@@ -838,6 +946,10 @@
     detail.series = new Map();
     $('detail-chambre').textContent = chambre;
     majDossier();
+    $('export-fhir').href = `/fhir/Patient/${encodeURIComponent(c.patientId)}/$everything`;
+    $('export-hl7').href = `/hl7/oru?patient=${encodeURIComponent(c.patientId)}`;
+    $('export-fhir').download = `fhir-${c.patientId}.json`;
+    $('export-hl7').download = `oru-${c.patientId}.hl7`;
     $('voile').hidden = false;
     $('detail').hidden = false;
     $('detail-fermer').focus();
@@ -908,7 +1020,8 @@
       $('detail-alerte-texte').textContent = (a.niveau === 'SIGNAL_PERDU'
           ? `Plus aucune mesure depuis ${fmtHeure.format(a.debut)} (dernière valeur ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}), depuis ${duree(Date.now() - a.debut)}`
           : `Déclenchée à ${fmtHeure.format(a.debut)} à ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}, en cours depuis ${duree(Date.now() - a.debut)}`)
-          + (acquittees.has(a.id) ? ` · ${texteAcquittement(a.id)}` : '');
+          + (acquittees.has(a.id) ? ` · ${texteAcquittement(a.id)}` : '')
+          + (niveauEscalade(a) === ESCALADE_MEDECIN ? ' · médecin appelé' : niveauEscalade(a) ? ' · sans réponse, rappel envoyé' : '');
       const bouton = $('detail-acquitter');
       const deja = actives.every((x) => acquittees.has(x.id));
       bouton.disabled = deja || actives.every((x) => x.id == null);
@@ -940,6 +1053,8 @@
     if (!c) return;
     const chambreDemandee = detail.chambre, minutes = detail.minutes;
     const patient = encodeURIComponent(c.patientId);
+    // Un point toutes les 5 min sur 24 h, toutes les heures sur 7 jours : au plus 360 points par courbe.
+    const pas = minutes > 1440 ? 60 : minutes > 360 ? 5 : 1;
     // Toutes les requêtes partent ensemble (P-05) : avant, elles s'enchaînaient (6 à 12 allers-retours
     // à l'ouverture du détail, soit ≈ 1 à 2 s à 150 ms de latence).
     const series = await Promise.all([...c.parametres.values()].map(async (p) => {
@@ -947,14 +1062,16 @@
       // purgées par le budget de stockage, et les relire toutes coûterait cher à la base).
       const [brutes, resumes] = await Promise.all([
         lireJson(`/api/historique?patient=${patient}&type=${p.type}&minutes=${Math.min(minutes, 10)}`),
-        minutes > 10 ? lireJson(`/api/tendance?patient=${patient}&type=${p.type}&heures=${Math.ceil(minutes / 60)}`) : null,
+        minutes > 10 ? lireJson(`/api/tendance?patient=${patient}&type=${p.type}&heures=${Math.ceil(minutes / 60)}&pas=${pas}`) : null,
       ]);
       let points = (brutes || []).map((m) => ({ t: m.horodatage, v: m.valeur }));
       if (minutes > 10) {
+        // Un résumé large (pas de 5 min ou 1 h) contient déjà les dernières minutes : on ne garde que la dernière mesure.
+        if (pas > 1) points = points.slice(-1);
         const debutBrutes = points.length ? points[0].t : Infinity;
-        const depuis = Date.now() - minutes * 60000;
-        const anciens = (resumes || []).filter((a) => a.minute >= depuis && a.minute + 60000 <= debutBrutes)
-            .map((a) => ({ t: a.minute + 30000, v: a.moyenne }));
+        const largeur = pas * 60000, depuis = Date.now() - minutes * 60000;
+        const anciens = (resumes || []).filter((a) => a.minute + largeur > depuis && (pas > 1 || a.minute + largeur <= debutBrutes))
+            .map((a) => ({ t: Math.min(a.minute + largeur / 2, debutBrutes - 1), v: a.moyenne, min: a.min, max: a.max }));
         points = anciens.concat(points);
       }
       return { type: p.type, unite: p.unite, points };
@@ -982,17 +1099,19 @@
     tracerSerie(canvas, {
       type: serie.type, points: serie.points, debut, fin, axes: true, periodesAlerte: periodes,
       couleurLigne: couleurType(serie.type), tRendu: continu ? fin : null, seuil: seuilDe(c.patientId, serie.type),
+      bande: detail.minutes > 10,
     });
+    $('legende-bande').hidden = detail.minutes <= 10;
     if (!avecStats) return;
-    // Statistiques sur la période affichée.
-    const vals = serie.points.filter((p) => p.t >= debutPeriode).map((p) => p.v);
+    // Statistiques sur la période affichée ; un résumé compte par son minimum et son maximum, pas par sa moyenne.
+    const vus = serie.points.filter((p) => p.t >= debutPeriode);
     const s = seuilDe(c.patientId, serie.type);
-    const hors = s ? vals.filter((v) => v < s.min || v > s.max).length : 0;
-    const stats = vals.length ? [
-      ['Minimum', `${valeurAffichee(Math.min(...vals), serie.type)} ${serie.unite}`],
-      ['Maximum', `${valeurAffichee(Math.max(...vals), serie.type)} ${serie.unite}`],
-      ['Moyenne', `${nombre(vals.reduce((a, b) => a + b, 0) / vals.length, 1)} ${serie.unite}`],
-      ['Hors plage', `${nombre((hors / vals.length) * 100, 0)} %`],
+    const hors = s ? vus.filter((p) => (p.min ?? p.v) < s.min || (p.max ?? p.v) > s.max).length : 0;
+    const stats = vus.length ? [
+      ['Minimum', `${valeurAffichee(Math.min(...vus.map((p) => p.min ?? p.v)), serie.type)} ${serie.unite}`],
+      ['Maximum', `${valeurAffichee(Math.max(...vus.map((p) => p.max ?? p.v)), serie.type)} ${serie.unite}`],
+      ['Moyenne', `${nombre(vus.reduce((a, p) => a + p.v, 0) / vus.length, 1)} ${serie.unite}`],
+      [detail.minutes > 10 ? 'Temps avec un écart' : 'Hors plage', `${nombre((hors / vus.length) * 100, 0)} %`],
     ] : [['Mesures', 'aucune sur la période']];
     $('detail-stats').replaceChildren(...stats.map(([dt, dd]) => {
       const div = document.createElement('div');
@@ -1143,6 +1262,10 @@
   async function chargerSession() {
     const s = await lireJson('/api/session');
     const bloc = $('session');
+    session = s || {};
+    // Sans liste de droits (connexion désactivée, ancien serveur), c'est le serveur qui tranche.
+    $('detail-exports').hidden = Array.isArray(session.droits) && !session.droits.includes('EXPORTER');
+    majAlertesGlobales();
     if (!bloc || !s || !s.identifiant) return;
     $('session-nom').textContent = s.identifiant;
     bloc.hidden = false;
@@ -1394,7 +1517,7 @@
   function chargerPhoto() {
     const sejoursCharges = chargerSejours();
     return Promise.all([
-      chargerSeuils(), chargerAlertes(), chargerAcquittements(),
+      chargerSeuils(), chargerAlertes(), chargerAcquittements(), chargerEscalades(),
       sejoursCharges.then(() => Promise.all([chargerDernieres(), chargerRecentes()])),
     ]);
   }
@@ -1423,7 +1546,7 @@
         premiereOuverture = false;
         // Une alerte levée entre la photo et l'ouverture du flux ne serait dans aucun des deux : on relit
         // l'état des alertes une fois le flux ouvert, après la photo (chargerAlertes ne se chevauche pas).
-        photoInitiale.finally(() => { chargerSejours(); chargerAlertes(); chargerAcquittements(); });
+        photoInitiale.finally(() => { chargerSejours(); chargerAlertes(); chargerAcquittements(); chargerEscalades(); });
         return;
       }
       chargerPhoto();
@@ -1433,6 +1556,7 @@
     source.addEventListener('mesures', (e) => lire(e, (liste) => { for (const m of liste) recevoirMesure(m); }));
     source.addEventListener('alerte', (e) => lire(e, (a) => recevoirAlerte(a, true)));
     source.addEventListener('acquittement', (e) => lire(e, recevoirAcquittement));
+    source.addEventListener('escalade', (e) => lire(e, recevoirEscalade));
     source.addEventListener('sejour', (e) => lire(e, recevoirSejour));
     source.addEventListener('sortie', (e) => lire(e, recevoirSortie));
     source.addEventListener('error', () => {
@@ -1457,6 +1581,7 @@
     $('date-jour').textContent = fmtDate.format(maintenant).replace(/^./, (x) => x.toUpperCase());
     for (const c of chambres.values()) majEtatCarte(c);
     for (const el of document.querySelectorAll('#liste-alertes .duree')) el.textContent = duree(Date.now() - Number(el.dataset.debut));
+    majAppelMedecin();
     majIndicateurs();
     if (detail.chambre) { majDetailAlertes(); }
     if (vue === 'journal') majJournal();
@@ -1484,6 +1609,9 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') fermerDetail(); });
   window.addEventListener('resize', () => planifierRedessin('detail'));
 
+  $('bandeau-plus').addEventListener('click', () => { bandeauDeplie = !bandeauDeplie; majBandeau(); });
+  $('appel-ouvrir').addEventListener('click', (e) => ouvrirDetail(e.currentTarget.dataset.chambre));
+
   changerVue(location.hash.slice(1));
   tic();
   setInterval(tic, 1000);
@@ -1491,5 +1619,6 @@
   chargerSession();
   // Flux temps réel et photo de l'état en parallèle, sans s'attendre.
   const photoInitiale = chargerPhoto();
+  photoInitiale.finally(() => majSon(true));   // l'état trouvé en arrivant ; ensuite, toute nouvelle alerte sonne
   connecter();
 })();

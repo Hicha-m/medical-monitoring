@@ -201,6 +201,19 @@ public final class Configuration {
                 dureesParType("alertes.delaiPerteSignalMs."));
     }
 
+    /** Délais d'escalade des alertes non acquittées (clés escalade.&lt;gravité&gt;.*, ADR 0023) ; 0 = niveau supprimé. */
+    public com.medmon.traitement.Escalade.Delais delaisEscalade(com.medmon.modele.Gravite gravite) {
+        boolean critique = gravite == com.medmon.modele.Gravite.CRITIQUE;
+        String prefixe = "escalade." + (critique ? "critique" : "avertissement");
+        try {
+            return new com.medmon.traitement.Escalade.Delais(
+                    Duration.ofSeconds(entier(prefixe + ".rappelSecondes", critique ? 60 : 300, 0, 86_400)),
+                    Duration.ofSeconds(entier(prefixe + ".medecinSecondes", critique ? 180 : 900, 0, 86_400)));
+        } catch (IllegalArgumentException e) {
+            throw new ConfigurationInvalideException(prefixe + " : " + e.getMessage());
+        }
+    }
+
     /** Délais optionnels par paramètre : &lt;prefixe&gt;&lt;TYPE&gt; en millisecondes. */
     private Map<TypeParametre, Duration> dureesParType(String prefixe) {
         Map<TypeParametre, Duration> r = new EnumMap<>(TypeParametre.class);
@@ -267,6 +280,8 @@ public final class Configuration {
         verifier(erreurs, () -> entier("sse.clientsMax", 1, 10_000));
         verifier(erreurs, this::seuils);
         verifier(erreurs, this::reglesAlerte);
+        for (var g : com.medmon.modele.Gravite.values()) verifier(erreurs, () -> delaisEscalade(g));
+        verifier(erreurs, () -> booleen("interop.active", true));
         verifier(erreurs, () -> choix("securite.mode", "developpement", "production"));
         verifier(erreurs, () -> choix("reception.certificatClient", "obligatoire", "desactive"));
         verifier(erreurs, () -> booleen("reception.verifierIdentiteAppareil", true));

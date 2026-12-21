@@ -474,3 +474,48 @@ button.tuile[aria-pressed="true"] { border-color: var(--texte-3); box-shadow: in
 .revoir::backdrop { background: rgba(0, 0, 0, 0.6); }
 .col-statut { white-space: nowrap; }
 .col-statut .bouton-lien { margin-left: 10px; }
+
+/* ---------- Alarme sonore, escalade, bandeau replié (ADR 0023, P-07) ---------- */
+.son {
+  display: inline-flex; align-items: center; gap: 7px; cursor: pointer; white-space: nowrap;
+  padding: 6px 12px; border-radius: 999px; border: 1px solid var(--filet); background: var(--panneau);
+  color: var(--texte-2); font: inherit; font-size: 12.5px; font-variant-numeric: tabular-nums;
+}
+.son:hover { color: var(--texte); border-color: var(--filet-fort); }
+.son svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.son .barre-son { display: none; }
+.son[data-etat="bloque"], .son[data-etat="pause"] { color: var(--basse); border-color: rgba(246, 183, 60, 0.45); }
+.son[data-etat="bloque"] .ondes, .son[data-etat="pause"] .ondes { display: none; }
+.son[data-etat="bloque"] .barre-son, .son[data-etat="pause"] .barre-son { display: inline; }
+
+.bandeau { flex-wrap: nowrap; align-items: flex-start; }
+.bandeau-titre { padding-top: 5px; }
+.liste-alertes { flex: 1; min-width: 0; }
+.liste-alertes.depliee { max-height: 34vh; overflow-y: auto; }
+.bandeau-plus {
+  flex: none; cursor: pointer; padding: 5px 12px; border-radius: 999px; font: inherit; font-size: 12.5px; font-weight: 600;
+  color: var(--texte); background: transparent; border: 1px solid rgba(255, 93, 93, 0.45); white-space: nowrap;
+}
+.bandeau-plus:hover { background: var(--haute-fond); }
+.liste-alertes .sans-reponse { color: var(--haute); font-weight: 600; font-size: 11.5px; }
+.liste-alertes .sans-reponse:empty { display: none; }
+.liste-alertes button.escaladee { border-color: var(--haute); }
+.carte.escaladee { box-shadow: 0 0 0 2px var(--haute), 0 8px 30px -10px rgba(255, 93, 93, 0.6); }
+
+.appel-medecin {
+  display: flex; align-items: center; gap: 14px; margin: 16px 28px 0; padding: 10px 16px;
+  border-radius: var(--rayon); background: var(--haute); color: #1a0505; font-size: 14px;
+}
+.appel-medecin strong { font-size: 15px; white-space: nowrap; }
+.appel-medecin span { flex: 1; min-width: 0; }
+.appel-medecin .bouton { background: #1a0505; color: #fff; }
+
+.legende-bande { width: 14px; height: 10px; border-radius: 2px; display: inline-block; background: rgba(232, 236, 234, 0.25); margin-left: 10px; }
+.detail-exports { display: flex; align-items: center; gap: 10px; }
+.detail-exports h3 { font-size: 13px; font-weight: 500; color: var(--texte-2); margin-right: auto; }
+.detail-exports a { text-decoration: none; }
+@media (max-width: 820px) {
+  .bandeau { flex-wrap: wrap; }
+  .bandeau .liste-alertes { flex-basis: 100%; order: 3; }
+  .appel-medecin { flex-wrap: wrap; margin: 12px 16px 0; }
+}

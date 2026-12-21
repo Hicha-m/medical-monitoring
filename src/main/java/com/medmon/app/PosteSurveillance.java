@@ -37,6 +37,8 @@ public final class PosteSurveillance implements AutoCloseable {
     private final ServeurReception reception;
     private final PipelineTraitement pipeline;
     private final com.medmon.admissions.RegistreSejours registre;
+    /** Relance puis appel du médecin quand personne n'acquitte (ADR 0023). */
+    private final com.medmon.traitement.Escalade escalade;
     /** Vérifie chaque seconde qu'aucun appareil n'est devenu muet (alerte SIGNAL_PERDU). */
     private final ScheduledExecutorService veilleSignaux = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().name("veille-signaux").daemon(true).factory());
@@ -106,6 +108,18 @@ public final class PosteSurveillance implements AutoCloseable {
         web.definirProxysDeConfiance(listeTexte(config.texte("web.proxysDeConfiance", "")));
         web.definirEtatSante(this::etatJson);
         web.definirTraces(repositories.traces());
+        escalade = new com.medmon.traitement.Escalade(
+                config.delaisEscalade(com.medmon.modele.Gravite.CRITIQUE),
+                config.delaisEscalade(com.medmon.modele.Gravite.AVERTISSEMENT),
+                moteur::alertesActives, this::publierEscalade);
+        escalade.reprendre(moteur.alertesActives(), repositories.traces().acquittementsActifs().keySet());
+        web.definirEscalade(() -> com.medmon.web.Json.tableau(escalade.enCours(), com.medmon.web.Json::escalade),
+                escalade::acquitter);
+        if (config.booleen("interop.active", true)) {
+            web.definirInterop(new com.medmon.interop.ServiceInterop(registre::enCours, registre::sejourDe,
+                    s -> moteur.seuilsPour(s.patient().ipp()), repositories.mesures(), pipeline::dernieresMesures,
+                    java.time.Clock.systemUTC()));
+        }
         web.definirDernieres(pipeline::dernieresMesures);
         int pool = config.entier("db.pool.taille", 8, 1, 1000);
         web.definirLecturesBaseMax(Math.max(1, Math.min(config.entier("web.lecturesBaseMax", 4, 1, 1000), pool - 2)));
@@ -117,6 +131,20 @@ public final class PosteSurveillance implements AutoCloseable {
                 ? new com.medmon.persistance.Conservation(repositories.mesures(), config.reglesConservation(),
                         java.time.Clock.systemUTC())
                 : null;
+    }
+
+    /** Tous les écrans d'abord, puis le journal d'audit : une base en panne ne retarde pas l'appel. */
+    private void publierEscalade(com.medmon.traitement.Escalade.Evenement e) {
+        diffuseur.publier("escalade", com.medmon.web.Json.escalade(e));
+        try {
+            repositories.traces().noter(new com.medmon.modele.EntreeAudit(e.a(), "système", "ESCALADE",
+                    "alerte " + (e.alerte().id() == null ? "non enregistrée" : e.alerte().id()) + ", chambre "
+                            + e.alerte().chambre() + " : "
+                            + (e.niveau() == com.medmon.traitement.Escalade.MEDECIN ? "appel du médecin" : "rappel"), null));
+        } catch (RuntimeException ex) {
+            System.getLogger(PosteSurveillance.class.getName())
+                    .log(System.Logger.Level.ERROR, "escalade non notée au journal d'audit", ex);
+        }
     }
 
     private static java.util.Set<String> listeTexte(String valeur) {
@@ -146,6 +174,7 @@ public final class PosteSurveillance implements AutoCloseable {
         veilleSignaux.scheduleAtFixedRate(() -> {
             try {
                 pipeline.verifierSignaux(Instant.now());
+                escalade.verifier(Instant.now());
                 pipeline.rattraperAlertes();
             } catch (RuntimeException e) {
                 System.getLogger(PosteSurveillance.class.getName())
@@ -199,6 +228,7 @@ public final class PosteSurveillance implements AutoCloseable {
         champ(sb, "appareilsRevoquesRefuses", reception.appareilsRevoquesRefuses());
         champ(sb, "deconnexionsInactivite", reception.deconnexionsInactivite());
         champ(sb, "alertesEnAttenteBase", pipeline.alertesEnAttenteBase());
+        champ(sb, "alertesEscaladees", escalade.enCours().size());
         champ(sb, "sejoursEnCours", registre.enCours().size());
         champ(sb, "messagesSih", reception.messagesSih());
         champ(sb, "messagesSihRefuses", reception.messagesSihRefuses());

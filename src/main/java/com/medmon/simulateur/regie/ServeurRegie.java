@@ -123,6 +123,29 @@ public final class ServeurRegie implements AutoCloseable {
         this.hopital = h;
         serveur.createContext("/api/sortie", gerer(this::faireSortir, true));
         serveur.createContext("/api/admettre", gerer(this::admettre, true));
+        serveur.createContext("/api/anomalies", gerer(this::reglerAnomalies, true));
+    }
+
+    /** Seuils par défaut de la configuration : ceux du poste si les deux programmes lisent le même fichier. */
+    private volatile Map<TypeParametre, com.medmon.modele.Seuil> seuilsParDefaut = Map.of();
+
+    /** Permet d'afficher, pour chaque patient, la plage que le poste applique vraiment (selon sa pathologie). */
+    public void definirSeuils(Map<TypeParametre, com.medmon.modele.Seuil> parDefaut) {
+        this.seuilsParDefaut = Map.copyOf(parDefaut);
+    }
+
+    /** POST /api/anomalies : probabilite=0.0002, fréquence des épisodes spontanés de toute l'unité. */
+    private void reglerAnomalies(HttpExchange ex) throws IOException {
+        Map<String, String> f = formulaireCommande(ex);
+        if (f == null) return;
+        try {
+            double p = Double.parseDouble(f.getOrDefault("probabilite", ""));
+            hopital.definirProbabiliteAnomalie(p);
+            journal.noter(utilisateur(ex), "toute l'unité", "épisodes spontanés : probabilité " + p + " par mesure");
+            repondreJson(ex, 200, "{\"probabilite\":" + Json.nombre(p) + "}");
+        } catch (IllegalArgumentException e) {   // couvre aussi un nombre illisible
+            repondreJson(ex, 400, Json.erreur("'probabilite' : un nombre entre 0 et 1"));
+        }
     }
 
     /** POST /api/sortie : appareil=APP-101, motif=RETOUR_DOMICILE (DECES, TRANSFERT_REANIMATION...). */
@@ -165,12 +188,13 @@ public final class ServeurRegie implements AutoCloseable {
         StringBuilder sb = new StringBuilder("{\"maintenant\":").append(System.currentTimeMillis());
         sb.append(",\"utilisateur\":").append(Json.texte(utilisateur(ex)));
         sb.append(",\"hopital\":").append(hopital != null);
+        if (hopital != null) sb.append(",\"anomalies\":").append(Json.nombre(hopital.probabiliteAnomalie()));
         sb.append(",\"patients\":[");
         boolean premier = true;
         for (AppareilSimule a : patients.values()) {
             if (!premier) sb.append(',');
             premier = false;
-            patientJson(sb, a, hopital);
+            patientJson(sb, a, hopital, seuilsParDefaut);
         }
         sb.append("],\"executions\":[");
         premier = true;
@@ -201,7 +225,9 @@ public final class ServeurRegie implements AutoCloseable {
         repondreJson(ex, 200, sb.append("]}").toString());
     }
 
-    private static void patientJson(StringBuilder sb, AppareilSimule a, com.medmon.simulateur.HopitalSimule h) {
+    private static void patientJson(StringBuilder sb, AppareilSimule a, com.medmon.simulateur.HopitalSimule h,
+                                    Map<TypeParametre, com.medmon.modele.Seuil> parDefaut) {
+        Map<TypeParametre, com.medmon.modele.Seuil> seuils = parDefaut;
         long maintenant = System.currentTimeMillis();
         sb.append("{\"patient\":").append(Json.texte(a.patientId()))
           .append(",\"enVeille\":").append(a.enVeille());
@@ -209,10 +235,13 @@ public final class ServeurRegie implements AutoCloseable {
             var s = h.sejourDe(a.appareilId());
             if (s.isPresent()) {
                 var p = s.get().patient();
+                var pathologie = s.get().pathologieConnue();
+                seuils = pathologie.seuils(parDefaut);   // même calcul que le poste (RegistreSejours)
                 sb.append(",\"nom\":").append(Json.texte(p.nomAffiche()))
                   .append(",\"age\":").append(p.age(java.time.LocalDate.now()))
                   .append(",\"sexe\":").append(Json.texte(p.sexe()))
                   .append(",\"motif\":").append(Json.texte(s.get().motif()))
+                  .append(",\"pathologie\":").append(Json.texte(pathologie.libelle()))
                   .append(",\"sejour\":").append(Json.texte(s.get().id()));
             }
             h.prochainEvenement(a.appareilId()).ifPresent(t -> sb.append(",\"prochain\":").append(t.toEpochMilli()));
@@ -240,6 +269,7 @@ public final class ServeurRegie implements AutoCloseable {
               .append(",\"periodeMs\":").append(v.periode().toMillis())
               .append(",\"valeur\":").append(valeurs.containsKey(t) ? Json.nombre(Math.round(valeurs.get(t) * 10) / 10.0) : "null")
               .append(",\"coupe\":").append(coupes.contains(t))
+              .append(seuilJson(seuils.get(t), parDefaut.get(t)))
               .append(",\"episode\":").append(Json.texte(v.generateur().etat().name()));
             if (v.generateur() instanceof GenerateurPilote p) {
                 sb.append(",\"pilote\":").append(p.pilote())
@@ -248,6 +278,14 @@ public final class ServeurRegie implements AutoCloseable {
             sb.append('}');
         }
         sb.append("]}");
+    }
+
+    /** Plage normale et seuils critiques du patient ; {@code adapte} : la pathologie change ceux par défaut. */
+    private static String seuilJson(com.medmon.modele.Seuil s, com.medmon.modele.Seuil parDefaut) {
+        if (s == null) return "";
+        return ",\"seuil\":{\"min\":" + Json.nombre(s.min()) + ",\"max\":" + Json.nombre(s.max())
+                + ",\"critiqueMin\":" + Json.nombre(s.critiqueMin()) + ",\"critiqueMax\":" + Json.nombre(s.critiqueMax())
+                + ",\"adapte\":" + !s.equals(parDefaut) + "}";
     }
 
     private void scenarios(HttpExchange ex) throws IOException {

@@ -96,6 +96,8 @@ public final class HopitalSimule implements AutoCloseable {
     /** Sorties envoyées récemment, renvoyées à chaque reconnexion du SIH (le poste les ignore s'il les a déjà). */
     private final Deque<String> sortiesRecentes = new ArrayDeque<>();
     private final String prefixeSejour;
+    /** Probabilité d'épisode spontané par mesure, avant l'instabilité de la pathologie ; réglable en direct (régie). */
+    private volatile double probabiliteAnomalie;
     private volatile Consumer<String> sih = ligne -> { };
     private ScheduledExecutorService tache;
 
@@ -104,6 +106,7 @@ public final class HopitalSimule implements AutoCloseable {
         this.reglages = Objects.requireNonNull(reglages, "reglages");
         this.periodes = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(periodes));   // ordre d'envoi gardé
         this.horloge = Objects.requireNonNull(horloge, "horloge");
+        this.probabiliteAnomalie = reglages.probabiliteAnomalie();
         long graine = reglages.graine() == 0 ? System.nanoTime() : reglages.graine();
         this.aleatoire = new Random(graine);
         this.generateur = new GenerateurPatients(graine);
@@ -205,7 +208,7 @@ public final class HopitalSimule implements AutoCloseable {
         Instant fin = admission.plus(Duration.ofMillis((long) (duree.toMillis() * ad.momentIssue())));
         lit.prochain = fin.isBefore(maintenant) ? maintenant.plus(Duration.ofMinutes(1)) : fin;
         lit.physiologie = new PhysiologiePatient(ad.pathologie(), periodes, new Random(aleatoire.nextLong()),
-                reglages.probabiliteAnomalie());
+                probabiliteAnomalie);
         lit.physiologie.evoluer(dejaEcoule);
         // Le SIH d'abord, puis le moniteur : le poste sait qui est branché avant la première mesure.
         sih.accept(CodecAdmission.admission(s));
@@ -291,6 +294,27 @@ public final class HopitalSimule implements AutoCloseable {
             Duration coupure = Duration.ofSeconds(45 + aleatoire.nextInt(75));
             a.couperReseau(coupure);
             JOURNAL.info(() -> "Panne : moniteur de la chambre " + a.chambre() + " redémarre (" + coupure.toSeconds() + " s)");
+        }
+    }
+
+    public double probabiliteAnomalie() { return probabiliteAnomalie; }
+
+    /**
+     * Fréquence des épisodes spontanés de toute l'unité : patients présents et à venir. Chaque pathologie garde son
+     * instabilité relative. Sert à calmer l'unité pendant une démonstration, sans toucher au réglage par défaut.
+     */
+    public void definirProbabiliteAnomalie(double p) {
+        if (!(p >= 0 && p <= 1)) throw new IllegalArgumentException("probabilité attendue entre 0 et 1");
+        verrou.lock();
+        try {
+            probabiliteAnomalie = p;
+            for (Lit lit : lits) {
+                if (lit.sejour == null) continue;
+                double duPatient = Math.min(1, p * lit.physiologie.pathologie().instabilite());
+                lit.physiologie.voies().forEach(v -> v.generateur().definirProbabiliteAnomalie(duPatient));
+            }
+        } finally {
+            verrou.unlock();
         }
     }
 
