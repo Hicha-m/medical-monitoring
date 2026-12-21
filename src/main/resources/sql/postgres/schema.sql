@@ -174,3 +174,17 @@ CREATE TABLE IF NOT EXISTS bilan_sejour (
     points       BYTEA       NOT NULL,
     PRIMARY KEY (sejour_id, type)
 );
+
+-- Identités chiffrées (ADR 0021) : les colonnes nominatives contiennent « c1:... » (AES-256-GCM). date_naissance ne
+-- garde alors que l'année (1er janvier) ; la date complète est ici, chiffrée.
+ALTER TABLE patient ADD COLUMN IF NOT EXISTS naissance TEXT NULL;
+
+-- Certificats d'appareils révoqués (ADR 0020). serie = '*' : tous les certificats de l'appareil.
+CREATE TABLE IF NOT EXISTS revocation (
+    appareil_id TEXT NOT NULL,
+    serie       TEXT NOT NULL,
+    motif       TEXT NULL,
+    revoque_par TEXT NULL,
+    revoque_le  TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (appareil_id, serie)
+);

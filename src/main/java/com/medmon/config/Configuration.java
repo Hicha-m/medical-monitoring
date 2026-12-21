@@ -288,6 +288,8 @@ public final class Configuration {
         verifier(erreurs, () -> choix("web.connexion", "obligatoire", "desactivee"));
         verifier(erreurs, () -> texte("web.comptes"));
         verifier(erreurs, () -> entier("web.sessionHeures", 1, 168));
+        verifier(erreurs, () -> booleen("db.chiffrement", false));
+        verifier(erreurs, () -> entier("sauvegarde.ageMaxHeures", 26, 1, 8760));
         verifier(erreurs, () -> booleen("conservation.active", true));
         verifier(erreurs, () -> entier("conservation.intervalleSecondes", 60, 1, 86_400));
         verifier(erreurs, this::reglesConservation);
@@ -318,6 +320,7 @@ public final class Configuration {
         }
         if (!texte("reception.certificatClient", "").equals("obligatoire")) e.add("reception.certificatClient doit valoir obligatoire en production");
         if (!booleen("reception.verifierIdentiteAppareil", true)) e.add("reception.verifierIdentiteAppareil doit valoir true en production");
+        if (!booleen("db.chiffrement", true)) e.add("db.chiffrement doit valoir true en production");
         if (!texte("web.connexion", "").equals("obligatoire")) e.add("web.connexion doit valoir obligatoire en production");
         return e;
     }

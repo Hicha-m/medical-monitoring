@@ -81,7 +81,7 @@ Il vide les tables au départ.
 terminal, `... com.medmon.simulateur.Simulateur`, et ouvrir https://localhost:8443/ en acceptant le certificat.
 Inutile sans écran : préférer le driver.
 
-`up` crée le compte soignant « driver » (mot de passe dans `target/run/compte.txt`) ; `ss`, `alerts` et `ack`
+`up` crée les comptes « driver » (médecin) et « driver-admin » (administrateur, sans accès aux patients), mots de passe dans `target/run/<compte>.txt` ; `ss`, `alerts` et `ack`
 se connectent avec lui, `ss` par le vrai formulaire de connexion.
 
 ## Pièges

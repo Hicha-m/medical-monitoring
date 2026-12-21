@@ -9,6 +9,8 @@ import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsParameters;
 import com.medmon.reception.ContexteTls;
 import com.medmon.securite.Authentification;
+import com.medmon.securite.Droit;
+import com.medmon.securite.Role;
 import com.sun.net.httpserver.HttpsServer;
 
 import javax.net.ssl.KeyManagerFactory;
@@ -134,12 +136,12 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/sante", publique(this::sante));   // compteurs seulement, aucune donnée patient
         serveur.createContext("/api/connexion", publique(this::connexion));
         serveur.createContext("/api/deconnexion", publique(this::deconnexion));
-        serveur.createContext("/api/session", protege(this::session));
+        serveur.createContext("/api/session", protege(null, this::session));
         serveur.createContext("/api/alertes/recentes", protege(this::alertesRecentes));
         serveur.createContext("/api/seuils", protege(this::seuilsCourants));
-        serveur.createContext("/api/alertes/acquitter", protege(this::acquitter));
+        serveur.createContext("/api/alertes/acquitter", protege(Droit.ACQUITTER, this::acquitter));
         serveur.createContext("/api/acquittements", protege(this::acquittements));
-        serveur.createContext("/api/audit", protege(this::journalAudit));
+        serveur.createContext("/api/audit", protege(Droit.ADMINISTRER, this::journalAudit));
         serveur.createContext("/api/dernieres", protege(this::dernieres));
         serveur.createContext("/api/recentes", protege(this::recentes));
         serveur.createContext("/api/sejours", protege(this::sejours));
@@ -147,9 +149,9 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/sejours/bilan", protege(this::bilanSejour));
         serveur.createContext("/api/alertes/contexte", protege(this::contexteAlerte));
         serveur.createContext("/api/escalades", protege(this::escalades));
-        serveur.createContext("/fhir", protege(this::fhir));
-        serveur.createContext("/hl7/oru", protege(this::hl7));
-        serveur.createContext("/", protege(this::statique));
+        serveur.createContext("/fhir", protege(Droit.EXPORTER, this::fhir));
+        serveur.createContext("/hl7/oru", protege(Droit.EXPORTER, this::hl7));
+        serveur.createContext("/", protege(null, this::statique));   // pages et scripts : aucune donnée
     }
 
     /**
@@ -177,6 +179,12 @@ public final class ServeurWeb implements AutoCloseable {
 
     public void exigerConnexion(Authentification authentification) {
         this.authentification = Objects.requireNonNull(authentification, "authentification");
+    }
+
+    /** Page d'administration : comptes et appareils (ADR 0019, ADR 0020). À appeler après {@link #exigerConnexion}. */
+    public void activerAdministration(com.medmon.reception.ServeurReception reception,
+                                      com.medmon.reception.RegistreRevocations revocations) {
+        new RoutesAdmin(this, authentification, reception, revocations).installer(serveur);
     }
 
     /** Source du JSON renvoyé par /api/sante (compteurs de fonctionnement, pour la supervision et les bancs). */
@@ -316,14 +324,33 @@ public final class ServeurWeb implements AutoCloseable {
             ex.close();
             return;
         }
+        if (authentification != null) fluxOuverts.put(client, jetonSession(ex));
         try {
             client.attendreFin();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
+            fluxOuverts.remove(client);
             diffuseur.retirer(client);
             ex.close();
         }
+    }
+
+    /** Flux temps réel ouverts et la session qui les a ouverts. */
+    private final Map<DiffuseurSse.Client, String> fluxOuverts = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Relit les comptes et coupe les flux temps réel dont la session n'est plus valable (déconnexion, expiration,
+     * compte supprimé, rôle retiré). Sans cela, un écran resté ouvert continuerait à recevoir les mesures.
+     * Appelée chaque seconde par le poste, et tout de suite après une action d'administration.
+     */
+    public void verifierSessions() {
+        Authentification auth = authentification;
+        if (auth == null) return;
+        auth.rechargerSiModifie();
+        fluxOuverts.forEach((client, jeton) -> {
+            if (auth.compte(jeton).filter(c -> c.role().peut(Droit.CONSULTER)).isEmpty()) diffuseur.retirer(client);
+        });
     }
 
     private void alertesActives(HttpExchange ex) throws IOException {
@@ -331,9 +358,11 @@ public final class ServeurWeb implements AutoCloseable {
         repondreJson(ex, 200, Json.alertes(alertes.actives()));
     }
 
+    /** 503 quand le poste ne remplit plus son rôle : un superviseur externe n'a que le code HTTP à regarder. */
     private void sante(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
-        repondreJson(ex, 200, etatSante.get());
+        String json = etatSante.get();
+        repondreJson(ex, json.contains("\"statut\":\"PANNE\"") ? 503 : 200, json);
     }
 
     private void alertesRecentes(HttpExchange ex) throws IOException {
@@ -508,6 +537,15 @@ public final class ServeurWeb implements AutoCloseable {
     private void statique(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
         String chemin = ex.getRequestURI().getPath();   // déjà décodé : "%2e%2e" devient ".." et est refusé
+        boolean admin = compte(ex).filter(c -> c.role().peut(Droit.ADMINISTRER)).isPresent();
+        if (chemin.equals("/admin.html") && !admin) {
+            rediriger(ex, "/");
+            return;
+        }
+        if (admin && (chemin.equals("/") || chemin.equals("/index.html"))) {
+            rediriger(ex, "/admin.html");   // l'administrateur n'a pas accès aux patients
+            return;
+        }
         if (chemin.equals("/")) chemin = "/index.html";
         String relatif = chemin.substring(1);
         String extension = relatif.substring(relatif.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
@@ -551,15 +589,7 @@ public final class ServeurWeb implements AutoCloseable {
      * site ne peut pas l'envoyer sans requête préalable CORS (refusée), en plus du cookie SameSite=Strict.
      */
     private void acquitter(HttpExchange ex) throws IOException {
-        if (!ex.getRequestMethod().equals("POST")) {
-            ex.getResponseHeaders().set("Allow", "POST");
-            repondreTexte(ex, 405, "méthode non autorisée");
-            return;
-        }
-        if (!origineAutorisee(ex) || ex.getRequestHeaders().getFirst("X-Medmon-Action") == null) {
-            repondreJson(ex, 403, Json.erreur("requête refusée"));
-            return;
-        }
+        if (!actionAutorisee(ex)) return;
         var t = traces;
         if (t == null) {
             repondreJson(ex, 503, Json.erreur("acquittement indisponible"));
@@ -584,6 +614,25 @@ public final class ServeurWeb implements AutoCloseable {
         noterAudit(ex, qui, "ACQUITTEMENT", "alerte " + id);
         diffuseur.publierAcquittement(acquittement);
         repondreJson(ex, 200, Json.acquittement(acquittement));
+    }
+
+    /** Vrai pour un POST venu de nos pages (protection CSRF) ; sinon répond 405 ou 403 et renvoie faux. */
+    static boolean actionAutorisee(HttpExchange ex) throws IOException {
+        if (!ex.getRequestMethod().equals("POST")) {
+            ex.getResponseHeaders().set("Allow", "POST");
+            repondreTexte(ex, 405, "méthode non autorisée");
+            return false;
+        }
+        if (!origineAutorisee(ex) || ex.getRequestHeaders().getFirst("X-Medmon-Action") == null) {
+            repondreJson(ex, 403, Json.erreur("requête refusée"));
+            return false;
+        }
+        return true;
+    }
+
+    /** Champs du formulaire envoyé en POST. */
+    static Map<String, String> formulaire(HttpExchange ex) throws IOException {
+        return parametres(new String(ex.getRequestBody().readNBytes(TAILLE_MAX_FORMULAIRE + 1), StandardCharsets.UTF_8));
     }
 
     private void acquittements(HttpExchange ex) throws IOException {
@@ -695,14 +744,20 @@ public final class ServeurWeb implements AutoCloseable {
         repondreJson(ex, 200, t == null ? "[]" : Json.tableau(t.audit(200), Json::audit));
     }
 
+    /** Compte connecté et son rôle ; vide sans session ou si la connexion n'est pas exigée. */
+    private java.util.Optional<Authentification.Compte> compte(HttpExchange ex) {
+        Authentification auth = authentification;
+        return auth == null ? java.util.Optional.empty() : auth.compte(jetonSession(ex));
+    }
+
     /** Identifiant du soignant connecté, ou « poste » si la connexion n'est pas exigée. */
-    private String utilisateur(HttpExchange ex) {
+    String utilisateur(HttpExchange ex) {
         Authentification auth = authentification;
         return auth == null ? "poste" : auth.session(jetonSession(ex)).orElse("inconnu");
     }
 
     /** Journal d'audit : une panne de la base ne doit pas empêcher l'action elle-même. */
-    private void noterAudit(HttpExchange ex, String qui, String action, String detail) {
+    void noterAudit(HttpExchange ex, String qui, String action, String detail) {
         var t = traces;
         if (t == null) return;
         try {
@@ -780,12 +835,23 @@ public final class ServeurWeb implements AutoCloseable {
         rediriger(ex, "/connexion.html");
     }
 
-    /** GET /api/session : identifiant du soignant connecté (null si la connexion n'est pas exigée). */
+    /**
+     * GET /api/session : compte connecté, son rôle et ses droits. Si la connexion n'est pas exigée, l'identifiant et le
+     * rôle sont nuls et les droits sont ceux d'un médecin (poste de démonstration ouvert).
+     */
     private void session(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
         Authentification auth = authentification;
-        String id = auth == null ? null : auth.session(jetonSession(ex)).orElse(null);
-        repondreJson(ex, 200, "{\"identifiant\":" + Json.texte(id) + "}");
+        Authentification.Compte c = compte(ex).orElse(null);
+        if (auth != null && c == null) {   // session fermée entre-temps
+            refuserSansSession(ex);
+            return;
+        }
+        Role role = c == null ? null : c.role();
+        repondreJson(ex, 200, "{\"identifiant\":" + Json.texte(c == null ? null : c.identifiant())
+                + ",\"role\":" + Json.texte(role == null ? null : role.name())
+                + ",\"droits\":" + Json.tableau(java.util.List.copyOf((role == null ? Role.MEDECIN : role).droits()),
+                        d -> Json.texte(d.name())) + "}");
     }
 
     private static String jetonSession(HttpExchange ex) {
@@ -814,17 +880,37 @@ public final class ServeurWeb implements AutoCloseable {
     // ---------------------------------------------------------------- utilitaires HTTP
 
     @FunctionalInterface
-    private interface Traitement {
+    interface Traitement {
         void traiter(HttpExchange ex) throws IOException;
     }
 
-    /** Route réservée aux soignants connectés (si la connexion est exigée). */
-    private HttpHandler protege(Traitement t) {
+    /** Route qui montre des données de patients. */
+    private HttpHandler protege(Traitement t) { return protege(Droit.CONSULTER, t); }
+
+    /**
+     * Route réservée aux comptes qui ont ce droit (si la connexion est exigée). Vérifié ici, sur le serveur, à chaque
+     * requête : cacher un bouton dans la page ne protège rien.
+     *
+     * @param droit null : une session suffit, quel que soit le rôle
+     */
+    HttpHandler protege(Droit droit, Traitement t) {
         return publique(ex -> {
-            if (authentification != null && !FICHIERS_PUBLICS.contains(ex.getRequestURI().getPath())
-                    && authentification.session(jetonSession(ex)).isEmpty()) {
-                refuserSansSession(ex);
-                return;
+            if (authentification == null) {
+                if (droit == Droit.ADMINISTRER) {   // sans connexion, personne n'est administrateur
+                    repondreJson(ex, 403, Json.erreur("administration fermée : la connexion n'est pas exigée"));
+                    return;
+                }
+            } else if (!FICHIERS_PUBLICS.contains(ex.getRequestURI().getPath())) {
+                Authentification.Compte c = compte(ex).orElse(null);
+                if (c == null) {
+                    refuserSansSession(ex);
+                    return;
+                }
+                if (droit != null && !c.role().peut(droit)) {
+                    noterAudit(ex, c.identifiant(), "ACCES_REFUSE", ex.getRequestURI().getPath());
+                    repondreJson(ex, 403, Json.erreur("réservé à un autre rôle que « " + c.role().libelle() + " »"));
+                    return;
+                }
             }
             t.traiter(ex);
         });
@@ -871,7 +957,7 @@ public final class ServeurWeb implements AutoCloseable {
     }
 
     /** N'accepte que GET et HEAD ; répond 405 sinon. */
-    private static boolean methodeLecture(HttpExchange ex) throws IOException {
+    static boolean methodeLecture(HttpExchange ex) throws IOException {
         String m = ex.getRequestMethod();
         if (m.equals("GET") || m.equals("HEAD")) return true;
         ex.getResponseHeaders().set("Allow", "GET, HEAD");
@@ -879,7 +965,7 @@ public final class ServeurWeb implements AutoCloseable {
         return false;
     }
 
-    private static void repondreJson(HttpExchange ex, int statut, String json) throws IOException {
+    static void repondreJson(HttpExchange ex, int statut, String json) throws IOException {
         ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
         ex.getResponseHeaders().set("Cache-Control", "no-store");
         envoyer(ex, statut, compresserSiUtile(ex, json.getBytes(StandardCharsets.UTF_8)));

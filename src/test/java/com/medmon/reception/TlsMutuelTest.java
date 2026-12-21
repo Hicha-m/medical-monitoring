@@ -166,4 +166,54 @@ class TlsMutuelTest {
         assertEquals(1, sih.size());
         assertEquals(1, serveur.messagesSih());
     }
+
+    @Test
+    void revocationEnMarcheCoupeLaConnexionPuisRefuseLAppareil() throws Exception {
+        var depot = new com.medmon.persistance.memoire.MemoireRevocations();
+        var registre = new RegistreRevocations(depot);
+        demarrer(true);
+        serveur.definirRevocations(registre);
+        String serie;
+        try (SSLSocket s = connecter("APP-101"); SSLSocket voisin = connecter("APP-102")) {
+            envoyer(s, "APP-101");
+            attendre(() -> recues.size() == 1 && serveur.liaisons().size() == 2);
+            var liaison = serveur.liaisons().get(0);
+            assertEquals("APP-101", liaison.appareilId());
+            assertTrue(liaison.expiration().isAfter(java.time.Instant.now()));
+            serie = liaison.serie();
+
+            long debut = System.nanoTime();
+            assertTrue(registre.revoquer(new com.medmon.modele.Revocation("APP-101", serie, "volé", "admin", java.time.Instant.now())));
+            attendre(() -> serveur.liaisons().size() == 1);
+            assertEquals("APP-102", serveur.liaisons().get(0).appareilId(), "le voisin reste connecté");
+            assertTrue(System.nanoTime() - debut < 1_000_000_000L, "coupé en moins d'une seconde");
+        }
+        try (SSLSocket s = connecter("APP-101")) {
+            envoyer(s, "APP-101");
+        } catch (IOException permise) { /* le serveur peut couper avant l'envoi */ }
+        attendre(() -> serveur.appareilsRevoquesRefuses() == 1);
+        assertEquals(1, serveur.appareilsRevoquesRefuses());
+        assertEquals(1, recues.size(), "plus aucune mesure de l'appareil révoqué");
+
+        assertTrue(new RegistreRevocations(depot).estRevoque("APP-101", serie), "la révocation survit à un redémarrage");
+        assertFalse(registre.estRevoque("APP-101", "abc"), "un nouveau certificat du même appareil est accepté");
+        assertTrue(registre.retablir("APP-101", serie));
+        try (SSLSocket s = connecter("APP-101")) {
+            envoyer(s, "APP-101");
+            attendre(() -> recues.size() == 2);
+        }
+        assertEquals(2, recues.size());
+    }
+
+    @Test
+    void revocationActiveMemeSiLaBaseEstEnPanne() {
+        var registre = new RegistreRevocations(new com.medmon.persistance.RevocationRepository() {
+            @Override public List<com.medmon.modele.Revocation> toutes() { return List.of(); }
+            @Override public void ajouter(com.medmon.modele.Revocation r) { throw new com.medmon.persistance.PersistanceException("panne"); }
+            @Override public boolean retirer(String a, String s) { return false; }
+        });
+        var r = new com.medmon.modele.Revocation("APP-101", com.medmon.modele.Revocation.TOUS, null, "admin", java.time.Instant.now());
+        assertThrows(com.medmon.persistance.PersistanceException.class, () -> registre.revoquer(r));
+        assertTrue(registre.estRevoque("APP-101", "123"));
+    }
 }

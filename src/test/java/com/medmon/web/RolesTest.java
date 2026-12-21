@@ -1,0 +1,186 @@
+package com.medmon.web;
+
+import com.medmon.persistance.memoire.MemoireRevocations;
+import com.medmon.persistance.memoire.MemoireTraces;
+import com.medmon.reception.ContexteTls;
+import com.medmon.reception.RegistreRevocations;
+import com.medmon.reception.ServeurReception;
+import com.medmon.securite.Authentification;
+import com.medmon.securite.Droit;
+import com.medmon.securite.Role;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Ce que chaque rôle peut faire, vérifié par de vraies requêtes HTTPS (ADR 0019). */
+class RolesTest {
+    private static final char[] MDP = "secret-test".toCharArray();
+    private static final String[] CLINIQUE = {"/api/alertes/actives", "/api/alertes/recentes", "/api/sejours", "/api/dernieres",
+            "/api/recentes", "/api/historique?patient=PAT-001", "/api/tendance?patient=PAT-001", "/api/sejours/termines",
+            "/api/sejours/bilan?sejour=X", "/api/alertes/contexte?id=1", "/api/acquittements", "/api/seuils", "/events"};
+
+    @TempDir
+    Path dossier;
+    private ServeurWeb serveur;
+    private ServeurReception reception;
+    private HttpClient client;
+    private MemoireTraces traces;
+
+    @BeforeEach
+    void demarrer() throws Exception {
+        Path ks = dossier.resolve("test.p12");
+        Process p = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "keytool").toString(),
+                "-genkeypair", "-alias", "test", "-keyalg", "EC", "-groupname", "secp256r1", "-validity", "2", "-dname", "CN=localhost",
+                "-ext", "SAN=dns:localhost", "-storetype", "PKCS12", "-keystore", ks.toString(), "-storepass", new String(MDP))
+                .redirectErrorStream(true).start();
+        p.getInputStream().readAllBytes();
+        assertTrue(p.waitFor(60, TimeUnit.SECONDS) && p.exitValue() == 0);
+
+        Path comptes = dossier.resolve("comptes.properties");
+        for (Role r : Role.values()) Authentification.ajouterCompte(comptes, r.name().toLowerCase(), r, "mot-de-passe".toCharArray());
+        var alertes = new DemoWeb.AlertesMemoire();
+        traces = new MemoireTraces(alertes);
+        serveur = new ServeurWeb(0, ContexteTls.serveur(ks, MDP), new DemoWeb.MesuresMemoire(), alertes);
+        reception = new ServeurReception(0, ContexteTls.serveur(ks, MDP), m -> { });
+        var revocations = new RegistreRevocations(new MemoireRevocations());
+        reception.definirRevocations(revocations);
+        serveur.definirTraces(traces);
+        serveur.exigerConnexion(Authentification.depuisFichier(comptes, Duration.ofHours(1)));
+        serveur.activerAdministration(reception, revocations);
+        serveur.demarrer();
+        client = HttpClient.newBuilder().sslContext(ContexteTls.client(ks, MDP)).connectTimeout(Duration.ofSeconds(5)).build();
+    }
+
+    @AfterEach
+    void arreter() {
+        if (serveur != null) serveur.close();
+        if (reception != null) reception.close();
+        if (client != null) client.close();
+    }
+
+    private HttpRequest.Builder requete(String chemin, String cookie) {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("https://localhost:" + serveur.port() + chemin)).timeout(Duration.ofSeconds(10));
+        return cookie == null ? b : b.header("Cookie", cookie);
+    }
+
+    private HttpResponse<String> get(String chemin, String cookie) throws Exception {
+        if (chemin.equals("/events")) {   // flux sans fin : seul le code compte
+            var r = client.send(requete(chemin, cookie).build(), HttpResponse.BodyHandlers.ofInputStream());
+            r.body().close();
+            return client.send(requete(chemin, cookie).HEAD().build(), HttpResponse.BodyHandlers.ofString());
+        }
+        return client.send(requete(chemin, cookie).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> poster(String chemin, String cookie, String champs) throws Exception {
+        return client.send(requete(chemin, cookie).header("X-Medmon-Action", "1")
+                .POST(HttpRequest.BodyPublishers.ofString(champs)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private String connecter(String id, String mdp) throws Exception {
+        var r = poster("/api/connexion", null, "identifiant=" + id + "&motdepasse=" + mdp);
+        return r.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];
+    }
+
+    private String connecter(Role r) throws Exception { return connecter(r.name().toLowerCase(), "mot-de-passe"); }
+
+    @Test
+    void lesSoignantsVoientLesPatientsMaisNAdministrentPas() throws Exception {
+        for (Role r : new Role[]{Role.INFIRMIER, Role.MEDECIN}) {
+            String c = connecter(r);
+            for (String chemin : CLINIQUE) assertNotEquals(403, get(chemin, c).statusCode(), r + " " + chemin);
+            assertNotEquals(403, poster("/api/alertes/acquitter", c, "id=1").statusCode());
+            for (String chemin : new String[]{"/api/audit", "/api/admin/comptes", "/api/admin/appareils"}) {
+                assertEquals(403, get(chemin, c).statusCode(), r + " " + chemin);
+            }
+            assertEquals(403, poster("/api/admin/comptes/enregistrer", c, "identifiant=moi&role=ADMIN").statusCode());
+            assertEquals(403, poster("/api/admin/appareils/revoquer", c, "appareil=APP-101").statusCode());
+            assertEquals("/", get("/admin.html", c).headers().firstValue("Location").orElseThrow());
+        }
+        assertEquals("ACCES_REFUSE", traces.audit(1).get(0).action(), "les refus sont tracés");
+    }
+
+    @Test
+    void lAdministrateurNeVoitAucunPatient() throws Exception {
+        String c = connecter(Role.ADMIN);
+        for (String chemin : CLINIQUE) assertEquals(403, get(chemin, c).statusCode(), chemin);
+        assertEquals(403, poster("/api/alertes/acquitter", c, "id=1").statusCode());
+        assertEquals("/admin.html", get("/", c).headers().firstValue("Location").orElseThrow());
+        assertEquals(200, get("/admin.html", c).statusCode());
+        assertEquals(200, get("/api/audit", c).statusCode());
+    }
+
+    @Test
+    void laSessionDitLeRoleEtLesDroits() throws Exception {
+        assertEquals("{\"identifiant\":\"medecin\",\"role\":\"MEDECIN\",\"droits\":[\"CONSULTER\",\"ACQUITTER\",\"EXPORTER\"]}",
+                get("/api/session", connecter(Role.MEDECIN)).body());
+        assertFalse(Role.INFIRMIER.peut(Droit.EXPORTER));
+        assertEquals(401, get("/api/session", null).statusCode());
+    }
+
+    @Test
+    void gestionDesComptesDepuisLaPage() throws Exception {
+        String admin = connecter(Role.ADMIN);
+        var r = poster("/api/admin/comptes/enregistrer", admin, "identifiant=omar&role=INFIRMIER");
+        assertEquals(200, r.statusCode(), r.body());
+        String mdp = r.body().replaceAll(".*\"motDePasse\":\"([^\"]+)\".*", "$1");
+        String omar = connecter("omar", mdp);
+        assertEquals(200, get("/api/sejours", omar).statusCode());
+        assertFalse(get("/api/admin/comptes", admin).body().contains("pbkdf2"), "les empreintes ne sortent pas");
+
+        assertEquals(200, poster("/api/admin/comptes/supprimer", admin, "identifiant=omar").statusCode());
+        assertEquals(401, get("/api/sejours", omar).statusCode());
+
+        assertEquals(400, poster("/api/admin/comptes/supprimer", admin, "identifiant=admin").statusCode(), "son propre compte");
+        assertEquals(400, poster("/api/admin/comptes/enregistrer", admin, "identifiant=admin&role=MEDECIN").statusCode());
+        assertEquals(400, poster("/api/admin/comptes/enregistrer", admin, "identifiant=x&role=PATRON").statusCode());
+        var sansEntete = client.send(requete("/api/admin/comptes/supprimer", admin)
+                .POST(HttpRequest.BodyPublishers.ofString("identifiant=medecin")).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, sansEntete.statusCode(), "protection CSRF");
+        assertTrue(traces.audit(10).stream().noneMatch(e -> String.valueOf(e.detail()).contains(mdp)), "pas de mot de passe au journal");
+    }
+
+    @Test
+    void revocationDepuisLaPage() throws Exception {
+        String admin = connecter(Role.ADMIN);
+        assertEquals(200, poster("/api/admin/appareils/revoquer", admin, "appareil=APP-104&motif=perdu").statusCode());
+        assertEquals(400, poster("/api/admin/appareils/revoquer", admin, "appareil=APP-104").statusCode(), "déjà révoqué");
+        assertEquals(400, poster("/api/admin/appareils/revoquer", admin, "appareil=%3Cb%3E").statusCode());
+        assertTrue(get("/api/admin/appareils", admin).body().contains("\"motif\":\"perdu\""));
+        assertEquals(200, poster("/api/admin/appareils/retablir", admin, "appareil=APP-104&serie=*").statusCode());
+        assertEquals("APPAREIL_RETABLI", traces.audit(1).get(0).action());
+    }
+
+    @Test
+    @Timeout(20)
+    void unCompteSupprimePerdAussiSonFluxTempsReel() throws Exception {
+        String medecin = connecter(Role.MEDECIN), admin = connecter(Role.ADMIN);
+        var flux = client.send(requete("/events", medecin).build(), HttpResponse.BodyHandlers.ofInputStream());
+        while (serveur.diffuseur().nombreClients() == 0) Thread.sleep(10);
+        serveur.verifierSessions();
+        assertEquals(1, serveur.diffuseur().nombreClients(), "session valable : le flux continue");
+        poster("/api/admin/comptes/supprimer", admin, "identifiant=medecin");
+        while (serveur.diffuseur().nombreClients() > 0) Thread.sleep(10);
+        flux.body().close();
+    }
+
+    @Test
+    void santeEnPanneRepond503() throws Exception {
+        serveur.definirEtatSante(() -> "{\"statut\":\"PANNE\"}");
+        assertEquals(503, get("/api/sante", null).statusCode());
+        serveur.definirEtatSante(() -> "{\"statut\":\"DEGRADE\"}");
+        assertEquals(200, get("/api/sante", null).statusCode());
+    }
+}
