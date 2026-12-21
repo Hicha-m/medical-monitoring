@@ -232,3 +232,10 @@ body.connexion { display: grid; place-items: center; min-height: 100vh; }
 .mini-bouton:hover { border-color: var(--accent); color: var(--texte); }
 .motif-sortie { display: flex; gap: 8px; align-items: center; }
 .motif-sortie select { font: inherit; background: var(--panneau-2); color: var(--texte); border: 1px solid var(--filet-fort); border-radius: 6px; padding: 2px 4px; }
+
+/* ------------------------------------------------------------ seuils du patient, ambiance de l'unité */
+.param .libelle .plage-adaptee { display: block; color: var(--accent); }
+.param .actuelle.hors-plage { color: var(--haute); }
+.cible .patient-affiche { display: block; color: var(--texte-2); font-size: 12px; margin-top: 3px; }
+.ambiance { display: flex; align-items: center; gap: 8px; color: var(--texte-2); font-size: 12.5px; white-space: nowrap; }
+.ambiance select { width: auto; }

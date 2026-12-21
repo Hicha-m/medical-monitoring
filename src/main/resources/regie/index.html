@@ -18,6 +18,13 @@
   </div>
   <div class="etat-global" id="etat-global" aria-live="polite">…</div>
   <div class="actions-globales">
+    <label class="ambiance" id="bloc-ambiance" hidden title="Épisodes que les patients font seuls, sans scénario. Vaut pour toute l'unité, patients à venir compris.">Alertes spontanées
+      <select id="ambiance">
+        <option value="0.005">Habituelles</option>
+        <option value="0.0002">Rares (démonstration)</option>
+        <option value="0">Aucune</option>
+      </select>
+    </label>
     <button type="button" class="bouton" id="tout-normal" title="Tous les patients reviennent à la normale en 10 s, capteurs et réseau rétablis">Tout normaliser</button>
     <button type="button" class="bouton danger" id="tout-arreter" title="Arrête tous les scénarios en cours (les valeurs restent où elles sont)">Arrêter les scénarios</button>
     <span class="utilisateur" id="utilisateur"></span>

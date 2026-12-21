@@ -72,6 +72,10 @@
             <button type="button" data-filtre="alerte" aria-pressed="false">En alerte <span class="compte" id="compte-alerte">0</span></button>
             <button type="button" data-filtre="silence" aria-pressed="false">Silencieuses <span class="compte" id="compte-silence">0</span></button>
           </div>
+          <button type="button" id="son" class="son" data-etat="bloque">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8v4h3l4 3.5v-11L6 8H3Z"/><path class="ondes" d="M13 7.2a4 4 0 0 1 0 5.6M15.3 5a7 7 0 0 1 0 10"/><path class="barre-son" d="M13 8l4 4M17 8l-4 4"/></svg>
+            <span class="son-texte">Activer le son</span>
+          </button>
           <time id="horloge" class="horloge">--:--:--</time>
         </div>
       </header>
@@ -79,6 +83,13 @@
       <!-- Annonces pour les lecteurs d'écran. -->
       <div id="annonce-alerte" class="lecteur-seul" aria-live="assertive" aria-atomic="true"></div>
       <div id="annonce-info" class="lecteur-seul" aria-live="polite" aria-atomic="true"></div>
+
+      <!-- Personne n'a répondu à une alerte : visible dans toutes les vues. -->
+      <section id="appel-medecin" class="appel-medecin" aria-labelledby="appel-titre" hidden>
+        <strong id="appel-titre">Médecin appelé</strong>
+        <span id="appel-texte"></span>
+        <button type="button" id="appel-ouvrir" class="bouton">Voir le patient</button>
+      </section>
 
       <main id="contenu" tabindex="-1">
         <!-- ---------------------------- Vue d'ensemble -->
@@ -113,6 +124,7 @@
           <section id="bandeau" class="bandeau" aria-labelledby="bandeau-titre" hidden>
             <h2 id="bandeau-titre" class="bandeau-titre"></h2>
             <ul id="liste-alertes" class="liste-alertes"></ul>
+            <button type="button" id="bandeau-plus" class="bandeau-plus" aria-controls="liste-alertes" aria-expanded="false" hidden></button>
           </section>
 
           <h2 class="lecteur-seul">Chambres surveillées</h2>
@@ -229,16 +241,24 @@
           <button type="button" data-minutes="30" aria-pressed="false">30 min</button>
           <button type="button" data-minutes="60" aria-pressed="false">1 h</button>
           <button type="button" data-minutes="360" aria-pressed="false">6 h</button>
+          <button type="button" data-minutes="1440" aria-pressed="false">24 h</button>
+          <button type="button" data-minutes="10080" aria-pressed="false">7 j</button>
         </div>
       </div>
       <canvas id="detail-canvas" class="detail-canvas" role="img" aria-label="Tendance du paramètre"></canvas>
-      <p class="legende"><span class="legende-zone"></span> Plage normale <span class="legende-alerte"></span> Période en alerte</p>
+      <p class="legende"><span class="legende-zone"></span> Plage normale <span class="legende-alerte"></span> Période en alerte <span id="legende-bande" hidden><span class="legende-bande"></span> Minimum à maximum</span></p>
       <dl class="stats" id="detail-stats"></dl>
     </section>
 
     <section class="detail-historique">
       <h3>Alertes de ce patient (24 h)</h3>
       <ul id="detail-alertes" class="detail-liste"></ul>
+    </section>
+
+    <section id="detail-exports" class="detail-exports" aria-labelledby="exports-titre">
+      <h3 id="exports-titre">Transmettre à un autre logiciel</h3>
+      <a id="export-fhir" class="bouton-lien" title="Patient, séjour et dernières constantes, HL7 FHIR R4">FHIR (JSON)</a>
+      <a id="export-hl7" class="bouton-lien" title="Dernières constantes, message HL7 v2.6 ORU^R01">HL7 v2</a>
     </section>
   </aside>
 
@@ -287,6 +307,7 @@
     </section>
   </template>
 
+  <script src="alarme.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

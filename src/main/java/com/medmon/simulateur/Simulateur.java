@@ -128,6 +128,7 @@ public final class Simulateur {
         var regie = new com.medmon.simulateur.regie.ServeurRegie(new java.net.InetSocketAddress(adresse, port), tls, appareils,
                 new com.medmon.simulateur.regie.CatalogueScenarios(dossier.isBlank() ? null : Path.of(dossier)),
                 new com.medmon.simulateur.regie.JournalRegie(), auth);
+        regie.definirSeuils(config.seuils());
         regie.demarrer();
         System.out.printf("Régie de la simulation : https://%s:%d/ (comptes : %s)%n",
                 adresse.equals("0.0.0.0") || adresse.equals("127.0.0.1") ? "localhost" : adresse, regie.port(), comptes);
