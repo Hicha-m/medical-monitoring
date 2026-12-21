@@ -22,6 +22,7 @@ COPY docker/entrypoint.sh docker/certificats.sh /app/
 ENV MEDMON_TLS_KEYSTORE=/certs/serveur.p12 \
     MEDMON_TLS_TRUSTSTORE=/certs/autorite.p12 \
     MEDMON_WEB_COMPTES=/app/donnees/comptes.properties \
+    MEDMON_DB_CHIFFREMENT_FICHIERCLE=/app/donnees/cle-donnees.key \
     MEDMON_SIMULATEUR_DOSSIERCERTIFICATS=/appareils
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=6 \
   CMD curl -fsk -o /dev/null https://127.0.0.1:8443/api/sante || exit 1

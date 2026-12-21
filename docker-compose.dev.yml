@@ -12,5 +12,22 @@ services:
       - "127.0.0.1:5432:5432"
     volumes:
       - pgdata-dev:/var/lib/postgresql/data
+
+  # docker compose -f docker-compose.dev.yml run --rm sauvegarde sauver     (aussi : liste, verifier, restaurer <nom>)
+  # Sauvegardes dans ./sauvegardes. Mot de passe de développement ; en choisir un vrai avec MEDMON_SAUVEGARDE_MOTDEPASSE.
+  sauvegarde:
+    image: postgres:16
+    profiles: [outils]
+    entrypoint: ["/sauvegarde.sh"]
+    environment:
+      PGHOST: postgres
+      PGUSER: medmon
+      PGPASSWORD: medmon
+      MEDMON_SAUVEGARDE_MOTDEPASSE: ${MEDMON_SAUVEGARDE_MOTDEPASSE:-developpement}
+    volumes:
+      - ./docker/sauvegarde.sh:/sauvegarde.sh:ro
+      - ./sauvegardes:/sauvegardes
+      - ./config:/donnees:ro
+      - ./certs:/certs:ro
 volumes:
   pgdata-dev:
