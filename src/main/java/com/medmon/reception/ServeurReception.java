@@ -60,6 +60,18 @@ public final class ServeurReception implements AutoCloseable {
     private final AtomicLong connexionsRefusees = new AtomicLong();
     private final AtomicLong deconnexionsInactivite = new AtomicLong();
     private final Set<Socket> connexions = ConcurrentHashMap.newKeySet();
+    /** Certificat présenté sur chaque connexion ouverte (seulement si l'identité est vérifiée). */
+    private final java.util.Map<Socket, Liaison> liaisons = new ConcurrentHashMap<>();
+    private volatile RegistreRevocations revocations;
+
+    /**
+     * Un appareil connecté et son certificat (page d'administration).
+     *
+     * @param serie      numéro de série du certificat, en hexadécimal
+     * @param expiration fin de validité du certificat
+     */
+    public record Liaison(String appareilId, String serie, java.time.Instant expiration, java.time.Instant depuis,
+                          String adresse) {}
 
     private final AtomicLong mesuresRecues = new AtomicLong();
     private final AtomicLong lignesRejetees = new AtomicLong();
@@ -130,6 +142,36 @@ public final class ServeurReception implements AutoCloseable {
     public void accepterAdmissions(com.medmon.patients.ConsommateurAdmissions consommateur, Set<String> sources) {
         this.admissions = Objects.requireNonNull(consommateur, "consommateur");
         this.sourcesAdmission = Set.copyOf(sources);
+    }
+
+    /**
+     * Branche la liste des certificats révoqués, modifiable en marche (ADR 0020). Une révocation coupe tout de suite
+     * les connexions ouvertes avec ce certificat ; l'appareil est ensuite refusé à chaque tentative.
+     */
+    public void definirRevocations(RegistreRevocations registre) {
+        this.revocations = Objects.requireNonNull(registre, "registre");
+        registre.aChaqueRevocation(r -> liaisons.forEach((socket, l) -> {
+            if (r.concerne(l.appareilId(), l.serie())) {
+                JOURNAL.log(System.Logger.Level.WARNING, "Appareil révoqué " + l.appareilId() + " : connexion coupée");
+                couper(socket);
+            }
+        }));
+    }
+
+    /** Appareils connectés avec un certificat vérifié, par identifiant. */
+    public java.util.List<Liaison> liaisons() {
+        return liaisons.values().stream().sorted(java.util.Comparator.comparing(Liaison::appareilId)).toList();
+    }
+
+    private boolean estRevoque(ControlesMesures c, String appareilId, String serie) {
+        RegistreRevocations r = revocations;
+        return c.estRevoque(appareilId) || r != null && r.estRevoque(appareilId, serie);
+    }
+
+    /** SSLSocket.close() attendrait le close_notify tant qu'un thread lit la socket : on coupe d'abord l'entrée. */
+    private static void couper(Socket s) {
+        try { s.shutdownInput(); } catch (IOException ignoree) { /* fermeture best-effort */ }
+        try { s.close(); } catch (IOException ignoree) { /* fermeture best-effort */ }
     }
 
     /** Messages du SIH acceptés. */
@@ -229,9 +271,19 @@ public final class ServeurReception implements AutoCloseable {
                 return;
             }
             ControlesMesures c = controles;
-            if (c.estRevoque(identite)) {
-                appareilsRevoquesRefuses.incrementAndGet();
-                JOURNAL.log(System.Logger.Level.WARNING, "Appareil révoqué " + identite + ", connexion fermée : " + distante);
+            String serie = null;
+            if (identite != null) {
+                var certificat = ContexteTls.certificatDistant(socket.getSession());
+                serie = ContexteTls.serieDistante(socket.getSession());
+                // Inscrire avant de vérifier : une révocation faite entre les deux trouve la connexion et la coupe.
+                liaisons.put(socket, new Liaison(identite, serie, certificat.getNotAfter().toInstant(),
+                        java.time.Instant.now(), socket.getInetAddress().getHostAddress()));
+            }
+            if (estRevoque(c, identite, serie)) {
+                // L'appareil réessaie sans cesse : une ligne de journal sur 100 suffit.
+                if (appareilsRevoquesRefuses.incrementAndGet() % 100 == 1) {
+                    JOURNAL.log(System.Logger.Level.WARNING, "Appareil révoqué " + identite + ", connexion fermée : " + distante);
+                }
                 return;
             }
             ControlesMesures.Debit debit = new ControlesMesures.Debit(c.mesuresMaxParSeconde());
@@ -239,7 +291,7 @@ public final class ServeurReception implements AutoCloseable {
             ControlesMesures.Debit debitSih = new ControlesMesures.Debit(DEBIT_SIH);
             LecteurLignes lignes = new LecteurLignes(lecteur, reglages.tailleMaxLigne());
             String ligne;
-            while ((ligne = lignes.lire()) != null) {
+            while (!socket.isClosed() && (ligne = lignes.lire()) != null) {   // fermée : appareil révoqué en cours de route
                 if (!lignes.derniereTropLongue() && com.medmon.patients.CodecAdmission.estMessageSih(ligne)) {
                     traiterMessageSih(ligne, distante, identite, debitSih);
                 } else {
@@ -256,6 +308,7 @@ public final class ServeurReception implements AutoCloseable {
             if (!arrete) JOURNAL.log(System.Logger.Level.WARNING, "Erreur sur la connexion " + distante + " : " + e.getMessage());
         } finally {
             connexions.remove(socket);
+            liaisons.remove(socket);
             connexionsActives.decrementAndGet();
             JOURNAL.log(System.Logger.Level.DEBUG, "Appareil déconnecté : {0}", distante);
         }
@@ -296,7 +349,7 @@ public final class ServeurReception implements AutoCloseable {
             }
             return;
         }
-        if (c.estRevoque(mesure.appareilId())) {   // sans TLS mutuel, l'identité n'est connue que par le message
+        if (estRevoque(c, mesure.appareilId(), null)) {   // sans TLS mutuel, l'identité n'est connue que par le message
             lignesRejetees.incrementAndGet();
             appareilsRevoquesRefuses.incrementAndGet();
             return;
@@ -370,10 +423,7 @@ public final class ServeurReception implements AutoCloseable {
             try { s.close(); } catch (IOException ignoree) { /* fermeture best-effort */ }
         }
         for (Socket c : connexions) {
-            // SSLSocket.close() attendrait le close_notify de l'appareil tant qu'un thread lit la socket :
-            // on coupe d'abord l'entrée pour débloquer ce thread, puis on ferme.
-            try { c.shutdownInput(); } catch (IOException ignoree) { /* fermeture best-effort */ }
-            try { c.close(); } catch (IOException ignoree) { /* fermeture best-effort */ }
+            couper(c);
         }
         executeur.shutdown();
         try {

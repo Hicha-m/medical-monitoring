@@ -10,3 +10,5 @@ config/comptes.properties
 *.csr
 config/admins.properties
 .env
+config/cle-donnees.key
+sauvegardes/

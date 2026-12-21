@@ -6,7 +6,6 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
@@ -20,8 +19,9 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Connexion des soignants au tableau de bord.
  * <ul>
- *   <li>Comptes : fichier properties {@code identifiant=empreinte} (voir {@link MotsDePasse},
- *       créé avec {@link OutilCompte}) ;</li>
+ *   <li>Comptes : fichier properties {@code identifiant=ROLE;empreinte} (voir {@link Role} et {@link MotsDePasse}),
+ *       créé avec {@link OutilCompte} ou depuis la page d'administration. Sans rôle (fichiers d'avant l'ADR 0019), le
+ *       compte est infirmier. Le fichier est relu dès qu'il change, sans redémarrage ;</li>
  *   <li>Sessions : jeton aléatoire de 256 bits gardé en mémoire, envoyé au navigateur dans un cookie
  *       {@code HttpOnly; Secure; SameSite=Strict}, valable {@code dureeSession} (une garde, 12 h par défaut) ;</li>
  *   <li>Force brute : après {@value #ECHECS_MAX} échecs pour un même identifiant, il est bloqué
@@ -46,7 +46,24 @@ public final class Authentification {
 
     private record Echecs(int nombre, Instant blocageJusqua) {}
 
-    private final Map<String, String> comptes;
+    /** Un compte sans son mot de passe. */
+    public record Compte(String identifiant, Role role) {}
+
+    private record Fiche(Role role, String empreinte) {
+        /** « ROLE;empreinte », ou « empreinte » seule : infirmier. */
+        static Fiche lire(String valeur) {
+            int i = valeur.indexOf(';');
+            return i < 0 ? new Fiche(Role.INFIRMIER, valeur.strip())
+                    : new Fiche(Role.lire(valeur.substring(0, i)), valeur.substring(i + 1).strip());
+        }
+
+        String ecrire() { return role.name() + ";" + empreinte; }
+    }
+
+    private volatile Map<String, Fiche> comptes;
+    /** Fichier des comptes (null : comptes fournis en mémoire, non modifiables). */
+    private final Path fichier;
+    private volatile String versionFichier;
     private final Duration dureeSession;
     private final Clock horloge;
     private final ConcurrentHashMap<String, Session> sessions = new ConcurrentHashMap<>();
@@ -57,11 +74,16 @@ public final class Authentification {
     }
 
     Authentification(Map<String, String> comptes, Duration dureeSession, Clock horloge) {
-        if (comptes.isEmpty()) throw new IllegalArgumentException("aucun compte soignant");
-        this.comptes = Map.copyOf(comptes);
+        this(comptes, dureeSession, horloge, null);
+    }
+
+    private Authentification(Map<String, String> valeurs, Duration dureeSession, Clock horloge, Path fichier) {
+        if (valeurs.isEmpty()) throw new IllegalArgumentException("aucun compte soignant");
+        this.comptes = fiches(valeurs);
+        this.fichier = fichier;
         this.dureeSession = dureeSession;
         this.horloge = horloge;
-        this.empreinteFactice = MotsDePasse.hacher("factice".toCharArray(), iterations(this.comptes.values().iterator().next()));
+        this.empreinteFactice = MotsDePasse.hacher("factice".toCharArray(), iterations(this.comptes.values().iterator().next().empreinte()));
     }
 
     /**
@@ -78,17 +100,114 @@ public final class Authentification {
         }
     }
 
-    /** Charge les comptes depuis le fichier (identifiant=empreinte). */
+    private static Map<String, Fiche> fiches(Map<String, String> valeurs) {
+        Map<String, Fiche> r = new java.util.HashMap<>();
+        valeurs.forEach((id, v) -> r.put(id, Fiche.lire(v)));
+        return Map.copyOf(r);
+    }
+
+    /** Charge les comptes depuis le fichier ; les changements suivants sont pris en compte sans redémarrage. */
     public static Authentification depuisFichier(Path fichier, Duration dureeSession) {
+        String version = version(fichier);
+        Authentification a = new Authentification(lireFichier(fichier), dureeSession, Clock.systemUTC(), fichier);
+        a.versionFichier = version;
+        return a;
+    }
+
+    private static Map<String, String> lireFichier(Path fichier) {
         Properties p = new Properties();
         try (Reader r = Files.newBufferedReader(fichier, StandardCharsets.UTF_8)) {
             p.load(r);
         } catch (IOException e) {
             throw new IllegalStateException("fichier des comptes illisible : " + fichier, e);
         }
-        Map<String, String> comptes = new ConcurrentHashMap<>();
+        Map<String, String> comptes = new java.util.HashMap<>();
         for (String id : p.stringPropertyNames()) comptes.put(id, p.getProperty(id).strip());
-        return new Authentification(comptes, dureeSession);
+        return comptes;
+    }
+
+    /** Date et taille du fichier : change à chaque écriture. */
+    private static String version(Path fichier) {
+        try {
+            return Files.getLastModifiedTime(fichier) + "/" + Files.size(fichier);
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    /**
+     * Relit le fichier des comptes s'il a changé (commande {@link OutilCompte}, autre processus). Un fichier devenu
+     * illisible ou vide est ignoré : on garde les comptes connus plutôt que d'enfermer tout le monde dehors.
+     */
+    public synchronized void rechargerSiModifie() {
+        if (fichier == null) return;
+        String version = version(fichier);
+        if (version.isEmpty() || version.equals(versionFichier)) return;
+        try {
+            Map<String, String> lus = lireFichier(fichier);
+            if (lus.isEmpty()) return;
+            adopter(fiches(lus));
+            versionFichier = version;
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            System.getLogger(Authentification.class.getName()).log(System.Logger.Level.WARNING,
+                    "fichier des comptes ignoré, comptes précédents gardés : " + e.getMessage());
+            versionFichier = version;   // une seule alerte par version du fichier
+        }
+    }
+
+    /** Applique de nouveaux comptes ; ferme les sessions des comptes supprimés ou dont le mot de passe a changé. */
+    private void adopter(Map<String, Fiche> nouveaux) {
+        Map<String, Fiche> anciens = comptes;
+        comptes = nouveaux;
+        sessions.values().removeIf(s -> {
+            Fiche avant = anciens.get(s.identifiant());
+            Fiche apres = nouveaux.get(s.identifiant());
+            return apres == null || avant == null || !avant.empreinte().equals(apres.empreinte());
+        });
+    }
+
+    /** Comptes connus, par ordre alphabétique (sans les empreintes). */
+    public java.util.List<Compte> comptes() {
+        return comptes.entrySet().stream().map(e -> new Compte(e.getKey(), e.getValue().role()))
+                .sorted(java.util.Comparator.comparing(Compte::identifiant)).toList();
+    }
+
+    /**
+     * Crée ou modifie un compte, tout de suite et dans le fichier.
+     *
+     * @param motDePasse null pour garder le mot de passe actuel (changement de rôle seulement)
+     * @throws IllegalArgumentException si la demande est invalide (message affichable)
+     */
+    public synchronized void enregistrerCompte(String identifiant, Role role, char[] motDePasse) {
+        rechargerSiModifie();
+        Fiche actuelle = comptes.get(identifiant);
+        if (actuelle == null && motDePasse == null) throw new IllegalArgumentException("mot de passe obligatoire pour un nouveau compte");
+        if (role != Role.ADMIN) refuserSiDernierAdmin(identifiant);
+        ajouterCompte(fichierModifiable(), identifiant, role, motDePasse);
+        rechargerSiModifie();
+    }
+
+    /** Supprime un compte et ferme ses sessions. */
+    public synchronized void supprimerCompte(String identifiant) {
+        rechargerSiModifie();
+        if (!comptes.containsKey(identifiant)) throw new IllegalArgumentException("compte inconnu : " + identifiant);
+        refuserSiDernierAdmin(identifiant);
+        modifierFichier(fichierModifiable(), p -> p.remove(identifiant));
+        rechargerSiModifie();
+    }
+
+    private Path fichierModifiable() {
+        if (fichier == null) throw new IllegalStateException("comptes en mémoire : non modifiables");
+        return fichier;
+    }
+
+    /** Sans administrateur, plus personne ne pourrait gérer les comptes depuis la page. */
+    private void refuserSiDernierAdmin(String identifiant) {
+        Fiche f = comptes.get(identifiant);
+        if (f != null && f.role() == Role.ADMIN
+                && comptes.values().stream().filter(x -> x.role() == Role.ADMIN).count() == 1) {
+            throw new IllegalArgumentException("c'est le dernier administrateur : créez-en un autre d'abord");
+        }
     }
 
     /**
@@ -102,21 +221,69 @@ public final class Authentification {
         return Optional.of(motDePasse);
     }
 
-    /** Ajoute (ou remplace) un compte dans le fichier. */
+    /**
+     * Garantit qu'il existe au moins un compte de ce rôle. S'il n'y en a pas, en crée un (nommé {@code identifiant},
+     * ou {@code identifiant-2}... si le nom est pris) avec un mot de passe aléatoire.
+     *
+     * @return le compte créé et son mot de passe, à afficher une seule fois ; vide si le rôle existait déjà
+     */
+    public static Optional<Map.Entry<String, String>> garantirRole(Path fichier, String identifiant, Role role) {
+        Map<String, Fiche> existants = Files.exists(fichier) ? fiches(lireFichier(fichier)) : Map.of();
+        if (existants.values().stream().anyMatch(f -> f.role() == role)) return Optional.empty();
+        String nom = identifiant;
+        for (int i = 2; existants.containsKey(nom); i++) nom = identifiant + "-" + i;
+        String motDePasse = MotsDePasse.aleatoire(12);
+        ajouterCompte(fichier, nom, role, motDePasse.toCharArray());
+        return Optional.of(Map.entry(nom, motDePasse));
+    }
+
+    /** Ajoute un compte infirmier, ou change le mot de passe d'un compte existant sans toucher à son rôle. */
     public static void ajouterCompte(Path fichier, String identifiant, char[] motDePasse) {
-        if (!identifiant.matches("[A-Za-z0-9._-]{1,64}")) {
+        ajouterCompte(fichier, identifiant, null, motDePasse);
+    }
+
+    /**
+     * Ajoute ou modifie un compte dans le fichier.
+     *
+     * @param role       null pour garder le rôle actuel (infirmier pour un nouveau compte)
+     * @param motDePasse null pour garder le mot de passe actuel
+     */
+    public static void ajouterCompte(Path fichier, String identifiant, Role role, char[] motDePasse) {
+        if (identifiant == null || !identifiant.matches("[A-Za-z0-9._-]{1,64}")) {
             throw new IllegalArgumentException("identifiant invalide (lettres, chiffres, . _ -) : " + identifiant);
         }
+        if (motDePasse != null && motDePasse.length < LONGUEUR_MIN) {
+            throw new IllegalArgumentException("mot de passe trop court (" + LONGUEUR_MIN + " caractères minimum)");
+        }
+        modifierFichier(fichier, p -> {
+            Fiche avant = p.getProperty(identifiant) == null ? null : Fiche.lire(p.getProperty(identifiant));
+            if (avant == null && motDePasse == null) throw new IllegalArgumentException("mot de passe obligatoire pour un nouveau compte");
+            p.setProperty(identifiant, new Fiche(role != null ? role : avant != null ? avant.role() : Role.INFIRMIER,
+                    motDePasse != null ? MotsDePasse.hacher(motDePasse) : avant.empreinte()).ecrire());
+        });
+    }
+
+    /** Longueur minimale d'un mot de passe. */
+    public static final int LONGUEUR_MIN = 10;
+
+    /** Écrit à côté puis remplace : une coupure pendant l'écriture ne peut pas laisser un fichier à moitié vide. */
+    private static void modifierFichier(Path fichier, java.util.function.Consumer<Properties> changement) {
         try {
-            if (fichier.getParent() != null) Files.createDirectories(fichier.getParent());
+            Path dossier = fichier.toAbsolutePath().getParent();
+            Files.createDirectories(dossier);
             Properties p = new Properties();
             if (Files.exists(fichier)) {
                 try (Reader r = Files.newBufferedReader(fichier, StandardCharsets.UTF_8)) { p.load(r); }
             }
-            p.setProperty(identifiant, MotsDePasse.hacher(motDePasse));
-            try (Writer w = Files.newBufferedWriter(fichier, StandardCharsets.UTF_8,
-                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
-                p.store(w, "Comptes des soignants (identifiant=empreinte PBKDF2). Ne jamais versionner ce fichier.");
+            changement.accept(p);
+            Path neuf = Files.createTempFile(dossier, "comptes", ".tmp");   // lisible par son seul propriétaire
+            try {
+                try (Writer w = Files.newBufferedWriter(neuf, StandardCharsets.UTF_8)) {
+                    p.store(w, "Comptes (identifiant=ROLE;empreinte PBKDF2). Ne jamais versionner ce fichier.");
+                }
+                Files.move(neuf, fichier, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(neuf);
             }
         } catch (IOException e) {
             throw new IllegalStateException("écriture impossible : " + fichier, e);
@@ -148,10 +315,12 @@ public final class Authentification {
                 return new Resultat.Bloquee(Duration.between(maintenant, e.blocageJusqua()));
             }
         }
+        rechargerSiModifie();
         if (!verifications.tryAcquire()) return new Resultat.Bloquee(Duration.ofSeconds(1));
         boolean ok;
         try {
-            String empreinte = comptes.get(cle);
+            Fiche fiche = comptes.get(cle);
+            String empreinte = fiche == null ? null : fiche.empreinte();
             ok = MotsDePasse.verifier(motDePasse, empreinte == null ? empreinteFactice : empreinte) && empreinte != null;
         } finally {
             verifications.release();
@@ -181,6 +350,11 @@ public final class Authentification {
         if (echecs.size() < ECHECS_SUIVIS_MAX) return;
         echecs.values().removeIf(e -> e.blocageJusqua() != null && !maintenant.isBefore(e.blocageJusqua()));
         if (echecs.size() >= ECHECS_SUIVIS_MAX) echecs.entrySet().removeIf(en -> en.getValue().blocageJusqua() == null);
+    }
+
+    /** Compte connecté avec ce jeton, avec son rôle actuel (un changement de rôle s'applique tout de suite). */
+    public Optional<Compte> compte(String jeton) {
+        return session(jeton).flatMap(id -> Optional.ofNullable(comptes.get(id)).map(f -> new Compte(id, f.role())));
     }
 
     /** Identifiant du soignant connecté avec ce jeton, si la session est valide. */

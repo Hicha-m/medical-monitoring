@@ -14,8 +14,8 @@
  *   raw "<ligne>"            envoie une ligne brute du protocole (tester le rejet d'une ligne invalide)
  *   alerts                   GET /api/alertes/actives (avec la session du compte « driver »)
  *   ack <ch>                 acquitte les alertes actives de la chambre (POST /api/alertes/acquitter)
- *   audit                    GET /api/audit : journal d'audit (connexions, acquittements)
- *   ss <png> [vue]           capture du tableau de bord. vue : ensemble (déf.) | journal | detail:<ch> | mobile
+ *   audit                    GET /api/audit : journal d'audit (avec le compte administrateur « driver-admin »)
+ *   ss <png> [vue]           capture du tableau de bord. vue : ensemble (déf.) | journal | detail:<ch> | mobile | admin
  *   sql "<requête>"          requête psql sur la base medmon
  *
  * Journaux et PID : target/run/ (app.log, sim.log). Captures : chemin donné à `ss`.
@@ -35,7 +35,6 @@ const CP = 'target/medical-monitoring.jar:target/lib/*';
 const URL = 'https://localhost:8443/';
 const JVM = ['-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', CP];
 const MDP_TLS = 'changeit';
-const COMPTE = path.join(RUN, 'compte.txt');   // compte soignant « driver » créé par `up`
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 const [cmd, ...args] = process.argv.slice(2);
 
@@ -56,34 +55,38 @@ function lancer(nom, classe, extra = []) {
   console.log(`${nom} lancé (pid ${p.pid}), journal target/run/${nom}.log`);
 }
 
-/** Mot de passe du compte « driver » (créé par `up` dans config/comptes.properties). */
-function motDePasse() {
-  if (!fs.existsSync(COMPTE)) throw new Error('compte « driver » absent : lancer `up` d\'abord');
-  return fs.readFileSync(COMPTE, 'utf8').trim();
+/** Mot de passe d'un des deux comptes du pilote (créés par `up` dans config/comptes.properties). */
+function motDePasse(compte) {
+  const f = path.join(RUN, `${compte}.txt`);
+  if (!fs.existsSync(f)) throw new Error(`compte « ${compte} » absent : lancer \`up\` d'abord`);
+  return fs.readFileSync(f, 'utf8').trim();
 }
 
-/** Crée le compte « driver » s'il manque (mot de passe aléatoire, gardé dans target/run/compte.txt). */
-function creerCompte() {
+/** Crée « driver » (médecin) et « driver-admin » (administrateur) s'ils manquent ; mots de passe dans target/run/. */
+function creerComptes() {
   const comptes = 'config/comptes.properties';
-  if (fs.existsSync(COMPTE) && fs.existsSync(comptes) && fs.readFileSync(comptes, 'utf8').includes('driver=')) return;
-  const mdp = [...crypto.getRandomValues(new Uint8Array(18))].map((o) => o.toString(16).padStart(2, '0')).join('');
-  execFileSync('java', [...JVM, 'com.medmon.securite.OutilCompte', 'driver', comptes], { input: mdp + '\n' });
-  fs.writeFileSync(COMPTE, mdp, { mode: 0o600 });
+  for (const [compte, role] of [['driver', 'medecin'], ['driver-admin', 'admin']]) {
+    const f = path.join(RUN, `${compte}.txt`);
+    if (fs.existsSync(f) && fs.existsSync(comptes) && fs.readFileSync(comptes, 'utf8').includes(`\n${compte}=`)) continue;
+    const mdp = [...crypto.getRandomValues(new Uint8Array(18))].map((o) => o.toString(16).padStart(2, '0')).join('');
+    execFileSync('java', [...JVM, 'com.medmon.securite.OutilCompte', compte, comptes, role], { input: mdp + '\n' });
+    fs.writeFileSync(f, mdp, { mode: 0o600 });
+  }
 }
 
-let cookie = null;
-/** Ouvre une session soignant (comme le formulaire de connexion) et renvoie le cookie. */
-async function session() {
-  if (cookie) return cookie;
+const cookies = {};
+/** Ouvre une session (comme le formulaire de connexion) et renvoie le cookie. */
+async function session(compte = 'driver') {
+  if (cookies[compte]) return cookies[compte];
   const r = await fetch(URL + 'api/connexion', { method: 'POST', redirect: 'manual',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: `identifiant=driver&motdepasse=${encodeURIComponent(motDePasse())}` });
+    body: `identifiant=${compte}&motdepasse=${encodeURIComponent(motDePasse(compte))}` });
   const c = (r.headers.get('set-cookie') || '').split(';')[0];
   if (!c.includes('=') || c.endsWith('=')) throw new Error(`connexion refusée (HTTP ${r.status}, ${r.headers.get('location')})`);
-  return (cookie = c);
+  return (cookies[compte] = c);
 }
-const api = async (chemin, options = {}) =>
-  fetch(URL + chemin, { ...options, headers: { ...(options.headers || {}), Cookie: await session() } });
+const api = async (chemin, options = {}, compte = 'driver') =>
+  fetch(URL + chemin, { ...options, headers: { ...(options.headers || {}), Cookie: await session(compte) } });
 
 /** Certificat TLS d'un appareil de test (CN = APP-<ch>), signé par l'autorité de développement si absent. */
 function certificatAppareil(id) {
@@ -157,7 +160,7 @@ switch (cmd) {
     }
     if (!fs.existsSync('target/medical-monitoring.jar'))
       execFileSync('mvn', ['-q', '-B', 'package', '-DskipTests'], { stdio: 'inherit' });
-    creerCompte();
+    creerComptes();
     lancer('app', 'com.medmon.app.Application');
     await attendre(async () => (await fetch(URL)).ok, 'tableau de bord sur :8443 (voir target/run/app.log)');
     fs.writeFileSync(path.join(RUN, 'simulateur.properties'),
@@ -218,7 +221,7 @@ switch (cmd) {
     break;
   }
   case 'audit':
-    console.log(JSON.stringify(await (await api('api/audit')).json(), null, 1));
+    console.log(JSON.stringify(await (await api('api/audit', {}, 'driver-admin')).json(), null, 1));
     break;
   case 'sql':
     process.stdout.write(psql(args[0]));

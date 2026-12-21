@@ -336,4 +336,10 @@ class PostgresRepositoriesTest {
         assertEquals(1, b.size());
         assertNull(b.getFirst().points().get(1));
     }
+
+    @Test
+    void identitesChiffreesEtRevocations() throws Exception {
+        com.medmon.persistance.ContratChiffrement.verifier(() -> new PostgresFabrique(URL, UTILISATEUR, MOT_DE_PASSE),
+                PostgresRepositoriesTest::connexionDirecte);
+    }
 }

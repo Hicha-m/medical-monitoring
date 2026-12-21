@@ -25,7 +25,7 @@ public final class Persistance {
         String type = config.texte("db.type").toLowerCase(Locale.ROOT);
         int taillePool = config.entier("db.pool.taille", PostgresFabrique.TAILLE_POOL_PAR_DEFAUT, 1, 1000);
         int attenteMs = config.entier("db.pool.attenteMaxMs", (int) PostgresFabrique.ATTENTE_MAX_MS, 1, 600_000);
-        return switch (type) {
+        FabriqueRepositories fabrique = switch (type) {
             case "postgresql" -> new PostgresFabrique(
                     config.texte("db.url"),
                     config.texte("db.utilisateur"),
@@ -36,6 +36,18 @@ public final class Persistance {
             default -> throw new IllegalArgumentException(
                     "db.type non pris en charge : '" + type + "' (valeurs possibles : postgresql, sqlite, memoire)");
         };
+        if (fabrique instanceof com.medmon.persistance.jdbc.FabriqueJdbc jdbc && config.booleen("db.chiffrement", false)) {
+            jdbc.utiliserChiffrement(chiffreur(config));
+        }
+        return fabrique;
+    }
+
+    /** Clé donnée directement (MEDMON_DB_CHIFFREMENT_CLE), sinon lue dans le fichier de clé, créé au premier lancement. */
+    private static com.medmon.securite.ChiffreurDonnees chiffreur(Configuration config) {
+        String cle = config.texte("db.chiffrement.cle", "");
+        return cle.isBlank()
+                ? com.medmon.securite.ChiffreurDonnees.depuisFichier(java.nio.file.Path.of(config.texte("db.chiffrement.fichierCle")))
+                : com.medmon.securite.ChiffreurDonnees.depuisBase64(cle);
     }
 
     /**
