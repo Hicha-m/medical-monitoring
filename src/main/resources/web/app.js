@@ -772,7 +772,7 @@
    * Alertes affichées dans le bandeau replié (P-07) : à 170 patients, 69 alertes occupaient tout le premier écran et
    * cachaient les patients. Les plus urgentes d'abord ; le reste derrière un bouton, dans une zone qui défile.
    */
-  const BANDEAU_MAX = 8;
+  const BANDEAU_MAX = matchMedia('(max-width: 640px)').matches ? 4 : 8;   // un téléphone n'affiche qu'une puce par ligne
   let bandeauDeplie = false;
   function majBandeau() {
     const actives = toutesActives().map((a) => [rang(a), a]).sort((x, y) => x[0] - y[0] || x[1].debut - y[1].debut).map((x) => x[1]);
@@ -789,6 +789,7 @@
     plus.textContent = replie ? `+ ${actives.length - BANDEAU_MAX} autres` : 'Réduire';
     plus.setAttribute('aria-expanded', String(!replie));
     const liste = $('liste-alertes');
+    $('bandeau').classList.toggle('nombreuses', !plus.hidden);
     liste.classList.toggle('depliee', !replie && actives.length > BANDEAU_MAX + 1);
     const defilement = liste.scrollTop;
     liste.replaceChildren(...visibles.map((a) => {

@@ -80,6 +80,9 @@ class HopitalSimuleTest {
         }
         Map<String, String> litDuSejour = new HashMap<>();
         Map<String, String> occupant = new HashMap<>();   // chambre → séjour en cours
+        Map<String, String> ippDuSejour = new HashMap<>();
+        var presents = new java.util.HashSet<String>();
+        var decedes = new java.util.HashSet<String>();
         EnumSet<MotifSortie> motifs = EnumSet.noneOf(MotifSortie.class);
         int admissions = 0, sorties = 0;
         for (String l : sih) {
@@ -87,11 +90,18 @@ class HopitalSimuleTest {
                 case CodecAdmission.Admission a -> {
                     admissions++;
                     assertNull(occupant.put(a.sejour().chambre(), a.sejour().id()), "deux patients dans le même lit");
+                    String ipp = a.sejour().patient().ipp();
+                    assertTrue(presents.add(ipp), "un patient dans deux lits : " + ipp);
+                    assertFalse(decedes.contains(ipp), "un patient décédé réadmis : " + ipp);
+                    ippDuSejour.put(a.sejour().id(), ipp);
                     litDuSejour.put(a.sejour().id(), a.sejour().chambre());
                 }
                 case CodecAdmission.Sortie s -> {
                     sorties++;
                     motifs.add(s.motif());
+                    String ipp = ippDuSejour.get(s.sejourId());
+                    presents.remove(ipp);
+                    if (s.motif() == MotifSortie.DECES) decedes.add(ipp);
                     String chambre = litDuSejour.get(s.sejourId());
                     assertNotNull(chambre, "sortie d'un séjour jamais admis");
                     assertEquals(s.sejourId(), occupant.remove(chambre));
@@ -106,6 +116,29 @@ class HopitalSimuleTest {
         for (AppareilSimule a : appareils) {
             assertEquals(h.sejourDe(a.appareilId()).isEmpty(), a.enVeille(), "lit vide ⇔ moniteur en veille");
         }
+    }
+
+    @Test
+    void episodesSpontanesReglablesPourToutLeMonde() throws Exception {
+        HopitalSimule h = hopital(1, 1);   // réglé à 0 au départ
+        h.remplir();
+        assertEquals(0, patientsEnEpisode());
+        h.definirProbabiliteAnomalie(1);
+        assertEquals(20, patientsEnEpisode(), "patients déjà présents");
+        h.definirProbabiliteAnomalie(0);
+        h.faireSortir("APP-101", MotifSortie.TRANSFERT_SSR);
+        h.admettreMaintenant("APP-101");
+        appareils.subList(1, 20).clear();
+        assertEquals(0, patientsEnEpisode(), "un patient admis ensuite suit le réglage");
+        assertThrows(IllegalArgumentException.class, () -> h.definirProbabiliteAnomalie(1.5));
+        assertThrows(IllegalArgumentException.class, () -> h.definirProbabiliteAnomalie(Double.NaN));
+    }
+
+    private long patientsEnEpisode() {
+        return appareils.stream().filter(a -> a.voies().stream().anyMatch(v -> {
+            v.generateur().suivante();
+            return v.generateur().etat() != EtatPatient.NORMAL;
+        })).count();
     }
 
     @Test

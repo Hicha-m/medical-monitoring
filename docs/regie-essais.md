@@ -9,7 +9,7 @@ lancement du scénario. Date : 19/12/2026.
 poste ferme l'avertissement et ouvre la critique avec le même début. Une alerte SIGNAL_PERDU est datée de la
 dernière mesure reçue (d'où un instant légèrement négatif).
 
-## Résultat : 27 scénarios sur 27 conformes à l'attendu (après 2 corrections)
+## Résultat : 26 scénarios sur 26 conformes à l'attendu (après 2 corrections)
 
 | Scénario | Observé sur le poste | Verdict |
 | --- | --- | --- |

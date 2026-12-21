@@ -39,6 +39,7 @@
 | W7 | Inclusion de la page dans une autre (clickjacking) | `X-Frame-Options: DENY`, `frame-ancestors 'none'`, COOP/CORP same-origin | `ServeurWebTest` | — |
 | W8 | **Répudiation** : « ce n'est pas moi qui ai acquitté » | acquittement enregistré en base avec l'identifiant et l'heure, partagé par tous les écrans ; journal d'audit (connexions, refus, déconnexions, acquittements) en ajout seul | `SqliteRepositoriesTest.acquittementUniqueEtJournalDAudit` | Les consultations de dossiers ne sont pas encore tracées ; pas de rôles |
 | W9 | Fichier hors du dossier web (traversée de répertoire) | liste blanche de caractères, refus de `..`, ressources du jar seulement | `ServeurWebTest.refuseLaTraverseeDeRepertoire` | — |
+| W10 | **Sortie de données en masse** par les exports FHIR et HL7 | droit `EXPORTER` (médecins), 6 h et 1000 mesures par requête, ni numéro de sécurité sociale ni coordonnées, chaque export au journal d'audit avec le patient | `RolesTest.seulLeMedecinExporteEtChaqueExportEstTrace`, `ServiceInteropTest` | Pas de limite du nombre d'exports par heure |
 
 ## Menaces côté régie de la simulation (port 8444, ADR 0015)
 

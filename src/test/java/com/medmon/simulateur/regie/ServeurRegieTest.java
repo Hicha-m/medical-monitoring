@@ -32,6 +32,13 @@ class ServeurRegieTest {
     @TempDir Path dossier;
     private ServeurRegie regie;
     private HttpClient client;
+    private SSLContext tls;
+
+    private ServeurRegie nouvelle(List<com.medmon.simulateur.AppareilSimule> appareils) {
+        var auth = new Authentification(Map.of("admin", MotsDePasse.hacher("bon-mot-de-passe".toCharArray())), Duration.ofHours(1));
+        return new ServeurRegie(new InetSocketAddress("127.0.0.1", 0), tls, appareils,
+                new CatalogueScenarios(null), new JournalRegie(), auth);
+    }
 
     @BeforeEach
     void demarrer() throws Exception {
@@ -42,10 +49,8 @@ class ServeurRegieTest {
                 "-keystore", ks.toString(), "-storepass", new String(MDP), "-keypass", new String(MDP)).redirectErrorStream(true).start();
         p.getInputStream().readAllBytes();
         assertTrue(p.waitFor(60, TimeUnit.SECONDS) && p.exitValue() == 0);
-        var auth = new Authentification(Map.of("admin", MotsDePasse.hacher("bon-mot-de-passe".toCharArray())), Duration.ofHours(1));
-        regie = new ServeurRegie(new InetSocketAddress("127.0.0.1", 0), ServeurWeb.chargerContexteSsl(ks, MDP),
-                List.of(MoteurScenariosTest.appareil(1), MoteurScenariosTest.appareil(2)),
-                new CatalogueScenarios(null), new JournalRegie(), auth);
+        tls = ServeurWeb.chargerContexteSsl(ks, MDP);
+        regie = nouvelle(List.of(MoteurScenariosTest.appareil(1), MoteurScenariosTest.appareil(2)));
         regie.demarrer();
         KeyStore confiance = KeyStore.getInstance("PKCS12");
         try (InputStream in = Files.newInputStream(ks)) { confiance.load(in, MDP); }
@@ -145,5 +150,46 @@ class ServeurRegieTest {
         String corps = get("/api/scenarios", c).body();
         assertTrue(corps.contains("arret-cardiaque") && corps.contains("capteur-deplace"));
         assertEquals(404, get("/../config.properties", c).statusCode());
+    }
+
+    @Test
+    void seuils_du_patient_et_alertes_spontanees() throws Exception {
+        String c = connecter("bon-mot-de-passe");
+        // Une unité entière : au moins un patient BPCO, dont la SpO2 normale descend à 88 %.
+        var fc = com.medmon.modele.TypeParametre.FREQUENCE_CARDIAQUE;
+        var spo2 = com.medmon.modele.TypeParametre.SATURATION_OXYGENE;
+        var periodes = Map.of(fc, Duration.ofSeconds(1), spo2, Duration.ofSeconds(1));
+        var lits = new java.util.ArrayList<com.medmon.simulateur.AppareilSimule>();
+        for (int i = 101; i <= 160; i++) {
+            lits.add(new com.medmon.simulateur.AppareilSimule("APP-" + i, "", String.valueOf(i),
+                    new com.medmon.simulateur.PhysiologiePatient(com.medmon.patients.Pathologie.AUTRE, periodes,
+                            new java.util.Random(i), 0).voies(), null, "localhost", 1, Duration.ofSeconds(1)));
+        }
+        var h = new com.medmon.simulateur.HopitalSimule(new com.medmon.simulateur.HopitalSimule.Reglages("USC", 2027, 1, 1,
+                Duration.ofMinutes(60), Duration.ofMinutes(180), 0, 0.005), lits, periodes, java.time.Clock.systemUTC());
+        h.relierSih(l -> { });
+        for (var a : lits) h.admettreMaintenant(a.appareilId());
+        var defaut = Map.of(fc, new com.medmon.modele.Seuil(fc, 60, 100, 40, 131),
+                spo2, new com.medmon.modele.Seuil(spo2, 95, 100, 91, Double.NaN));
+        var bpco = lits.stream().filter(a -> h.sejourDe(a.appareilId()).orElseThrow().pathologieConnue()
+                == com.medmon.patients.Pathologie.BPCO).findFirst().orElseThrow();
+        regie.close();
+        regie = nouvelle(List.of(bpco));
+        regie.relierHopital(h);
+        regie.definirSeuils(defaut);
+        regie.demarrer();
+        c = connecter("bon-mot-de-passe");
+        String etat = get("/api/etat", c).body();
+        var attendu = com.medmon.patients.Pathologie.BPCO.seuils(defaut).get(spo2);
+        assertNotEquals(95, attendu.min());
+        assertTrue(etat.contains("\"seuil\":{\"min\":" + com.medmon.web.Json.nombre(attendu.min())), etat);
+        assertTrue(etat.contains("\"adapte\":true") && etat.contains("\"anomalies\":0.005"), etat);
+
+        assertEquals(200, post("/api/anomalies", "probabilite=0.0002", c, true).statusCode());
+        assertEquals(0.0002, h.probabiliteAnomalie());
+        assertEquals(400, post("/api/anomalies", "probabilite=2", c, true).statusCode());
+        assertEquals(400, post("/api/anomalies", "probabilite=abc", c, true).statusCode());
+        assertEquals(403, post("/api/anomalies", "probabilite=0", c, false).statusCode(), "CSRF");
+        assertEquals(0.0002, h.probabiliteAnomalie());
     }
 }
