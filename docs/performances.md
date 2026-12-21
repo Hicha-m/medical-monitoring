@@ -15,7 +15,9 @@ inactif) ni le calcul du temps réel (2 à 4 ms de l'appareil à la page en loca
 C'était **la façon dont la page se remplissait** : ≈ 6 requêtes HTTP par patient. En local, le navigateur les
 sert 6 par 6 et chacune paie un aller-retour. **Sur le VPS, la connexion joue bien** : à travers Cloudflare,
 un aller-retour coûte ≈ 100 ms au lieu de 8, et les requêtes arrivent toutes en même temps (HTTP/2), si bien
-qu'elles saturaient le pool de connexions à la base et **retardaient aussi le temps réel** (jusqu'à 7 s).
+qu'elles saturaient le pool de connexions à la base.
+Second défaut, trouvé en remesurant le VPS après correction : **le programme entier se figeait** par moments
+(jusqu'à 22 s) à cause des threads virtuels du serveur web sur une machine à 2 cœurs (P-13).
 La connexion amplifiait le problème ; la cause était le nombre de requêtes.
 
 | Mesure (170 patients) | Avant | Après |
@@ -47,7 +49,8 @@ sans latence, 0,30 à 0,37 s à 40 ms).
 | P-09 | Serveur (réception, alertes, base) | JFR 135 s à 170 patients : CPU 3 % en moyenne, 9,8 % au pire, 9 GC < 12 ms ; historique 10 min : 13 ms médian, 21 ms au pire | Aucun | Pas en cause |
 | P-10 | Flux temps réel (SSE) | Appareil → page : 2 à 4 ms médian, ≤ 23 ms au 95ᵉ centile ; diffusion 2,4 µs par mesure vers 5 écrans | Aucun en local | Pas en cause localement. Cloudflare Tunnel envoie chaque morceau sans le retenir pour un flux sans `Content-Length` ([`shouldFlush` de cloudflared](https://github.com/cloudflare/cloudflared/blob/master/connection/connection.go)) |
 | P-11 | **Trajet Internet → Cloudflare → tunnel → VPS** | Depuis GitHub (Virginie) : ≈ 100 à 120 ms par requête, 300 ms pour le 1er octet de la page, contre 8 à 14 ms sur le VPS lui-même | Chaque aller-retour coûte ≈ 10 fois plus qu'en local : c'est ce qui rendait P-01 et P-02 visibles | **Rendu inoffensif** par P-01/P-02 (≈ 30 requêtes en parallèle au lieu de 128 à la file). Le VPS lui-même est large (2 cœurs ARM, 12 Go, CPU 98 % libre, pas de vol d'hyperviseur) |
-| P-12 | **Pool de connexions à la base saturé par les lectures** | Sur le VPS : « aucune connexion disponible » 39 fois en une heure. Derrière Cloudflare (HTTP/2), les ≈ 126 requêtes d'historique arrivent **en même temps** : temps serveur 206 ms en moyenne (11 ms à froid), la dernière finit à 16,5 s | L'enregistrement d'une alerte se fait dans le fil de l'appareil : il attendait une connexion, et des mesures arrivaient **jusqu'à 7 s en retard** à l'écran (95ᵉ centile de fraîcheur : 7 083 ms) | **Corrigé** : P-01 supprime la rafale ; en plus, au plus `web.lecturesBaseMax` (4) lectures d'historique simultanées, le reste du pool reste aux écritures (`PerformanceChargementTest.lesLecturesDHistorique…`) |
+| P-12 | **Pool de connexions à la base saturé par les lectures** | Sur le VPS : « aucune connexion disponible » 39 fois en une heure. Derrière Cloudflare (HTTP/2), les ≈ 126 requêtes d'historique arrivent **en même temps** : temps serveur 206 ms en moyenne (11 ms à froid), la dernière finit à 16,5 s | L'enregistrement d'une alerte se fait dans le fil de l'appareil : il attendait une connexion. Les retards de 7 s du temps réel lui avaient d'abord été attribués ; ils ont persisté sans aucune saturation : la cause démontrée est P-13 | **Corrigé** : P-01 supprime la rafale ; en plus, au plus `web.lecturesBaseMax` (4) lectures d'historique simultanées, le reste du pool reste aux écritures (`PerformanceChargementTest.lesLecturesDHistorique…`) |
+| P-13 | **Tout le programme figé par deux connexions muettes** | VPS, après P-01 à P-12 : `/app.js` servi en 21,6 s **sur la machine elle-même** au moment même où un chargement sur 5 mettait 22,5 s et où le temps réel prenait 12 s de retard. Reproduit : 2 cœurs, 2 connexions TLS ouvertes sans requête (ce que fait un navigateur qui se connecte d'avance) : plus aucune réponse en 12 s ; invisible avec 4 cœurs | Le serveur HTTPS du JDK 21 attend le réseau dans un bloc `synchronized` : un thread virtuel y garde son cœur. Pages, réception des appareils et alertes s'arrêtaient ; n'importe qui pouvait le provoquer | **Corrigé** : threads système pour le web, la régie et l'écriture des flux (`ExecuteurWeb`), requête abandonnée après 30 s. Avec 50 connexions muettes sur 2 cœurs : réponse en 10 ms (`ServeurWebTest.desConnexionsMuettes…`) |
 
 ## 3. Tests et outils
 
@@ -96,7 +99,19 @@ Lecture : si les temps « sur la machine » sont bons et ceux « depuis Internet
 | Réseau depuis GitHub (Virginie) | DNS + TCP + TLS ≈ 20 ms (Cloudflare tout proche), 1er octet ≈ 300 ms (aller jusqu'au VPS), Brotli appliqué par Cloudflare |
 | Page dans Chromium, 19 patients | 141 requêtes ; flux temps réel ouvert à 0,7 à 1,3 s ; écran complet 1,0 à 1,7 s ; historique : 206 ms de temps serveur en moyenne, dernière à 16,5 s ; fraîcheur médiane 48 ms mais **95ᵉ centile 7,1 s** ; détail 10 min 0,85 s, 1 h 1,46 s |
 
-À relancer après déploiement de ces corrections pour remplir la colonne « après ».
+### Second passage (21/12/2026, P-01 à P-12 déployés, P-13 pas encore corrigé)
+
+| Mesure (VPS, depuis Internet, ≈ 20 patients) | 20/12, 3 essais | 21/12, 5 essais |
+| --- | --- | --- |
+| Requêtes au chargement et à l'ouverture du détail | 141 | 31 |
+| Patients identifiés (médiane) | 1,6 s | 0,9 s |
+| Écran complet | 1,0 à 1,7 s | 1,0 à 1,5 s, sauf **un essai à 22,5 s** (P-13) |
+| Détail 10 min / 1 h (médiane) | 0,85 / 1,46 s | 0,24 / 0,24 s |
+| Fraîcheur du temps réel, médiane / 95ᵉ centile | 48 ms / 7,1 s | 73 ms / **17,7 s** (P-13) |
+| « Aucune connexion disponible » | 39 en une heure | 0 (poste démarré depuis 91 s seulement) |
+
+Le réseau du second passage était plus variable (1er octet 0,19 à 0,70 s contre 0,30 à 0,42 s).
+À relancer après déploiement de P-13.
 
 ## 5. Reproduire
 
