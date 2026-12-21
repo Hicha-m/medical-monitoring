@@ -71,8 +71,15 @@ public final class DiffuseurSse implements DiffuseurEvenements, AutoCloseable {
         return "event: " + nom + "\ndata: " + json + "\n\n";
     }
 
+    /** Dernières minutes de toutes les courbes (chargement de la page en une requête), null = non tenue. */
+    private volatile FenetreRecente fenetre;
+
+    public void definirFenetre(FenetreRecente fenetre) { this.fenetre = fenetre; }
+
     @Override
     public void publierMesure(Mesure mesure) {
+        FenetreRecente f = fenetre;
+        if (f != null) f.ajouter(mesure);   // même sans navigateur connecté : la page suivante en aura besoin
         diffuser(evenement("mesure", Json.mesure(mesure)));
     }
 

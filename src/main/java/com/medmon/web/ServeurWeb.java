@@ -65,6 +65,13 @@ public final class ServeurWeb implements AutoCloseable {
             "woff2", "font/woff2",
             "txt", "text/plain; charset=utf-8");
 
+    static {
+        // Nagle désactivé par défaut (D-16) : sans cela chaque petite réponse attend jusqu'à 40 ms l'accusé de
+        // réception différé du client. Mesuré par PerformanceChargementTest : 1 200 petites requêtes passaient
+        // de 10,8 s à ≈ 1 s. PosteSurveillance peut l'avoir réglé avant (web.tcpNoDelay) ; on ne l'écrase pas.
+        if (System.getProperty("sun.net.httpserver.nodelay") == null) System.setProperty("sun.net.httpserver.nodelay", "true");
+    }
+
     private final HttpsServer serveur;
     private final ExecutorService executeur;
     private final DiffuseurSse diffuseur;
@@ -78,6 +85,7 @@ public final class ServeurWeb implements AutoCloseable {
     /** Acquittements et journal d'audit (null : acquittement serveur indisponible, ex. tests). */
     private volatile com.medmon.persistance.TraceRepository traces;
     private volatile java.util.function.Supplier<java.util.List<com.medmon.modele.Mesure>> dernieres = java.util.List::of;
+    private volatile FenetreRecente fenetre;
 
     /**
      * Préfixe {@code __Host-} : le navigateur n'accepte ce cookie que s'il est Secure, posé par ce même hôte,
@@ -130,6 +138,7 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/acquittements", protege(this::acquittements));
         serveur.createContext("/api/audit", protege(this::journalAudit));
         serveur.createContext("/api/dernieres", protege(this::dernieres));
+        serveur.createContext("/api/recentes", protege(this::recentes));
         serveur.createContext("/api/sejours", protege(this::sejours));
         serveur.createContext("/api/sejours/termines", protege(this::sejoursTermines));
         serveur.createContext("/api/sejours/bilan", protege(this::bilanSejour));
@@ -192,6 +201,41 @@ public final class ServeurWeb implements AutoCloseable {
     }
 
     /** Source des dernières mesures de chaque patient et paramètre (ex. {@code pipeline::dernieresMesures}). */
+    /**
+     * Lectures d'historique en base simultanées (P-12). Mesuré sur le VPS : derrière Cloudflare (HTTP/2), les
+     * ≈ 120 requêtes d'historique d'un chargement arrivaient en même temps, prenaient les 8 connexions du pool
+     * (« aucune connexion disponible », 39 fois en une heure) et l'enregistrement des alertes, qui se fait dans le
+     * fil de l'appareil, attendait : des mesures arrivaient jusqu'à 7 s en retard à l'écran. On garde toujours
+     * des connexions pour l'écriture : au-delà de cette limite, une lecture attend son tour (au plus 5 s).
+     */
+    private volatile java.util.concurrent.Semaphore lecturesBase = new java.util.concurrent.Semaphore(4);
+
+    public void definirLecturesBaseMax(int max) {
+        lecturesBase = new java.util.concurrent.Semaphore(max);
+    }
+
+    /** Exécute une lecture en base dans la limite des lectures simultanées ; null si l'attente dépasse 5 s. */
+    private String lireEnBase(java.util.function.Supplier<String> lecture) {
+        java.util.concurrent.Semaphore s = lecturesBase;
+        try {
+            if (!s.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS)) return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
+        try {
+            return lecture.get();
+        } finally {
+            s.release();
+        }
+    }
+
+    /** Courbes récentes en mémoire pour {@code /api/recentes} (alimentées par le diffuseur). */
+    public void definirFenetre(FenetreRecente fenetre) {
+        this.fenetre = fenetre;
+        diffuseur.definirFenetre(fenetre);
+    }
+
     public void definirDernieres(java.util.function.Supplier<java.util.List<com.medmon.modele.Mesure>> source) {
         this.dernieres = Objects.requireNonNull(source, "source");
     }
@@ -314,8 +358,10 @@ public final class ServeurWeb implements AutoCloseable {
             return;
         }
         Instant maintenant = Instant.now();
-        repondreJson(ex, 200, Json.mesures(
+        String json = lireEnBase(() -> Json.mesures(
                 mesures.historique(patient, type, maintenant.minus(Duration.ofMinutes(minutes)), maintenant)));
+        if (json == null) repondreJson(ex, 503, Json.erreur("base occupée, réessayer"));
+        else repondreJson(ex, 200, json);
     }
 
     /** Résumés par minute sur plusieurs heures : au plus 30 jours (≈ 43 000 points par paramètre). */
@@ -405,8 +451,10 @@ public final class ServeurWeb implements AutoCloseable {
             return;
         }
         Instant maintenant = Instant.now();
-        repondreJson(ex, 200, Json.agregats(
+        String json = lireEnBase(() -> Json.agregats(
                 mesures.tendance(patient, type, maintenant.minus(Duration.ofHours(heures)), maintenant)));
+        if (json == null) repondreJson(ex, 503, Json.erreur("base occupée, réessayer"));
+        else repondreJson(ex, 200, json);
     }
 
     private void statique(HttpExchange ex) throws IOException {
@@ -430,6 +478,16 @@ public final class ServeurWeb implements AutoCloseable {
         }
         ex.getResponseHeaders().set("Content-Type", typeContenu);
         ex.getResponseHeaders().set("Cache-Control", "no-cache");
+        // Empreinte du fichier (P-03) : à la visite suivante, le navigateur demande « a-t-il changé ? » et reçoit
+        // 304 sans corps au lieu de retélécharger app.js et style.css. no-cache garde la vérification à chaque fois.
+        String etag = "\"" + Integer.toHexString(java.util.Arrays.hashCode(contenu)) + "-" + contenu.length + "\"";
+        ex.getResponseHeaders().set("ETag", etag);
+        if (etag.equals(ex.getRequestHeaders().getFirst("If-None-Match"))) {
+            ex.sendResponseHeaders(304, -1);
+            ex.close();
+            return;
+        }
+        if (!extension.equals("png") && !extension.equals("woff2")) contenu = compresserSiUtile(ex, contenu);
         if (extension.equals("html")) {
             ex.getResponseHeaders().set("Content-Security-Policy",
                     "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'");
@@ -490,6 +548,33 @@ public final class ServeurWeb implements AutoCloseable {
     private void dernieres(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
         repondreJson(ex, 200, Json.mesures(dernieres.get()));
+    }
+
+    /**
+     * GET /api/recentes?secondes=60 : courbes récentes de tous les patients surveillés, en une réponse
+     * (mémoire, aucune requête en base). Remplace les ≈ 6 requêtes /api/historique par carte au chargement (P-01).
+     */
+    private void recentes(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        FenetreRecente f = fenetre;
+        if (f == null) {
+            repondreJson(ex, 200, "[]");
+            return;
+        }
+        long secondes;
+        try {
+            secondes = Long.parseLong(parametres(ex.getRequestURI().getRawQuery()).getOrDefault("secondes", "60"));
+        } catch (NumberFormatException e) {
+            repondreJson(ex, 400, Json.erreur("'secondes' doit être un entier"));
+            return;
+        }
+        if (secondes < 1 || secondes > f.duree().toSeconds()) {
+            repondreJson(ex, 400, Json.erreur("'secondes' doit être entre 1 et " + f.duree().toSeconds()));
+            return;
+        }
+        java.util.Set<String> surveilles = new java.util.HashSet<>();
+        for (com.medmon.modele.Mesure m : dernieres.get()) surveilles.add(m.patientId());
+        repondreJson(ex, 200, f.json(Instant.now().minusSeconds(secondes), surveilles.isEmpty() ? null : surveilles));
     }
 
     /** GET /api/sejours : patients hospitalisés (identité, motif, seuils adaptés). Données de santé : session exigée. */
@@ -691,7 +776,28 @@ public final class ServeurWeb implements AutoCloseable {
     private static void repondreJson(HttpExchange ex, int statut, String json) throws IOException {
         ex.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
         ex.getResponseHeaders().set("Cache-Control", "no-store");
-        envoyer(ex, statut, json.getBytes(StandardCharsets.UTF_8));
+        envoyer(ex, statut, compresserSiUtile(ex, json.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    /** En dessous, gzip ne gagne presque rien (un paquet TCP) et coûte du CPU. */
+    static final int TAILLE_MIN_COMPRESSION = 1400;
+
+    /**
+     * Compresse en gzip si le navigateur l'accepte et que le corps est assez gros (P-03) : le JSON des mesures
+     * se réduit d'un facteur 5 à 10, ce qui compte sur une liaison lente (4G, Wi-Fi d'hôpital, tunnel).
+     */
+    static byte[] compresserSiUtile(HttpExchange ex, byte[] corps) throws IOException {
+        ex.getResponseHeaders().add("Vary", "Accept-Encoding");
+        String accepte = ex.getRequestHeaders().getFirst("Accept-Encoding");
+        if (corps.length < TAILLE_MIN_COMPRESSION || accepte == null || !accepte.toLowerCase(Locale.ROOT).contains("gzip")) {
+            return corps;
+        }
+        java.io.ByteArrayOutputStream sortie = new java.io.ByteArrayOutputStream(corps.length / 4 + 64);
+        try (java.util.zip.GZIPOutputStream gz = new java.util.zip.GZIPOutputStream(sortie)) {
+            gz.write(corps);
+        }
+        ex.getResponseHeaders().set("Content-Encoding", "gzip");
+        return sortie.toByteArray();
     }
 
     private static void repondreTexte(HttpExchange ex, int statut, String texte) throws IOException {
