@@ -33,7 +33,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
@@ -71,6 +70,7 @@ public final class ServeurWeb implements AutoCloseable {
             "txt", "text/plain; charset=utf-8");
 
     static {
+        ExecuteurWeb.preparerServeurHttp();
         // Nagle désactivé par défaut (D-16) : sans cela chaque petite réponse attend jusqu'à 40 ms l'accusé de
         // réception différé du client. Mesuré par PerformanceChargementTest : 1 200 petites requêtes passaient
         // de 10,8 s à ≈ 1 s. PosteSurveillance peut l'avoir réglé avant (web.tcpNoDelay) ; on ne l'écrase pas.
@@ -127,7 +127,7 @@ public final class ServeurWeb implements AutoCloseable {
                 parametres.setSSLParameters(ssl);
             }
         });
-        executeur = Executors.newVirtualThreadPerTaskExecutor();
+        executeur = ExecuteurWeb.creer("web");
         serveur.setExecutor(executeur);
         serveur.createContext("/events", protege(this::evenements));
         serveur.createContext("/api/alertes/actives", protege(this::alertesActives));
