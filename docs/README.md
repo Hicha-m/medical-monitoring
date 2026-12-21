@@ -12,6 +12,7 @@ Le fil suit la demande du professeur : **analyse, puis conception, puis choix ju
 | [decisions.md](decisions.md) | Tableau de décision chiffré (bancs de performance), référencé par les ADR |
 | [securite-menaces.md](securite-menaces.md) | Fiche des menaces (STRIDE) : chaque attaque, sa parade, le test qui la prouve, ce qui reste ouvert |
 | [deploiement.md](deploiement.md) | Mise en ligne sur un VPS avec Docker : installation, HTTPS public, comptes, sauvegardes, exploitation |
+| [supervision.md](supervision.md) | Que veut dire l'état du poste, qui le vérifie de l'extérieur, que faire à chaque problème |
 | [performances.md](performances.md) | Ce qui ralentit l'affichage des patients : chaque élément mesuré, corrigé ou non, et les outils (JUnit, Chromium, JFR, VPS) |
 | [bancs/](bancs/) | Protocole et résultats de chaque test de performance, itération par itération |
 
