@@ -18,6 +18,12 @@ public interface FabriqueRepositories extends AutoCloseable {
     /** Patients et séjours (admissions et sorties transmises par le SIH). */
     SejourRepository sejours();
 
+    /** Certificats d'appareils révoqués. */
+    RevocationRepository revocations();
+
+    /** Vrai si la base répond (supervision). */
+    default boolean joignable() { return true; }
+
     @Override
     void close();
 }
