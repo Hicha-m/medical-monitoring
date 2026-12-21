@@ -22,6 +22,7 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
     private final JdbcAlerteRepository alertes;
     private final JdbcTraceRepository traces;
     private final JdbcSejourRepository sejours;
+    private final JdbcRevocationRepository revocations;
 
     protected FabriqueJdbc(PoolConnexions pool, Dialecte dialecte) {
         this.pool = pool;
@@ -30,6 +31,12 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
         this.alertes = new JdbcAlerteRepository(pool, dialecte);
         this.traces = new JdbcTraceRepository(pool, dialecte);
         this.sejours = new JdbcSejourRepository(pool, dialecte);
+        this.revocations = new JdbcRevocationRepository(pool, dialecte);
+    }
+
+    /** Chiffre les identités des patients en base (ADR 0021). À appeler avant {@link #initialiserSchema()}. */
+    public void utiliserChiffrement(com.medmon.securite.ChiffreurDonnees chiffreur) {
+        sejours.utiliserChiffrement(chiffreur);
     }
 
     /** Exécute le script de schéma, instruction par instruction (idempotent : CREATE ... IF NOT EXISTS). */
@@ -63,6 +70,11 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
             }
             return null;
         });
+        int chiffres = sejours.preparerChiffrement();
+        if (chiffres > 0) {
+            System.getLogger(FabriqueJdbc.class.getName()).log(System.Logger.Level.INFO,
+                    "Identités de " + chiffres + " patients chiffrées (elles étaient en clair)");
+        }
     }
 
     /**
@@ -128,6 +140,20 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
 
     @Override
     public com.medmon.persistance.SejourRepository sejours() { return sejours; }
+
+    @Override
+    public com.medmon.persistance.RevocationRepository revocations() { return revocations; }
+
+    @Override
+    public boolean joignable() {
+        try {
+            return pool.avecConnexion("vérifier la base", c -> {
+                try (Statement st = c.createStatement()) { return st.execute("SELECT 1"); }
+            });
+        } catch (PersistanceException e) {
+            return false;
+        }
+    }
 
     @Override
     public void close() { pool.close(); }

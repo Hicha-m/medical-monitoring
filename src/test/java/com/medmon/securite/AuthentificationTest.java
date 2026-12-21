@@ -101,4 +101,58 @@ class AuthentificationTest {
         Authentification a = Authentification.depuisFichier(f, Duration.ofHours(1));
         assertInstanceOf(Authentification.Resultat.Reussie.class, a.connecter("infirmier", mdp.toCharArray()));
     }
+
+    private static String jeton(Authentification a, String id, String mdp) {
+        return assertInstanceOf(Authentification.Resultat.Reussie.class, a.connecter(id, mdp.toCharArray())).jeton();
+    }
+
+    @Test
+    void unFichierDAvantLesRolesDonneDesInfirmiers(@org.junit.jupiter.api.io.TempDir java.nio.file.Path d) throws Exception {
+        java.nio.file.Path f = d.resolve("comptes.properties");
+        java.nio.file.Files.writeString(f, "ancien=" + MotsDePasse.hacher("ancien-mot".toCharArray(), 1000) + "\n");
+        Authentification a = Authentification.depuisFichier(f, Duration.ofHours(1));
+        assertEquals(Role.INFIRMIER, a.compte(jeton(a, "ancien", "ancien-mot")).orElseThrow().role());
+        // Aucun administrateur : le poste en crée un au démarrage, sans toucher aux comptes existants.
+        assertTrue(Authentification.garantirRole(f, "ancien", Role.ADMIN).orElseThrow().getKey().equals("ancien-2"), "nom déjà pris");
+        assertTrue(Authentification.garantirRole(f, "admin", Role.ADMIN).isEmpty(), "un seul suffit");
+        assertEquals(2, Authentification.depuisFichier(f, Duration.ofHours(1)).comptes().size());
+    }
+
+    @Test
+    void changementsDeCompteSansRedemarrage(@org.junit.jupiter.api.io.TempDir java.nio.file.Path d) {
+        java.nio.file.Path f = d.resolve("comptes.properties");
+        Authentification.ajouterCompte(f, "chef", Role.ADMIN, "mot-de-passe-chef".toCharArray());
+        Authentification.ajouterCompte(f, "nawfal", "mot-de-passe-1".toCharArray());
+        Authentification a = Authentification.depuisFichier(f, Duration.ofHours(1));
+        String s = jeton(a, "nawfal", "mot-de-passe-1");
+
+        a.enregistrerCompte("nawfal", Role.MEDECIN, null);
+        assertEquals(Role.MEDECIN, a.compte(s).orElseThrow().role(), "nouveau rôle sur la session ouverte");
+
+        // Mot de passe changé par la commande OutilCompte (autre processus) : le rôle reste, la session tombe.
+        Authentification.ajouterCompte(f, "nawfal", "mot-de-passe-2".toCharArray());
+        a.rechargerSiModifie();
+        assertTrue(a.compte(s).isEmpty());
+        String s2 = jeton(a, "nawfal", "mot-de-passe-2");
+        assertEquals(Role.MEDECIN, a.compte(s2).orElseThrow().role());
+
+        a.supprimerCompte("nawfal");
+        assertTrue(a.compte(s2).isEmpty(), "compte supprimé : session fermée");
+        assertInstanceOf(Authentification.Resultat.Refusee.class, a.connecter("nawfal", "mot-de-passe-2".toCharArray()));
+
+        assertThrows(IllegalArgumentException.class, () -> a.supprimerCompte("chef"), "dernier administrateur");
+        assertThrows(IllegalArgumentException.class, () -> a.enregistrerCompte("chef", Role.INFIRMIER, null));
+        assertThrows(IllegalArgumentException.class, () -> a.enregistrerCompte("a;b", Role.INFIRMIER, "assez-long-1".toCharArray()));
+        assertThrows(IllegalArgumentException.class, () -> a.enregistrerCompte("omar", Role.INFIRMIER, "court".toCharArray()));
+    }
+
+    @Test
+    void unFichierDeComptesAbimeNEnfermePersonneDehors(@org.junit.jupiter.api.io.TempDir java.nio.file.Path d) throws Exception {
+        java.nio.file.Path f = d.resolve("comptes.properties");
+        Authentification.ajouterCompte(f, "omar", "mot-de-passe-1".toCharArray());
+        Authentification a = Authentification.depuisFichier(f, Duration.ofHours(1));
+        java.nio.file.Files.writeString(f, "omar=PATRON;xxx\n");
+        a.rechargerSiModifie();
+        jeton(a, "omar", "mot-de-passe-1");
+    }
 }

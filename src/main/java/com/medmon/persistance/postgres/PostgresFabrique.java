@@ -54,6 +54,9 @@ public final class PostgresFabrique extends FabriqueJdbc {
                     + " + pg_total_relation_size('alerte_contexte') + pg_total_relation_size('bilan_sejour') AS n";
         }
 
+        @Override
+        public String reecrireTable(String table) { return "VACUUM FULL " + table; }
+
         /** Mesuré par scripts/banc-stockage.sql (D-23) : table + index, après VACUUM. */
         @Override
         public long octetsParLigne(com.medmon.persistance.NiveauDetail niveau) {

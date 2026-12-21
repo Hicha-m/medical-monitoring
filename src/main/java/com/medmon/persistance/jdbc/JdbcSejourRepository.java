@@ -3,7 +3,9 @@ package com.medmon.persistance.jdbc;
 import com.medmon.patients.MotifSortie;
 import com.medmon.patients.Patient;
 import com.medmon.patients.Sejour;
+import com.medmon.persistance.PersistanceException;
 import com.medmon.persistance.SejourRepository;
+import com.medmon.securite.ChiffreurDonnees;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -19,17 +21,18 @@ import java.util.Optional;
 final class JdbcSejourRepository implements SejourRepository {
     private static final String COLONNES_PATIENT = "ipp, nom, prenom, sexe, date_naissance, nir, groupe_sanguin, taille_cm, "
             + "poids_kg, telephone, adresse, code_postal, ville, allergies, antecedents, traitement, medecin_traitant, "
-            + "personne_prevenir, lien_prevenir, telephone_prevenir";
+            + "personne_prevenir, lien_prevenir, telephone_prevenir, naissance";
     // INSERT ... ON CONFLICT DO UPDATE : PostgreSQL ≥ 9.5 et SQLite ≥ 3.24, même syntaxe.
     private static final String PATIENT = "INSERT INTO patient (" + COLONNES_PATIENT + ") VALUES "
-            + "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ipp) DO UPDATE SET "
+            + "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ipp) DO UPDATE SET "
             + "nom = excluded.nom, prenom = excluded.prenom, sexe = excluded.sexe, date_naissance = excluded.date_naissance, "
             + "nir = excluded.nir, groupe_sanguin = excluded.groupe_sanguin, taille_cm = excluded.taille_cm, "
             + "poids_kg = excluded.poids_kg, telephone = excluded.telephone, adresse = excluded.adresse, "
             + "code_postal = excluded.code_postal, ville = excluded.ville, allergies = excluded.allergies, "
             + "antecedents = excluded.antecedents, traitement = excluded.traitement, "
             + "medecin_traitant = excluded.medecin_traitant, personne_prevenir = excluded.personne_prevenir, "
-            + "lien_prevenir = excluded.lien_prevenir, telephone_prevenir = excluded.telephone_prevenir";
+            + "lien_prevenir = excluded.lien_prevenir, telephone_prevenir = excluded.telephone_prevenir, "
+            + "naissance = excluded.naissance";
     // Un séjour clos n'est pas modifié (WHERE) : 0 ligne touchée.
     private static final String SEJOUR = "INSERT INTO sejour (id, ipp, unite, chambre, lit, appareil_id, pathologie, "
             + "motif, medecin, mode_entree, admission, sortie_prevue) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
@@ -43,6 +46,8 @@ final class JdbcSejourRepository implements SejourRepository {
 
     private final PoolConnexions pool;
     private final Dialecte dialecte;
+    /** Chiffrement des identités (ADR 0021) ; null : en clair (bancs, tests du contrat). */
+    private volatile ChiffreurDonnees chiffreur;
 
     JdbcSejourRepository(PoolConnexions pool, Dialecte dialecte) {
         this.pool = pool;
@@ -85,29 +90,94 @@ final class JdbcSejourRepository implements SejourRepository {
 
     private void ecrirePatient(Connection c, Patient p) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement(PATIENT)) {
+            ChiffreurDonnees ch = chiffreur;
             int i = 1;
             ps.setString(i++, p.ipp());
-            ps.setString(i++, p.nom());
-            ps.setString(i++, p.prenom());
+            ps.setString(i++, proteger(ch, p, "nom", p.nom()));
+            ps.setString(i++, proteger(ch, p, "prenom", p.prenom()));
             ps.setString(i++, p.sexe());
-            dialecte.ecrireDate(ps, i++, p.dateNaissance());
-            ps.setString(i++, p.nir());
+            // Avec le chiffrement, la colonne en clair ne garde que l'année ; la date complète est dans « naissance ».
+            dialecte.ecrireDate(ps, i++, ch == null ? p.dateNaissance() : p.dateNaissance().withDayOfYear(1));
+            ps.setString(i++, proteger(ch, p, "nir", p.nir()));
             ps.setString(i++, p.groupeSanguin());
             ps.setInt(i++, p.tailleCm());
             ps.setDouble(i++, p.poidsKg());
-            ps.setString(i++, p.telephone());
-            ps.setString(i++, p.adresse());
-            ps.setString(i++, p.codePostal());
-            ps.setString(i++, p.ville());
-            ps.setString(i++, p.allergies());
-            ps.setString(i++, p.antecedents());
-            ps.setString(i++, p.traitement());
-            ps.setString(i++, p.medecinTraitant());
-            ps.setString(i++, p.personnePrevenir());
+            ps.setString(i++, proteger(ch, p, "telephone", p.telephone()));
+            ps.setString(i++, proteger(ch, p, "adresse", p.adresse()));
+            ps.setString(i++, proteger(ch, p, "code_postal", p.codePostal()));
+            ps.setString(i++, proteger(ch, p, "ville", p.ville()));
+            ps.setString(i++, proteger(ch, p, "allergies", p.allergies()));
+            ps.setString(i++, proteger(ch, p, "antecedents", p.antecedents()));
+            ps.setString(i++, proteger(ch, p, "traitement", p.traitement()));
+            ps.setString(i++, proteger(ch, p, "medecin_traitant", p.medecinTraitant()));
+            ps.setString(i++, proteger(ch, p, "personne_prevenir", p.personnePrevenir()));
             ps.setString(i++, p.lienPrevenir());
-            ps.setString(i, p.telephonePrevenir());
+            ps.setString(i++, proteger(ch, p, "telephone_prevenir", p.telephonePrevenir()));
+            ps.setString(i, ch == null ? null : proteger(ch, p, "naissance", p.dateNaissance().toString()));
             ps.executeUpdate();
         }
+    }
+
+    private static String contexte(String ipp, String colonne) { return "patient|" + ipp + "|" + colonne; }
+
+    private static String proteger(ChiffreurDonnees ch, Patient p, String colonne, String valeur) {
+        return ch == null ? valeur : ch.chiffrer(valeur, contexte(p.ipp(), colonne));
+    }
+
+    private String lireProtege(ResultSet rs, String colonne) throws SQLException {
+        String v = rs.getString(colonne);
+        if (!ChiffreurDonnees.estChiffre(v)) return v;
+        ChiffreurDonnees ch = chiffreur;
+        if (ch == null) throw new PersistanceException("identités chiffrées en base mais chiffrement désactivé (db.chiffrement)");
+        return ch.dechiffrer(v, contexte(rs.getString("ipp"), colonne));
+    }
+
+    void utiliserChiffrement(ChiffreurDonnees ch) { this.chiffreur = ch; }
+
+    /**
+     * À l'ouverture de la base : vérifie que la clé est la bonne (sinon refus de démarrer, plutôt que de mélanger deux
+     * clés dans la même table), puis chiffre les patients enregistrés en clair avant l'ADR 0021.
+     *
+     * @return nombre de patients chiffrés
+     */
+    int preparerChiffrement() {
+        List<Patient> enClair = pool.avecConnexion("vérifier la clé de chiffrement", c -> {
+            List<Patient> r = new ArrayList<>();
+            try (PreparedStatement ps = c.prepareStatement("SELECT * FROM patient WHERE nom LIKE 'c1:%' LIMIT 1");
+                 ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) patient(rs);
+            } catch (ChiffreurDonnees.DechiffrementImpossibleException e) {
+                throw new PersistanceException("la clé de chiffrement n'est pas celle de cette base : remettre le bon fichier "
+                        + "(db.chiffrement.fichierCle), par exemple depuis une sauvegarde. Sur un poste de développement, on peut "
+                        + "aussi repartir de zéro : TRUNCATE patient, sejour", e);
+            }
+            if (chiffreur == null) return r;
+            try (PreparedStatement ps = c.prepareStatement("SELECT * FROM patient WHERE nom NOT LIKE 'c1:%'");
+                 ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) r.add(patient(rs));
+            }
+            return r;
+        });
+        if (enClair.isEmpty()) return 0;
+        pool.avecConnexion("chiffrer les identités existantes", c -> {
+            c.setAutoCommit(false);
+            try {
+                for (Patient p : enClair) ecrirePatient(c, p);
+                c.commit();
+            } catch (SQLException | RuntimeException e) {
+                c.rollback();
+                throw e;
+            } finally {
+                c.setAutoCommit(true);
+            }
+            // Les anciennes versions des lignes, en clair, restent dans le fichier de la table jusqu'à sa réécriture.
+            String reecrire = dialecte.reecrireTable("patient");
+            if (reecrire != null) {
+                try (java.sql.Statement st = c.createStatement()) { st.execute(reecrire); }
+            }
+            return null;
+        });
+        return enClair.size();
     }
 
     @Override
@@ -151,13 +221,20 @@ final class JdbcSejourRepository implements SejourRepository {
         });
     }
 
+    private Patient patient(ResultSet rs) throws SQLException {
+        String naissance = lireProtege(rs, "naissance");
+        return new Patient(rs.getString("ipp"), lireProtege(rs, "nom"), lireProtege(rs, "prenom"), rs.getString("sexe"),
+                naissance != null ? java.time.LocalDate.parse(naissance) : dialecte.lireDate(rs, "date_naissance"),
+                lireProtege(rs, "nir"), rs.getString("groupe_sanguin"),
+                rs.getInt("taille_cm"), Math.round(rs.getDouble("poids_kg") * 10) / 10.0, lireProtege(rs, "telephone"),
+                lireProtege(rs, "adresse"), lireProtege(rs, "code_postal"), lireProtege(rs, "ville"),
+                lireProtege(rs, "allergies"), lireProtege(rs, "antecedents"), lireProtege(rs, "traitement"),
+                lireProtege(rs, "medecin_traitant"), lireProtege(rs, "personne_prevenir"), rs.getString("lien_prevenir"),
+                lireProtege(rs, "telephone_prevenir"));
+    }
+
     private Sejour sejour(ResultSet rs) throws SQLException {
-        Patient p = new Patient(rs.getString("ipp"), rs.getString("nom"), rs.getString("prenom"), rs.getString("sexe"),
-                dialecte.lireDate(rs, "date_naissance"), rs.getString("nir"), rs.getString("groupe_sanguin"),
-                rs.getInt("taille_cm"), Math.round(rs.getDouble("poids_kg") * 10) / 10.0, rs.getString("telephone"),
-                rs.getString("adresse"), rs.getString("code_postal"), rs.getString("ville"), rs.getString("allergies"),
-                rs.getString("antecedents"), rs.getString("traitement"), rs.getString("medecin_traitant"),
-                rs.getString("personne_prevenir"), rs.getString("lien_prevenir"), rs.getString("telephone_prevenir"));
+        Patient p = patient(rs);
         String motif = rs.getString("motif_sortie");
         return new Sejour(rs.getString("id"), p, rs.getString("unite"), rs.getString("chambre"), rs.getString("lit"),
                 rs.getString("appareil_id"), rs.getString("pathologie"), rs.getString("motif"), rs.getString("medecin"),

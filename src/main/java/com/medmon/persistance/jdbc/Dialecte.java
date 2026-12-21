@@ -35,6 +35,9 @@ public interface Dialecte {
     /** Requête renvoyant la taille sur disque des tables de mesures, index compris (colonne « n »), ou null. */
     default String tailleSurDisque() { return null; }
 
+    /** Instruction qui réécrit une petite table et efface ses anciennes versions de lignes, ou null si sans objet. */
+    default String reecrireTable(String table) { return null; }
+
     /** Octets par ligne d'un niveau de détail, index compris (mesurés, voir docs/decisions.md D-23). */
     long octetsParLigne(com.medmon.persistance.NiveauDetail niveau);
 
