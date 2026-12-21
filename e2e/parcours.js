@@ -201,7 +201,8 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
     for (const x of await inf.evaluate(() => window.medmonSons || [])) sons.set(x.a, x);
   };
   let inf, med, adm, reg, A, B, C, D;   // écrans, puis les patients de l'histoire
-  const texte = (p, sel) => p.locator(sel).first().innerText();
+  // Délai court : la page peut changer pendant qu'on cherche un élément (retour à la connexion) ; attendre() réessaie.
+  const texte = (p, sel) => p.locator(sel).first().innerText({ timeout: 2000 });
   const carte = (p, x) => p.locator(`.carte[data-chambre="${x.chambre}"]`);
   const classes = (p, x) => carte(p, x).getAttribute('class');
   const etatRegie = () => reg.evaluate(() => fetch('/api/etat').then((r) => r.json()));
