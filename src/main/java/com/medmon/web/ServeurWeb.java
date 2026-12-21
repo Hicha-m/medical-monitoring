@@ -738,10 +738,20 @@ public final class ServeurWeb implements AutoCloseable {
         envoyer(ex, r.statut(), compresserSiUtile(ex, r.corps().getBytes(StandardCharsets.UTF_8)));
     }
 
+    /**
+     * Le journal est lu par l'administrateur, qui n'a pas accès aux patients : des messages du SIH (admission, sortie,
+     * décès...), il ne voit que le numéro de séjour, ni la pathologie ni l'issue.
+     */
+    private static com.medmon.modele.EntreeAudit sansDonneeDeSante(com.medmon.modele.EntreeAudit e) {
+        if (!"SIH".equals(e.utilisateur()) || e.detail() == null) return e;
+        String sejour = e.detail().split("[,(:]", 2)[0].strip();
+        return new com.medmon.modele.EntreeAudit(e.horodatage(), e.utilisateur(), e.action(), sejour, e.adresse());
+    }
+
     private void journalAudit(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
         var t = traces;
-        repondreJson(ex, 200, t == null ? "[]" : Json.tableau(t.audit(200), Json::audit));
+        repondreJson(ex, 200, t == null ? "[]" : Json.tableau(t.audit(200), e -> Json.audit(sansDonneeDeSante(e))));
     }
 
     /** Compte connecté et son rôle ; vide sans session ou si la connexion n'est pas exigée. */

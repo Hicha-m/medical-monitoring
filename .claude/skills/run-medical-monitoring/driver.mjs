@@ -228,7 +228,7 @@ switch (cmd) {
     break;
   case 'ss': {
     const [png, vue = 'ensemble'] = args;
-    if (!png) throw new Error('usage : ss <fichier.png> [ensemble|journal|detail:<ch>|mobile]');
+    if (!png) throw new Error('usage : ss <fichier.png> [ensemble|journal|detail:<ch>|mobile|admin]');
     const { chromium } = createRequire(import.meta.url)('playwright');
     const nav = await chromium.launch();
     const mobile = vue === 'mobile';
@@ -239,9 +239,17 @@ switch (cmd) {
     page.on('pageerror', (e) => erreurs.push(e.message));
     await page.goto(URL);
     if (page.url().includes('connexion.html')) {   // connexion des soignants exigée : on passe par le vrai formulaire
-      await page.fill('#identifiant', 'driver');
-      await page.fill('#motdepasse', motDePasse());
+      const compte = vue === 'admin' ? 'driver-admin' : 'driver';
+      await page.fill('#identifiant', compte);
+      await page.fill('#motdepasse', motDePasse(compte));
       await Promise.all([page.waitForURL((u) => !u.pathname.includes('connexion')), page.locator('button[type=submit]').click()]);
+    }
+    if (vue === 'admin') {
+      await page.locator('#connectes tr').first().waitFor({ timeout: 15000 });
+      await page.screenshot({ path: png, fullPage: true });
+      console.log(`capture : ${png}${erreurs.length ? ` · erreurs JS : ${erreurs.join(' | ')}` : ''}`);
+      await nav.close();
+      break;
     }
     await page.locator('#connexion', { hasText: 'Temps réel' }).waitFor({ timeout: 15000 });
     await page.locator('.carte').first().waitFor({ timeout: 15000 });

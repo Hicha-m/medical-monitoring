@@ -1,0 +1,34 @@
+# Données sur le disque chiffré préparé par scripts/chiffrer-disque.sh, qui active ce fichier dans .env (COMPOSE_FILE).
+# create_host_path: false : si le disque n'est pas ouvert, les conteneurs refusent de démarrer au lieu de créer une
+# base vide, en clair, à côté.
+x-disque: &options
+  type: bind
+  bind: { create_host_path: false }
+
+services:
+  certificats:
+    volumes:
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/autorite", target: /autorite }
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/certs", target: /certs }
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/appareils", target: /appareils }
+  postgres:
+    volumes:
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/pgdata", target: /var/lib/postgresql/data }
+  poste:
+    volumes:
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/certs", target: /certs, read_only: true }
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/comptes", target: /app/donnees }
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/sauvegardes", target: /sauvegardes, read_only: true }
+  sauvegarde:
+    volumes:
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/sauvegardes", target: /sauvegardes }
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/comptes", target: /donnees, read_only: true }
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/certs", target: /certs, read_only: true }
+  simulateur:
+    volumes:
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/certs", target: /certs, read_only: true }
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/appareils", target: /appareils, read_only: true }
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/regie", target: /app/donnees }
+  caddy:
+    volumes:
+      - { <<: *options, source: "${MEDMON_DISQUE_CHIFFRE}/certs", target: /certs, read_only: true }

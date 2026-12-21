@@ -30,5 +30,15 @@ Les erreurs FHIR sont des `OperationOutcome` (400, 404).
 ## Vérification de la conformité
 
 Le projet n'embarque pas de bibliothèque HL7. La conformité a été vérifiée le 22/12/2026 **hors du projet**, sur les
-réponses du poste en marche avec 12 patients :
-@@RES@@
+réponses du poste en marche avec 170 patients :
+
+| Outil | Entrée | Résultat |
+| --- | --- | --- |
+| Validateur HAPI FHIR 7.6.1 (profils de base R4, dont *vital signs*) | 178 réponses : `metadata`, liste des patients, `$everything`, séjour, historique, tension, erreur 404 et `$lastn` de chacun des 170 patients | **0 erreur**. Avertissements restants, assumés : pas de texte lisible (`narrative`) ni de soignant (`performer`) dans chaque ressource |
+| Analyseur HAPI HL7 v2 2.5.1 | 170 messages `ORU^R01` | tous lus en `ORU_R01` v2.6 |
+
+Le premier passage a trouvé deux vrais défauts, corrigés :
+
+1. `device.display` vide dans l'historique : la base ne garde pas l'appareil de chaque mesure. Il est maintenant omis.
+2. Deux fois le même patient dans la liste : le **simulateur** pouvait réadmettre un patient encore hospitalisé (10 sur
+   170) ou décédé. Corrigé dans `HopitalSimule`, vérifié par `HopitalSimuleTest.unMoisAccelereResteCoherent`.

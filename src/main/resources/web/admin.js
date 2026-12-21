@@ -20,7 +20,7 @@
     CONNEXION: 'Connexion', CONNEXION_REFUSEE: 'Connexion refusée', DECONNEXION: 'Déconnexion', ACQUITTEMENT: 'Acquittement',
     ACCES_REFUSE: 'Accès refusé', COMPTE_CREE: 'Compte créé', COMPTE_MODIFIE: 'Compte modifié', COMPTE_SUPPRIME: 'Compte supprimé',
     ESCALADE: 'Escalade', EXPORT_FHIR: 'Export FHIR', EXPORT_HL7: 'Export HL7',
-    APPAREIL_REVOQUE: 'Appareil révoqué', APPAREIL_RETABLI: 'Appareil rétabli',
+    APPAREIL_REVOQUE: 'Appareil révoqué', APPAREIL_RETABLI: 'Appareil rétabli', ADMISSION: 'Admission', SORTIE: 'Sortie',
   };
   let moi = null;
 

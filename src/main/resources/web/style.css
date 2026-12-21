@@ -252,9 +252,10 @@ main { padding: 22px 28px 40px; outline: none; }
 .parametre.BASSE .valeur { color: var(--basse); }
 .carte.HAUTE:not(.acquittee) .etat, .carte.BASSE:not(.acquittee) .etat { animation: clignote 1.1s ease-in-out infinite; }
 .carte.acquittee .etat::after { content: " · acquittée"; font-weight: 500; letter-spacing: 0.02em; text-transform: none; }
-.carte.silencieuse { opacity: 0.72; }
-.carte.silencieuse .valeur { color: var(--silence); }
-.carte.silencieuse .etat { color: var(--silence); background: rgba(138, 143, 141, 0.12); }
+/* Un capteur muet n'atténue pas la carte d'un patient en alerte : un arrêt cardiaque dont l'oxymètre décroche doit rester vif. */
+.carte.silencieuse:not(.HAUTE, .BASSE) { opacity: 0.72; }
+.carte.silencieuse:not(.HAUTE, .BASSE) .valeur { color: var(--silence); }
+.carte.silencieuse:not(.HAUTE, .BASSE) .etat { color: var(--silence); background: rgba(138, 143, 141, 0.12); }
 
 @keyframes clignote { 50% { opacity: 0.35; } }
 
@@ -363,7 +364,7 @@ main { padding: 22px 28px 40px; outline: none; }
   }
   .marque { padding: 0 8px 0 0; }
   .menu-titre, .service { display: none; }
-  .menu { display: flex; margin: 0; }
+  .menu { display: flex; flex-wrap: wrap; margin: 0; }
   .lateral-pied { margin: 0 0 0 auto; }
   .entete { position: static; padding: 14px 16px; }
   .entete-droite { width: 100%; }
