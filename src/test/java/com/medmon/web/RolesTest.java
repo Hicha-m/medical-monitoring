@@ -119,7 +119,9 @@ class RolesTest {
         assertEquals(403, poster("/api/alertes/acquitter", c, "id=1").statusCode());
         assertEquals("/admin.html", get("/", c).headers().firstValue("Location").orElseThrow());
         assertEquals(200, get("/admin.html", c).statusCode());
-        assertEquals(200, get("/api/audit", c).statusCode());
+        traces.noter(new com.medmon.modele.EntreeAudit(java.time.Instant.now(), "SIH", "ADMISSION", "séjour S-1, chambre 104, BPCO", null));
+        String audit = get("/api/audit", c).body();
+        assertTrue(audit.contains("séjour S-1") && !audit.contains("BPCO"), audit);
     }
 
     @Test

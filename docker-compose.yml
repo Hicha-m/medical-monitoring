@@ -4,7 +4,8 @@
 #   docker compose up -d --build                         poste + base
 #   docker compose --profile simulateur up -d            + appareils simulés (démonstration)
 #   docker compose --profile domaine up -d               + HTTPS public Let's Encrypt (Caddy) sur 443
-#   docker compose run --rm poste compte <identifiant>   crée un compte soignant
+#   docker compose run --rm poste compte <identifiant> [infirmier|medecin|admin]   crée un compte
+#   docker compose exec sauvegarde /sauvegarde.sh sauver                           sauvegarde tout de suite
 #
 # Tous les secrets viennent du fichier .env (jamais versionné). La base n'est exposée sur aucun port.
 
@@ -62,6 +63,9 @@ services:
       MEDMON_CONSERVATION_MESURESBRUTESHEURES: ${MEDMON_CONSERVATION_MESURESBRUTESHEURES:-24}
       MEDMON_CONSERVATION_AGREGATSJOURS: ${MEDMON_CONSERVATION_AGREGATSJOURS:-30}
       MEDMON_RECEPTION_APPAREILSREVOQUES: ${MEDMON_RECEPTION_APPAREILSREVOQUES:-}
+      # Clé des identités (ADR 0021) : vide, elle est créée dans le volume « comptes » et sauvegardée avec lui.
+      MEDMON_DB_CHIFFREMENT_CLE: ${MEDMON_DB_CHIFFREMENT_CLE:-}
+      MEDMON_SAUVEGARDE_ETAT: /sauvegardes/etat.properties
       JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError}
     ports:
       - "${MEDMON_ADRESSE_WEB:-0.0.0.0}:8443:8443"            # tableau de bord (HTTPS)
@@ -69,6 +73,31 @@ services:
     volumes:
       - certs:/certs:ro
       - comptes:/app/donnees
+      - sauvegardes:/sauvegardes:ro
+    restart: unless-stopped
+    networks: [interne]
+
+  # Une sauvegarde chiffrée par jour, restaurée aussitôt dans une base temporaire pour vérification (ADR 0022).
+  sauvegarde:
+    image: postgres:16
+    entrypoint: ["/sauvegarde.sh"]
+    command: ["boucle"]
+    init: true
+    depends_on:
+      postgres: { condition: service_healthy }
+      poste: { condition: service_healthy }
+    environment:
+      PGHOST: postgres
+      PGUSER: medmon
+      PGPASSWORD: ${MEDMON_DB_MOTDEPASSE}
+      MEDMON_SAUVEGARDE_MOTDEPASSE: ${MEDMON_SAUVEGARDE_MOTDEPASSE:-}
+      MEDMON_SAUVEGARDE_HEURE: ${MEDMON_SAUVEGARDE_HEURE:-3}
+      MEDMON_SAUVEGARDE_CONSERVER: ${MEDMON_SAUVEGARDE_CONSERVER:-14}
+    volumes:
+      - ./docker/sauvegarde.sh:/sauvegarde.sh:ro
+      - sauvegardes:/sauvegardes
+      - comptes:/donnees:ro
+      - certs:/certs:ro
     restart: unless-stopped
     networks: [interne]
 
@@ -129,7 +158,7 @@ services:
     depends_on:
       poste: { condition: service_healthy }
     environment:
-      TUNNEL_TOKEN: ${MEDMON_TUNNEL_TOKEN:?à définir dans .env pour le profil tunnel}
+      TUNNEL_TOKEN: ${MEDMON_TUNNEL_TOKEN:-}   # obligatoire avec ce profil
     restart: unless-stopped
     # Réseau de l'hôte : le connecteur joint le poste sur https://127.0.0.1:8443 (port publié seulement en local).
     network_mode: host
@@ -148,3 +177,4 @@ volumes:
   pgdata:
   caddy-donnees:
   regie:
+  sauvegardes:
