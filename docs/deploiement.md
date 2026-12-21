@@ -43,6 +43,7 @@ nano .env     # remplir les mots de passe (openssl rand -base64 24) et MEDMON_NO
 | --- | --- |
 | `MEDMON_TLS_MOTDEPASSE` | Protège les fichiers de certificats |
 | `MEDMON_DB_MOTDEPASSE` | Mot de passe de PostgreSQL |
+| `MEDMON_SAUVEGARDE_MOTDEPASSE` | Chiffre les sauvegardes. **À garder aussi ailleurs que sur le serveur** |
 | `MEDMON_NOM_PUBLIC` | Domaine (ex. `medmon.mondomaine.fr`) ou IP du VPS ; mis dans le certificat du poste |
 | `MEDMON_COMPTE_INITIAL`, `..._MOTDEPASSE` | Premier compte soignant, créé au premier démarrage (10 caractères minimum) |
 | `MEDMON_SIMULATEUR_NOMBREAPPAREILS` | Nombre d'appareils simulés (un certificat chacun) |
@@ -67,11 +68,12 @@ signé par l'autorité du déploiement, que le navigateur ne connaît pas. Pour 
 de démonstration, importer l'autorité :
 `docker compose cp poste:/certs/autorite.crt .` puis l'ajouter aux autorités de confiance du système.
 
-Après le premier démarrage, vider les deux lignes `MEDMON_COMPTE_INITIAL*` de `.env`. Autres comptes :
+Après le premier démarrage, vider les deux lignes `MEDMON_COMPTE_INITIAL*` de `.env`. Autres comptes : se
+connecter avec `admin` (mot de passe affiché une fois : `docker compose logs poste | grep -A2 "Compte administrateur"`),
+ou en ligne de commande :
 
 ```bash
-docker compose run --rm poste compte nawfal         # demande le mot de passe au clavier
-docker compose restart poste                        # les comptes sont lus au démarrage
+docker compose run --rm --no-deps poste compte nawfal medecin   # infirmier, medecin ou admin ; pris en compte sans redémarrer
 ```
 
 ## 5. HTTPS public avec un nom de domaine (conseillé)
@@ -91,14 +93,35 @@ de Caddy (`web.proxysDeConfiance`), pour que le blocage après échecs de connex
 | --- | --- |
 | État de fonctionnement | `curl -k https://localhost:8443/api/sante` (compteurs, conservation, écritures) |
 | Mettre à jour | `git pull && docker compose up -d --build` |
-| Sauvegarde de la base | `docker compose exec -T postgres pg_dump -U medmon -Fc medmon > medmon-$(date +%F).dump` |
-| Restaurer | `docker compose exec -T postgres pg_restore -U medmon -d medmon --clean < medmon-AAAA-MM-JJ.dump` |
-| Révoquer un appareil perdu | `MEDMON_RECEPTION_APPAREILSREVOQUES=APP-104` dans `.env`, puis `docker compose up -d` |
+| Sauvegardes | automatiques, chaque jour à 3 h UTC ; `docker compose exec sauvegarde /sauvegarde.sh liste` (ou `sauver`, `verifier`) |
+| Révoquer un appareil perdu | page d'administration (compte `admin`), sans redémarrage |
 | Taille de la base | `docker compose exec postgres psql -U medmon -c "select pg_size_pretty(pg_database_size('medmon'))"` |
 | Tout arrêter (données gardées) | `docker compose --profile simulateur --profile domaine down` |
 
-Copier les sauvegardes **hors du VPS** (ex. `scp` chaque nuit via `cron`). Les volumes `certs`, `autorite`
-et `comptes` sont aussi à sauvegarder : sans eux, il faut recréer les certificats des appareils et les comptes.
+### Sauvegardes et restauration (ADR 0022)
+
+Chaque sauvegarde est chiffrée, puis restaurée dans une base temporaire et comparée table par table. Elle contient la
+base, les comptes, la clé des identités et les certificats du poste. **Elle reste sur le serveur tant qu'on ne la copie
+pas ailleurs.** Depuis une autre machine, par exemple chaque nuit avec `cron` :
+
+```bash
+ssh <utilisateur>@<vps> 'cd medical-monitoring && docker compose exec -T sauvegarde tar -C /sauvegardes -c .' | tar -x -C ~/sauvegardes-medmon
+```
+
+Restaurer (la base en place est renommée, pas supprimée) :
+
+```bash
+docker compose stop poste simulateur
+docker compose exec sauvegarde /sauvegarde.sh restaurer medmon-AAAAMMJJTHHMMSSZ
+# Seulement si les comptes ou la clé des identités sont perdus aussi :
+docker compose run --rm --no-deps -v medical-monitoring_comptes:/destination sauvegarde annexes medmon-AAAAMMJJTHHMMSSZ donnees /destination
+docker compose up -d
+```
+
+La clé de l'autorité (volume `autorite`) n'est pas dans les sauvegardes, pour rester à un seul endroit : la copier une
+fois à la main. Sans elle, il faut refaire les certificats des appareils.
+
+En développement : `docker compose -f docker-compose.dev.yml run --rm sauvegarde sauver` (dossier `sauvegardes/`).
 
 ## 7. Ce qui a été vérifié (2026-12-18)
 
@@ -160,3 +183,28 @@ Dans le tunnel Cloudflare, ajouter un Public Hostname : service **HTTPS** `local
 Le nom doit être à **un seul niveau** sous le domaine Cloudflare (`admin-medical.hicham.dpdns.org`, pas
 `admin.medical.hicham.dpdns.org`) : le certificat gratuit de Cloudflare ne couvre que `*.hicham.dpdns.org`, un
 nom à deux niveaux échoue avec « handshake failure ». Protéger ce nom par Cloudflare Access (fiche de menaces R5, R6).
+
+## 11. Données au repos et hébergement HDS
+
+Les identités sont toujours chiffrées en base. Pour chiffrer aussi le disque (base, clés, certificats, sauvegardes) :
+
+```bash
+sudo apt install cryptsetup-bin
+sudo scripts/chiffrer-disque.sh creer 20G      # demande un mot de passe : le garder, personne ne peut le retrouver
+sudo scripts/chiffrer-disque.sh migrer         # copie les données et bascule ; les anciens volumes restent en place
+```
+
+**Après chaque redémarrage du serveur**, il faut `sudo scripts/chiffrer-disque.sh ouvrir` : sans le mot de passe, les
+conteneurs refusent de démarrer. Faire une sauvegarde avant la migration.
+
+Cela ne remplace pas un hébergeur certifié. En France, héberger pour un tiers des données de santé recueillies pendant
+des soins exige la certification **HDS** (article L.1111-8 du code de la santé publique ; [référentiel HDS v2](https://esante.gouv.fr/produits-services/hds), seul
+valable depuis le 16 mai 2026). Un hôpital qui héberge ses propres données n'y est pas soumis. Un VPS ordinaire ne convient que
+parce que tous nos patients sont inventés. Pour de vrais patients :
+
+| Sujet | Ici | Avec de vrais patients |
+| --- | --- | --- |
+| Hébergement | VPS ordinaire ou poste local | hébergeur certifié HDS, ou serveur de l'hôpital |
+| Clé de chiffrement | fichier sur la machine | coffre de clés (KMS ou HSM) séparé |
+| Passage par Cloudflare | oui, Cloudflare voit le trafic en clair | non : accès par le réseau de l'hôpital ou un VPN |
+| Analyse d'impact (AIPD) | non faite | obligatoire en pratique, avec le délégué à la protection des données |
