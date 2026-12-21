@@ -8,6 +8,9 @@ Choix et alternatives : [ADR 0015](adr/0015-regie-simulation.md). Résultats des
 
 ## Lancer
 
+Démonstration en local, les deux programmes d'un coup (réglages : `deploiement/demo.properties`, 12 lits, alertes
+spontanées rares, escalade raccourcie) : `scripts/demo.sh`. Ou séparément, avec les réglages par défaut :
+
 ```bash
 java -cp "target/medical-monitoring.jar:target/lib/*" com.medmon.app.Application      # le poste
 java -cp "target/medical-monitoring.jar:target/lib/*" com.medmon.simulateur.Simulateur # appareils + régie
@@ -32,7 +35,10 @@ simulation n'a pas de compte sur le poste.
 - **Patients simulés** (gauche) : valeurs réellement envoyées, en violet si pilotées, en ambre pendant un épisode
   aléatoire, barrées si le capteur est débranché ; badges réseau coupé, figé, horloge décalée, scénario en cours.
   Cocher pour cibler plusieurs patients, cliquer pour piloter un patient.
-- **Contrôle direct** : pour chaque constante, une cible (curseur ou saisie), une durée de transition, `Appliquer`,
+- **En-tête, « Alertes spontanées »** : fréquence des épisodes au hasard pour toute l'unité, patients présents et à venir :
+  habituelles (0,005, le défaut), rares (0,0002, pour une démonstration) ou aucune.
+- **Contrôle direct** : pour chaque constante, sa plage normale et ses seuils critiques **pour ce patient** (« seuils
+  adaptés à la pathologie » quand ils diffèrent de ceux par défaut, même calcul que le poste), une cible (curseur ou saisie), une durée de transition, `Appliquer`,
   `Auto` (rend la main au simulateur), épisode aléatoire ↑ ↓, débrancher le capteur. En dessous : appareil figé,
   coupures réseau, trame corrompue, valeur impossible, inondation, horloge déréglée, usurpations, fréquence des
   épisodes aléatoires.

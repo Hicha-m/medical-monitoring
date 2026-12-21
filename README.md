@@ -7,7 +7,17 @@ Ce programme lève les alertes, enregistre l'historique en base et sert le table
 
 Java 21, Maven, sans framework. Seule dépendance d'exécution : le pilote JDBC PostgreSQL.
 
-## Lancer le MVP
+## Démonstration en une commande
+
+```bash
+docker compose -f docker-compose.dev.yml up -d   # base PostgreSQL
+./scripts/demo.sh                                # poste + simulateur, 12 lits ; Ctrl+C arrête tout
+```
+
+Réglages dans `deploiement/demo.properties` : alertes spontanées 25 fois plus rares et escalade raccourcie ; les
+réglages par défaut ne changent pas.
+
+## Lancer séparément
 
 ```bash
 ./scripts/generer-certificat.sh          # autorité, certificat du serveur et des 6 appareils (certs/)
@@ -55,7 +65,7 @@ docker compose --profile domaine up -d                # + HTTPS public Let's Enc
 ```
 
 Guide complet (pare-feu, certificats, comptes, sauvegardes) : [docs/deploiement.md](docs/deploiement.md).
-Les mesures brutes sont gardées 24 h, puis résumées par minute pendant 30 jours (ADR 0014).
+Le détail des mesures est gardé pendant le séjour et 48 h après, dans un budget de place, puis résumé (ADR 0016 et 0018).
 
 ## Parcours de test de A à Z
 
@@ -72,13 +82,15 @@ node e2e/parcours.js target/parcours             # rapport.md, captures et vidé
 
 ## Interface
 
-- **Vue d'ensemble** : indicateurs du service, bandeau des alertes en cours, une carte par chambre
+- **Vue d'ensemble** : indicateurs du service, bandeau des alertes en cours (les 8 plus urgentes), une carte par chambre
   (courbe de la dernière minute, valeur en grand, plage normale), filtres « En alerte » et « Silencieuses ».
-- **Détail patient** (clic sur une carte, une alerte ou une ligne du journal) : tendance sur 10 min à 6 h
+- **Détail patient** (clic sur une carte, une alerte ou une ligne du journal) : tendance sur 10 min à 7 jours
   avec plage normale et périodes en alerte, statistiques, alertes des 24 h, bouton « Acquitter ».
 - **Journal des alertes** : toutes les alertes des dernières 24 h.
 
-L'acquittement est pour l'instant conservé dans le navigateur (localStorage), pas sur le serveur.
+- **Alarme sonore et escalade** : une alerte non acquittée sonne, est rappelée, puis appelle le médecin
+  ([ADR 0023](docs/adr/0023-alarme-sonore-escalade.md)). L'acquittement est enregistré en base et partagé par tous les écrans.
+- **Exports** (médecin) : HL7 FHIR R4 et HL7 v2 ([docs/interoperabilite.md](docs/interoperabilite.md)).
 
 ## Architecture
 
@@ -90,6 +102,7 @@ L'acquittement est pour l'instant conservé dans le navigateur (localStorage), p
 | `reception` | Serveur `SSLServerSocket`, un thread virtuel par appareil |
 | `traitement` | Moteur d'alertes générique par paramètre, pipeline : diffusion d'abord, puis alertes, puis historique |
 | `persistance` | Interfaces des repositories + implémentation PostgreSQL en JDBC pur (changement de SGBD par `db.type`) |
+| `interop` | Export en lecture HL7 FHIR R4 et HL7 v2 |
 | `web` | `HttpsServer` du JDK, flux SSE `/events`, API JSON, page du tableau de bord |
 | `app` | `Application` : assemble le tout |
 

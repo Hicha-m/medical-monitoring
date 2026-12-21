@@ -24,5 +24,7 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0016](0016-stockage-compact-et-budgets.md) | Stockage compact (52 o/mesure) et budgets de place : brutes 1 Go, total 2 Go | Acceptée |
 | [0017](0017-patients-sejours-sih.md) | Patients réalistes, séjours, messages d'admission du SIH, seuils par pathologie | Acceptée |
 | [0018](0018-donnees-long-terme.md) | Données long terme : blocs d'une minute, contexte des alertes, bilans de séjour | Acceptée |
+| [0023](0023-alarme-sonore-escalade.md) | Alarme sonore, et escalade vers le médecin quand personne n'acquitte | Acceptée |
+| [0024](0024-interoperabilite-fhir-hl7.md) | Lecture en HL7 FHIR R4 et message HL7 v2 | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).

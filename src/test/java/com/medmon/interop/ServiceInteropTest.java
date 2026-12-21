@@ -99,6 +99,12 @@ class ServiceInteropTest {
     }
 
     @Test
+    void appareilInconnuOmisPasVide() {
+        base.add(new Mesure("", "800000001", "104", FREQUENCE_CARDIAQUE, 70, T));
+        assertFalse(service.fhir(BASE, "/Observation", Map.of("patient", "800000001")).corps().contains("device"));
+    }
+
+    @Test
     void erreursEnOperationOutcome() {
         var r = service.fhir(BASE, "/Patient/999", Map.of());
         assertEquals(404, r.statut());

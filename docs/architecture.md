@@ -118,6 +118,19 @@ stateDiagram-v2
 
 `SIGNAL_PERDU` est suivie à part : elle ne ferme pas une alerte physiologique en cours.
 
+Une fois l'alerte annoncée, quelqu'un doit l'acquitter ([ADR 0023](adr/0023-alarme-sonore-escalade.md)). Délais pour une
+alerte critique, puis pour un avertissement :
+
+```mermaid
+stateDiagram-v2
+    [*] --> Annoncee: alarme sonore
+    Annoncee --> Rappel: sans réponse après 60 s / 300 s
+    Rappel --> MedecinAppele: sans réponse après 180 s / 900 s
+    Annoncee --> [*]: acquittée ou terminée
+    Rappel --> [*]: acquittée ou terminée
+    MedecinAppele --> [*]: acquittée ou terminée
+```
+
 ## 5. Sécurité
 
 ```mermaid

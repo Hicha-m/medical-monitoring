@@ -8,6 +8,7 @@ Le fil suit la demande du professeur : **analyse, puis conception, puis choix ju
 | [architecture.md](architecture.md) | Schémas : contexte, composants, parcours d'une mesure, alertes, sécurité, threads, déploiement |
 | [base-de-donnees.md](base-de-donnees.md) | Schéma de la base, index, volumétrie, évolutions prévues |
 | [protocole.md](protocole.md) | Format des messages appareil → serveur |
+| [interoperabilite.md](interoperabilite.md) | Export HL7 FHIR R4 et HL7 v2 : requêtes, codes, vérification de la conformité |
 | [adr/](adr/README.md) | Décisions d'architecture (ADR) : contexte, options, choix, conséquences |
 | [decisions.md](decisions.md) | Tableau de décision chiffré (bancs de performance), référencé par les ADR |
 | [securite-menaces.md](securite-menaces.md) | Fiche des menaces (STRIDE) : chaque attaque, sa parade, le test qui la prouve, ce qui reste ouvert |

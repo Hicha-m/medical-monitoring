@@ -134,15 +134,18 @@ final class RessourcesFhir {
     }
 
     private static Map<String, Object> entete(Sejour s, Mesure m, String code, Object concept) {
-        return objet("resourceType", "Observation",
+        Map<String, Object> o = objet("resourceType", "Observation",
                 "id", m.patientId() + "-" + code + "-" + m.horodatage().toEpochMilli(),
                 "status", "final",
                 "category", List.of(concept(TERMINOLOGIE + "observation-category", "vital-signs", "Vital Signs", null)),
                 "code", concept,
                 "subject", reference("Patient/" + s.patient().ipp()),
                 "encounter", reference("Encounter/" + s.id()),
-                "effectiveDateTime", instant(m.horodatage()),
-                "device", objet("display", m.appareilId()));
+                "effectiveDateTime", instant(m.horodatage()));
+        // L'historique ne garde pas l'appareil de chaque mesure (ADR 0016), et il peut changer en cours de séjour :
+        // on l'omet alors, plutôt que de désigner celui d'aujourd'hui. (Trouvé par le validateur : un texte vide est interdit.)
+        if (m.appareilId() != null && !m.appareilId().isBlank()) o.put("device", objet("display", m.appareilId()));
+        return o;
     }
 
     private static Map<String, Object> composante(CodesLoinc c, Seuil seuil, double v) {

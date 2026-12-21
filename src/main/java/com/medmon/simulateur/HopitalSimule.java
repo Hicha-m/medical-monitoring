@@ -98,6 +98,8 @@ public final class HopitalSimule implements AutoCloseable {
     private final String prefixeSejour;
     /** Probabilité d'épisode spontané par mesure, avant l'instabilité de la pathologie ; réglable en direct (régie). */
     private volatile double probabiliteAnomalie;
+    /** IPP des patients décédés pendant cette simulation. */
+    private final java.util.Set<String> decedes = new java.util.HashSet<>();
     private volatile Consumer<String> sih = ligne -> { };
     private ScheduledExecutorService tache;
 
@@ -192,7 +194,7 @@ public final class HopitalSimule implements AutoCloseable {
      * remplie de patients arrivés à la même seconde).
      */
     private void admettre(Lit lit, Instant maintenant, double dejaEcoule) {
-        var ad = generateur.suivante(maintenant.atZone(ZoneId.systemDefault()).toLocalDate());
+        var ad = generateur.suivante(maintenant.atZone(ZoneId.systemDefault()).toLocalDate(), this::peutRevenir);
         Duration duree = echelle(Duration.ofSeconds((long) (ad.dureeJours() * 86_400)));
         Instant admission = maintenant.minus(duree.multipliedBy((long) (dejaEcoule * 1000)).dividedBy(1000));
         Instant sortiePrevue = admission.plus(duree);
@@ -217,8 +219,19 @@ public final class HopitalSimule implements AutoCloseable {
                 s.patient().nomAffiche(), ad.motif(), s.id(), ad.issue()));
     }
 
+    /**
+     * Un patient encore hospitalisé ou décédé ne peut pas être réadmis : deux moniteurs parleraient pour la même
+     * personne. (Trouvé par le validateur FHIR : 10 patients sur 170 occupaient deux lits.)
+     */
+    private boolean peutRevenir(com.medmon.patients.Patient p) {
+        if (decedes.contains(p.ipp())) return false;
+        for (Lit l : lits) if (l.sejour != null && l.sejour.patient().ipp().equals(p.ipp())) return false;
+        return true;
+    }
+
     private void sortir(Lit lit, MotifSortie motif, Instant maintenant) {
         Sejour s = lit.sejour;
+        if (motif == MotifSortie.DECES) decedes.add(s.patient().ipp());
         // Le moniteur d'abord (débranché), puis la sortie : pas de mesure orpheline après la sortie.
         lit.appareil.mettreEnVeille();
         lit.sejour = null;
