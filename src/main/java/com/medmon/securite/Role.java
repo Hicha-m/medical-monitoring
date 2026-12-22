@@ -11,7 +11,7 @@ import java.util.Set;
  */
 public enum Role {
     INFIRMIER("Infirmier", Droit.CONSULTER, Droit.ACQUITTER),
-    MEDECIN("Médecin", Droit.CONSULTER, Droit.ACQUITTER, Droit.EXPORTER),
+    MEDECIN("Médecin", Droit.CONSULTER, Droit.ACQUITTER, Droit.REGLER_SEUILS, Droit.EXPORTER),
     ADMIN("Administrateur", Droit.ADMINISTRER);
 
     private final String libelle;

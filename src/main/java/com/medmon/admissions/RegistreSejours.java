@@ -1,12 +1,14 @@
 package com.medmon.admissions;
 
 import com.medmon.modele.EntreeAudit;
+import com.medmon.modele.ReglageSeuil;
 import com.medmon.modele.Seuil;
 import com.medmon.modele.TypeParametre;
 import com.medmon.patients.CodecAdmission;
 import com.medmon.patients.ConsommateurAdmissions;
 import com.medmon.patients.MotifSortie;
 import com.medmon.patients.Sejour;
+import com.medmon.persistance.ReglageSeuilRepository;
 import com.medmon.persistance.SejourRepository;
 import com.medmon.persistance.TraceRepository;
 import com.medmon.reception.ControlesMesures;
@@ -17,7 +19,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -49,6 +53,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
     static final Duration OUBLI_SORTIS = Duration.ofHours(24);
 
     private final SejourRepository depot;
+    private final ReglageSeuilRepository depotReglages;
     private final MoteurAlertes moteur;
     private final PipelineTraitement pipeline;
     private final ControlesMesures.Attaches attaches;
@@ -59,6 +64,8 @@ public final class RegistreSejours implements ConsommateurAdmissions {
     private final Map<String, Sejour> parId = new ConcurrentHashMap<>();
     /** Séjour en cours de chaque patient (IPP). */
     private final Map<String, Sejour> parPatient = new ConcurrentHashMap<>();
+    /** Seuils réglés à la main, par séjour en cours (absent : pas encore lus en base). */
+    private final Map<String, Map<TypeParametre, ReglageSeuil>> reglages = new ConcurrentHashMap<>();
     /** Patients sortis récemment, et quand. */
     private final Map<String, Instant> sortis = new ConcurrentHashMap<>();
     /** Recensements commencés, par unité : séjours vus depuis le début. */
@@ -66,9 +73,10 @@ public final class RegistreSejours implements ConsommateurAdmissions {
     /** Événements pour les écrans (« sejour », « sortie ») ; rien par défaut. */
     private volatile BiConsumer<String, String> publication = (nom, json) -> { };
 
-    public RegistreSejours(SejourRepository depot, MoteurAlertes moteur, PipelineTraitement pipeline,
-                           ControlesMesures.Attaches attaches, TraceRepository traces, Clock horloge) {
+    public RegistreSejours(SejourRepository depot, ReglageSeuilRepository depotReglages, MoteurAlertes moteur,
+                           PipelineTraitement pipeline, ControlesMesures.Attaches attaches, TraceRepository traces, Clock horloge) {
         this.depot = Objects.requireNonNull(depot, "depot");
+        this.depotReglages = Objects.requireNonNull(depotReglages, "depotReglages");
         this.moteur = Objects.requireNonNull(moteur, "moteur");
         this.pipeline = Objects.requireNonNull(pipeline, "pipeline");
         this.attaches = attaches;
@@ -131,7 +139,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
             else if (!Objects.equals(avant.appareilId(), s.appareilId())) {
                 noter("CHANGEMENT_APPAREIL", "séjour " + s.id() + " : " + avant.appareilId() + " → " + s.appareilId());
             }
-            publier("sejour", com.medmon.web.Json.sejour(s, moteur.seuilsPour(s.patient().ipp()), horloge.instant()));
+            publier("sejour", json(s, horloge.instant()));
             return true;
         } finally {
             verrou.unlock();
@@ -143,6 +151,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
         String ipp = s.patient().ipp();
         parPatient.put(ipp, s);
         sortis.remove(ipp);
+        chargerReglages(s);
         moteur.definirSeuilsPatient(ipp, seuilsDe(s));
         if (s.appareilId() != null) attacherLiberer(s.appareilId(), ipp, s.chambre());
     }
@@ -153,9 +162,94 @@ public final class RegistreSejours implements ConsommateurAdmissions {
         else attaches.liberer(appareil, ipp);
     }
 
-    /** Seuils du patient : ceux par défaut de la configuration, ajustés à sa pathologie. */
+    /** Seuils du patient : ceux de la configuration, ajustés à sa pathologie, puis réglés à la main par un médecin. */
     public Map<TypeParametre, Seuil> seuilsDe(Sejour s) {
+        Map<TypeParametre, Seuil> r = new EnumMap<>(TypeParametre.class);
+        r.putAll(seuilsPathologie(s));
+        for (ReglageSeuil g : reglagesDe(s)) r.computeIfPresent(g.type(), (t, origine) -> g.seuil());
+        return r;
+    }
+
+    private Map<TypeParametre, Seuil> seuilsPathologie(Sejour s) {
         return s.pathologieConnue().seuils(moteur.seuils());
+    }
+
+    /** Réglages faits à la main : en mémoire pendant le séjour, relus en base pour un séjour terminé. */
+    private Collection<ReglageSeuil> reglagesDe(Sejour s) {
+        var connus = reglages.get(s.id());
+        if (connus != null) return connus.values();
+        return s.enCours() ? List.of() : lireReglages(s).orElse(List.of());
+    }
+
+    private Optional<List<ReglageSeuil>> lireReglages(Sejour s) {
+        try {
+            return Optional.of(depotReglages.duSejour(s.id()));
+        } catch (RuntimeException e) {
+            JOURNAL.log(System.Logger.Level.ERROR, "seuils réglés illisibles en base (séjour " + s.id() + ")", e);
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Lit une fois en base les réglages d'un séjour en cours. Base en panne : le patient est surveillé avec les seuils
+     * de sa pathologie, et on relira au prochain message du SIH pour ce séjour.
+     */
+    private void chargerReglages(Sejour s) {
+        if (reglages.containsKey(s.id())) return;
+        lireReglages(s).ifPresent(lus -> {
+            Map<TypeParametre, ReglageSeuil> parType = new ConcurrentHashMap<>();
+            for (ReglageSeuil r : lus) parType.put(r.type(), r);
+            reglages.put(s.id(), parType);
+        });
+    }
+
+    /**
+     * Règle à la main les seuils d'un paramètre (ADR 0025). Écrit en base d'abord : un réglage qui ne survivrait pas
+     * à un redémarrage est refusé plutôt qu'appliqué. Vaut dès la prochaine mesure, sur tous les écrans.
+     *
+     * @throws IllegalArgumentException patient sans séjour, paramètre non surveillé ou seuils refusés
+     */
+    public void reglerSeuil(String ipp, Seuil seuil, String par) {
+        verrou.lock();
+        try {
+            Sejour s = sejourReglable(ipp);
+            Seuil origine = seuilsPathologie(s).get(seuil.type());
+            if (origine == null) throw new IllegalArgumentException("paramètre non surveillé");
+            ReglageSeuil.verifier(seuil, origine);
+            ReglageSeuil r = new ReglageSeuil(s.id(), seuil, par, horloge.instant());
+            depotReglages.enregistrer(r);
+            chargerReglages(s);
+            reglages.computeIfAbsent(s.id(), x -> new ConcurrentHashMap<>()).put(r.type(), r);
+            appliquerSeuils(s);
+        } finally {
+            verrou.unlock();
+        }
+    }
+
+    /** Revient aux seuils de la pathologie pour ce paramètre. @return false s'il n'était pas réglé à la main. */
+    public boolean retablirSeuil(String ipp, TypeParametre type) {
+        verrou.lock();
+        try {
+            Sejour s = sejourReglable(ipp);
+            boolean retire = depotReglages.retirer(s.id(), type);
+            var connus = reglages.get(s.id());
+            if (connus != null) connus.remove(type);
+            appliquerSeuils(s);
+            return retire;
+        } finally {
+            verrou.unlock();
+        }
+    }
+
+    private Sejour sejourReglable(String ipp) {
+        Sejour s = ipp == null ? null : parPatient.get(ipp);
+        if (s == null) throw new IllegalArgumentException("ce patient n'a pas de séjour en cours");
+        return s;
+    }
+
+    private void appliquerSeuils(Sejour s) {
+        moteur.definirSeuilsPatient(s.patient().ipp(), seuilsDe(s));
+        publier("sejour", json(s, horloge.instant()));
     }
 
     /** Sortie transmise par le SIH. @return false si le séjour était inconnu ou déjà clos. */
@@ -183,6 +277,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
             JOURNAL.log(System.Logger.Level.ERROR, "sortie non enregistrée en base (séjour " + s.id() + ")", e);
         }
         parId.remove(s.id());
+        reglages.remove(s.id());
         String ipp = s.patient().ipp();
         parPatient.remove(ipp, s);
         if (!parPatient.containsKey(ipp)) {
@@ -253,8 +348,11 @@ public final class RegistreSejours implements ConsommateurAdmissions {
     /** JSON de tous les séjours en cours (identité + seuils), pour /api/sejours. */
     public String json() {
         Instant maintenant = horloge.instant();
-        return com.medmon.web.Json.tableau(enCours(),
-                s -> com.medmon.web.Json.sejour(s, moteur.seuilsPour(s.patient().ipp()), maintenant));
+        return com.medmon.web.Json.tableau(enCours(), s -> json(s, maintenant));
+    }
+
+    private String json(Sejour s, Instant maintenant) {
+        return com.medmon.web.Json.sejour(s, moteur.seuilsPour(s.patient().ipp()), seuilsPathologie(s), reglagesDe(s), maintenant);
     }
 
     private void publier(String nom, String json) {

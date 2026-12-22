@@ -49,6 +49,7 @@ Chaque exigence a un identifiant pour être citée dans les ADR, les tests et la
 | F11 | Acquitter une alerte (qui, quand) | équipe | fait ([ADR 0012](adr/0012-durcissement.md)) |
 | F12 | Alarme sonore, et escalade si personne n'acquitte | équipe | fait ([ADR 0023](adr/0023-alarme-sonore-escalade.md)) |
 | F13 | Donner les mesures à un autre logiciel (HL7, FHIR) | équipe | fait, en lecture ([ADR 0024](adr/0024-interoperabilite-fhir-hl7.md)) |
+| F14 | Régler les seuils d'alerte d'un patient | hicham | fait, par le médecin ([ADR 0025](adr/0025-seuils-reglables.md)) |
 
 ### Non fonctionnelles
 
