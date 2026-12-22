@@ -11,7 +11,8 @@
  *   - /api/acquittements       : alertes déjà prises en compte (partagé entre tous les écrans, événement « acquittement ») ;
  *   - /api/escalades           : alertes restées sans réponse (événement « escalade ») : rappel, puis appel du médecin ;
  *   - /api/tendance            : résumés (min, max, moyenne) pour les courbes longues de la vue détail ;
- *   - /api/session             : soignant connecté, son rôle et ses droits.
+ *   - /api/session             : soignant connecté, son rôle et ses droits ;
+ *   - /api/seuils/patient      : réglage des seuils d'un patient (médecin) ; tous les écrans le reçoivent par « sejour ».
  * L'alarme sonore est dans alarme.js.
  * Tout est générique par type de paramètre : libellé et unité viennent des événements.
  */
@@ -30,24 +31,25 @@
   const css = getComputedStyle(document.documentElement);
   const couleur = (nom) => css.getPropertyValue(nom).trim();
   const C = {
-    vital: couleur('--vital'), haute: couleur('--haute'), basse: couleur('--basse'),
+    vital: couleur('--vital'), critique: couleur('--critique'), avertissement: couleur('--avertissement'), signal: couleur('--signal'),
     silence: couleur('--silence'), filet: couleur('--filet'), texte3: couleur('--texte-3'),
   };
   /**
    * Présentation de chaque paramètre, sur le modèle des moniteurs de chevet : couleur de trace conventionnelle
    * (FC verte, SpO2 cyan, respiration jaune, température violette), décimales, et place dans la carte.
    * courbe : tracé de la dernière minute (paramètres continus) ; sinon une case chiffrée compacte.
+   * La couleur dit de quel paramètre il s'agit et ne change jamais ; c'est le cadre qui dit la gravité (ADR 0026).
    * La diastolique s'affiche dans la case de la systolique (« PA 120/78 »).
    */
   const PARAMETRES = {
-    FREQUENCE_CARDIAQUE: { abr: 'FC', couleur: C.vital, dec: 0, ordre: 1, courbe: true },
-    SATURATION_OXYGENE: { abr: 'SpO₂', couleur: '#4fd1ff', dec: 0, ordre: 2, courbe: true },
-    PRESSION_SYSTOLIQUE: { abr: 'PA', couleur: '#e8ecea', dec: 0, ordre: 3 },
-    PRESSION_DIASTOLIQUE: { abr: 'PAD', couleur: '#e8ecea', dec: 0, ordre: 4, dansSystolique: true },
-    FREQUENCE_RESPIRATOIRE: { abr: 'FR', couleur: '#e9de6a', dec: 0, ordre: 5 },
-    TEMPERATURE: { abr: 'T°', couleur: '#c3a5ff', dec: 1, ordre: 6 },
+    FREQUENCE_CARDIAQUE: { abr: 'FC', nom: 'Fréq. cardiaque', couleur: C.vital, dec: 0, ordre: 1, courbe: true },
+    SATURATION_OXYGENE: { abr: 'SpO₂', nom: 'Saturation', couleur: '#3cc8f0', dec: 0, ordre: 2, courbe: true },
+    PRESSION_SYSTOLIQUE: { abr: 'PA', nom: 'PA systolique', couleur: '#ff6b70', dec: 0, ordre: 3 },
+    PRESSION_DIASTOLIQUE: { abr: 'PAD', nom: 'PA diastolique', couleur: '#ff6b70', dec: 0, ordre: 4, dansSystolique: true },
+    FREQUENCE_RESPIRATOIRE: { abr: 'FR', nom: 'Respiration', couleur: '#f5d547', dec: 0, ordre: 5 },
+    TEMPERATURE: { abr: 'T°', couleur: '#d7a6ff', dec: 1, ordre: 6 },
   };
-  const infoType = (type) => PARAMETRES[type] || { abr: null, couleur: '#6fb6ff', dec: 1, ordre: 99 };
+  const infoType = (type) => PARAMETRES[type] || { abr: null, couleur: '#6aa9ff', dec: 1, ordre: 99 };
   const couleurType = (type) => infoType(type).couleur;
 
   const $ = (id) => document.getElementById(id);
@@ -86,6 +88,7 @@
   const debit = { seaux: new Array(NB_SEAUX_DEBIT).fill(0), seauCourant: Math.floor(Date.now() / SEAU_DEBIT_MS) };
   let filtre = 'toutes';
   let vue = 'ensemble';
+  let filtreJournal = 'toutes';
   const detail = { chambre: null, type: null, minutes: 10, series: new Map(), retourFocus: null };
 
   // ------------------------------------------------------------------ formats
@@ -95,7 +98,7 @@
   const fmtDateHeure = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
   const fmtJourHeure = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
   const instantMs = (v) => (typeof v === 'number' ? v : Date.parse(v));
-  const fmtDate = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const fmtDate = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
   // Formateurs créés une fois : toLocaleString à chaque appel coûte cher à des milliers de mesures/s.
   const formatsNombre = [0, 1, 2].map((d) => new Intl.NumberFormat('fr-FR', { minimumFractionDigits: d, maximumFractionDigits: d }));
   const nombre = (v, dec = 0) => (v == null || Number.isNaN(v) ? '—' : formatsNombre[dec].format(v));
@@ -151,6 +154,8 @@
   /** Niveau d'escalade d'une alerte en cours : 0 si elle est acquittée ou terminée. */
   const niveauEscalade = (a) => (estActive(a) && !acquittees.has(a.id) ? escalades.get(cleAlerte(a))?.niveau || 0 : 0);
   const estCritique = (a) => estClinique(a) && a.gravite === 'CRITIQUE';
+  /** Marque de gravité doublant la couleur (daltonisme) : trois, deux ou un point d'exclamation. */
+  const marqueGravite = (a) => (estCritique(a) ? '!!!' : estClinique(a) ? '!!' : '!');
   /** Ordre du bandeau : médecin appelé, critiques, rappels, avertissements, signaux perdus, puis les acquittées. */
   function rang(a) {
     if (acquittees.has(a.id)) return 5;
@@ -209,8 +214,8 @@
   }
 
   /**
-   * Trace une série temporelle façon moniteur : zone normale en pointillés, ligne lumineuse,
-   * point brillant sur la dernière valeur. Utilisé par les cartes et par la vue détail.
+   * Trace une série temporelle façon moniteur : seuils en pointillés, courbe,
+   * point sur la dernière valeur. Utilisé par les cartes et par la vue détail.
    */
   function tracerSerie(canvas, { type, points, debut, fin, couleurLigne, periodesAlerte = [], axes = false, tRendu = null,
                                  seuil = seuils[type], bande = false }) {
@@ -226,7 +231,7 @@
     for (const p of periodesAlerte) {
       const x0 = Math.max(marge.g, X(p.debut)), x1 = Math.min(marge.g + lw, X(p.fin ?? fin));
       if (x1 <= x0) continue;
-      ctx.fillStyle = alpha(p.niveau === 'HAUTE' ? C.haute : C.basse, 0.13);
+      ctx.fillStyle = alpha(estCritique(p) ? C.critique : estClinique(p) ? C.avertissement : C.signal, 0.18);
       ctx.fillRect(x0, marge.h, x1 - x0, lh);
     }
 
@@ -234,10 +239,10 @@
     const s = seuil;
     if (s) {
       const y0 = Y(s.max), y1 = Y(s.min);
-      ctx.fillStyle = alpha(C.vital, 0.05);
+      ctx.fillStyle = alpha(C.texte3, 0.09);
       ctx.fillRect(marge.g, y0, lw, y1 - y0);
       ctx.setLineDash([3, 4]);
-      ctx.strokeStyle = alpha(C.vital, 0.28);
+      ctx.strokeStyle = alpha(C.texte3, 0.45);
       ctx.lineWidth = 1;
       for (const y of [y0, y1]) { ctx.beginPath(); ctx.moveTo(marge.g, y); ctx.lineTo(marge.g + lw, y); ctx.stroke(); }
       ctx.setLineDash([]);
@@ -246,7 +251,7 @@
     // Axes (vue détail).
     if (axes) {
       ctx.fillStyle = C.texte3;
-      ctx.font = '11px ui-monospace, Menlo, monospace';
+      ctx.font = `11px ${couleur('--police-chiffres')}`;
       ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
       // Pas des graduations : 4 à 6 lignes quelle que soit l'échelle du paramètre.
       const pas = [0.5, 1, 2, 5, 10, 20, 40, 50, 100].find((x) => (hi - lo) / x <= 6) || 100;
@@ -282,39 +287,19 @@
       ctx.fill();
     }
 
-    // Remplissage léger sous la courbe.
-    ctx.beginPath();
-    visibles.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(p.v)) : ctx.moveTo(X(p.t), Y(p.v))));
-    ctx.lineTo(X(visibles.at(-1).t), marge.h + lh);
-    ctx.lineTo(X(visibles[0].t), marge.h + lh);
-    ctx.closePath();
-    if (!bande) {
-      const degrade = ctx.createLinearGradient(0, marge.h, 0, marge.h + lh);
-      degrade.addColorStop(0, alpha(couleurLigne, 0.18));
-      degrade.addColorStop(1, alpha(couleurLigne, 0));
-      ctx.fillStyle = degrade;
-      ctx.fill();
-    }
-
-    // Ligne lumineuse.
     ctx.beginPath();
     visibles.forEach((p, i) => (i ? ctx.lineTo(X(p.t), Y(p.v)) : ctx.moveTo(X(p.t), Y(p.v))));
     ctx.strokeStyle = couleurLigne;
     ctx.lineWidth = axes ? 1.8 : 1.6;
     ctx.lineJoin = 'round';
-    ctx.shadowColor = alpha(couleurLigne, 0.6);
-    ctx.shadowBlur = 6;
     ctx.stroke();
-    ctx.shadowBlur = 0;
 
     // Dernière valeur.
     const d = visibles.at(-1);
     ctx.beginPath();
     ctx.arc(X(d.t), Y(d.v), 3, 0, Math.PI * 2);
     ctx.fillStyle = couleurLigne;
-    ctx.shadowColor = couleurLigne; ctx.shadowBlur = 10;
     ctx.fill();
-    ctx.shadowBlur = 0;
     ctx.restore();
   }
 
@@ -543,9 +528,22 @@
   }
 
   function majPlage(p) {
-    const s = seuilDe(p.carte?.patientId, p.type);
-    p.plageEl.textContent = s ? `${nombre(s.min, infoType(p.type).dec)}–${nombre(s.max, infoType(p.type).dec)}` : '';
+    const patient = p.carte?.patientId;
+    const types = p.type === 'PRESSION_SYSTOLIQUE' ? [p.type, 'PRESSION_DIASTOLIQUE'] : [p.type];
+    p.plageEl.textContent = types.map((t) => textePlage(patient, t)).filter(Boolean).join(' / ');
+    const regle = types.map((t) => sejours.get(patient)?.reglages?.[t]).find(Boolean);
+    p.plageEl.classList.toggle('reglee', Boolean(regle));
+    p.plageEl.title = regle ? `Seuils d'alerte réglés par ${regle.par}` : 'Seuils d\'alerte';
+    if (p.type === 'PRESSION_DIASTOLIQUE') { const sys = p.carte?.parametres.get('PRESSION_SYSTOLIQUE'); if (sys) majPlage(sys); }
   }
+
+  function textePlage(patientId, type) {
+    const s = seuilDe(patientId, type);
+    return s ? `${limite(s.min, type)}–${limite(s.max, type)}` : '';
+  }
+
+  /** Limite d'un seuil : sans décimale inutile (« 38 »), mais jamais arrondie (« 110,5 »). */
+  const limite = (v, type) => nombre(v, Number.isInteger(v) ? 0 : Math.max(1, infoType(type).dec));
 
   /**
    * Courbes de la dernière minute de tous les patients en UNE requête (P-01). Avant : une requête /api/historique
@@ -603,11 +601,9 @@
 
   function dessinerParametreCarte(c, p, maintenant = Date.now()) {
     if (!infoType(p.type).courbe && PARAMETRES[p.type]) return;   // case chiffrée, pas de courbe
-    const active = activeDe(c.patientId, p.type);
-    const silencieuse = c.el.classList.contains('silencieuse');
+    const muet = activeDe(c.patientId, p.type)?.niveau === 'SIGNAL_PERDU';
     const enAlerte = c.el.classList.contains('HAUTE') || c.el.classList.contains('BASSE');
-    const coul = (silencieuse && !enAlerte) || active?.niveau === 'SIGNAL_PERDU' ? C.silence
-        : active ? (active.niveau === 'HAUTE' ? C.haute : C.basse) : couleurType(p.type);
+    const coul = muet || (c.el.classList.contains('silencieuse') && !enAlerte) ? C.silence : couleurType(p.type);
     // La fenêtre glisse en continu ; la courbe a un intervalle de retard sur le chiffre affiché.
     const fin = maintenant - retardCourbe(p);
     tracerSerie(p.canvas, { type: p.type, points: p.points, debut: fin - FENETRE_CARTE_MS, fin, couleurLigne: coul, tRendu: fin,
@@ -625,7 +621,10 @@
     // Rien n'a changé depuis la dernière fois : on ne touche pas au DOM (évite des recalculs de mise en page).
     const escalade = actives.reduce((n, a) => Math.max(n, niveauEscalade(a)), 0);
     let signature = `${niveau}|${critique}|${signalPerdu}|${silencieuse}|${toutesAcquittees}|${escalade}`;
-    for (const p of c.parametres.values()) signature += `|${p.type}:${activeDe(c.patientId, p.type)?.niveau}`;
+    for (const p of c.parametres.values()) {
+      const a = activeDe(c.patientId, p.type);
+      signature += `|${p.type}:${a?.niveau}:${a?.gravite}`;
+    }
     if (signature === c.signature) return;
     c.signature = signature;
     c.el.classList.toggle('HAUTE', niveau === 'HAUTE');
@@ -636,16 +635,24 @@
     c.el.classList.toggle('escaladee', escalade > 0);
     c.el.classList.toggle('silencieuse', silencieuse);
     c.el.querySelector('.silence').hidden = !silencieuse;
-    const gravite = critique ? 'critique ' : '';
-    c.el.querySelector('.etat').textContent = niveau === 'HAUTE' ? `Alerte ${gravite}haute`
-        : niveau === 'BASSE' ? `Alerte ${gravite}basse` : signalPerdu ? 'Signal perdu' : silencieuse ? 'Hors ligne' : 'Normal';
+    c.el.querySelector('.etat').textContent = critique ? '!!! Critique' : niveau ? '!! Alerte'
+        : signalPerdu ? '! Signal perdu' : silencieuse ? 'Hors ligne' : 'Stable';
     for (const p of c.parametres.values()) {
-      const a = activeDe(c.patientId, p.type)
-          || (p.type === 'PRESSION_SYSTOLIQUE' ? activeDe(c.patientId, 'PRESSION_DIASTOLIQUE') : undefined);
-      p.el.classList.toggle('HAUTE', a?.niveau === 'HAUTE');
-      p.el.classList.toggle('BASSE', a?.niveau === 'BASSE');
+      marquerAlerte(p.el, alerteAffichee(c.patientId, p.type));
     }
     appliquerFiltre(c);
+  }
+
+  /** Alerte à montrer dans la case d'un paramètre ; celle de la tension porte aussi la diastolique, la plus grave passe. */
+  function alerteAffichee(patientId, type) {
+    const a = activeDe(patientId, type);
+    const d = type === 'PRESSION_SYSTOLIQUE' ? activeDe(patientId, 'PRESSION_DIASTOLIQUE') : undefined;
+    return d && (!a || (estCritique(d) && !estCritique(a))) ? d : a;
+  }
+
+  function marquerAlerte(el, a) {
+    for (const n of ['HAUTE', 'BASSE', 'SIGNAL_PERDU']) el.classList.toggle(n, a?.niveau === n);
+    el.classList.toggle('CRITIQUE', Boolean(a) && estCritique(a));
   }
 
   function appliquerFiltre(c) {
@@ -770,17 +777,41 @@
   }
 
   /**
+   * Barre rouge, jaune ou bleue sous l'en-tête, dans toutes les vues : l'alerte la plus urgente que personne n'a prise en
+   * compte. La retire de la liste : le bandeau ne montre que les autres. Si le médecin est appelé, sa barre la remplace.
+   */
+  let urgence = null;
+  function majUrgence(actives) {
+    const a = actives[0] && !acquittees.has(actives[0].id) ? actives.shift() : null;
+    urgence = a;
+    const appele = a && niveauEscalade(a) === ESCALADE_MEDECIN;
+    $('urgence').hidden = !a || appele;
+    if (!a) return;
+    const s = sejours.get(a.patientId);
+    $('urgence').className = `urgence ${classesAlerte(a)}`;
+    $('urgence-marque').textContent = marqueGravite(a);
+    $('urgence-titre').textContent = a.niveau === 'SIGNAL_PERDU' ? `${abreviation(a.type, a.libelle)} : signal perdu`
+        : `${abreviation(a.type, a.libelle)} ${a.niveau === 'HAUTE' ? 'trop haute' : 'trop basse'} : ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`;
+    $('urgence-detail').textContent = `Ch. ${a.chambre}${s ? ` · ${s.nom.toLocaleUpperCase('fr-FR')} ${s.prenom}` : ''} · depuis ${
+      duree(Date.now() - a.debut)}${niveauEscalade(a) ? ' · sans réponse' : ''}`;
+    $('urgence-acquitter').disabled = a.id == null;   // pas encore enregistrée en base
+  }
+
+  /**
    * Alertes affichées dans le bandeau replié (P-07) : à 170 patients, 69 alertes occupaient tout le premier écran et
    * cachaient les patients. Les plus urgentes d'abord ; le reste derrière un bouton, dans une zone qui défile.
    */
-  const BANDEAU_MAX = matchMedia('(max-width: 640px)').matches ? 4 : 8;   // un téléphone n'affiche qu'une puce par ligne
+  const BANDEAU_MAX = matchMedia('(max-width: 640px)').matches ? 2 : 8;   // un téléphone n'affiche qu'une puce par ligne
   let bandeauDeplie = false;
   function majBandeau() {
     const actives = toutesActives().map((a) => [rang(a), a]).sort((x, y) => x[0] - y[0] || x[1].debut - y[1].debut).map((x) => x[1]);
+    const total = actives.length;
+    majUrgence(actives);
     const bandeau = $('bandeau');
     bandeau.hidden = actives.length === 0;
     const critiques = actives.filter((a) => estCritique(a) && !acquittees.has(a.id)).length;
-    $('bandeau-titre').textContent = `${actives.length} alerte${actives.length > 1 ? 's' : ''} en cours`
+    const pluriel = actives.length > 1 ? 's' : '';
+    $('bandeau-titre').textContent = `${actives.length} ${actives.length < total ? `autre${pluriel} ` : ''}alerte${pluriel} en cours`
         + (critiques ? `, dont ${critiques} critique${critiques > 1 ? 's' : ''}` : '');
     // Une seule en trop ne vaut pas un bouton.
     const replie = !bandeauDeplie && actives.length > BANDEAU_MAX + 1;
@@ -801,8 +832,8 @@
       b.className = `${classesAlerte(a)}${acquittees.has(a.id) ? ' acquittee' : ''}${escalade ? ' escaladee' : ''}`;
       if (acquittees.has(a.id)) b.title = texteAcquittement(a.id);
       b.dataset.chambre = a.chambre;
-      b.innerHTML = '<span class="niveau"></span><span class="quoi"></span><span class="sans-reponse"></span><span class="duree"></span>';
-      b.querySelector('.niveau').textContent = libelleNiveau(a);
+      b.innerHTML = '<span class="niveau pilule"></span><span class="quoi"></span><span class="sans-reponse"></span><span class="duree"></span>';
+      b.querySelector('.niveau').textContent = `${marqueGravite(a)} ${libelleNiveau(a)}`;
       b.querySelector('.quoi').textContent = a.niveau === 'SIGNAL_PERDU'
           ? `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} · aucune mesure`
           : `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`;
@@ -865,21 +896,23 @@
     const total = toutes.length;
     const enLigne = toutes.filter((c) => Date.now() - c.derniere <= SILENCE_MS).length;
     const actives = toutesActives();
-    const hautes = actives.filter((a) => a.niveau === 'HAUTE').length;
-    const basses = actives.filter((a) => a.niveau === 'BASSE').length;
+    const critiques = actives.filter(estCritique).length;
+    const signaux = actives.filter((a) => !estClinique(a)).length;
+    const avertissements = actives.length - critiques - signaux;
     const enAlerte = new Set(actives.map((a) => a.chambre)).size;
 
     $('kpi-patients').textContent = total;
     $('kpi-patients-detail').textContent = total ? `${total - enAlerte} stables · ${enAlerte} en alerte` : 'En attente des appareils';
     $('kpi-alertes').textContent = actives.length;
     $('kpi-alertes-bloc').classList.toggle('actif', actives.length > 0);
-    $('kpi-hautes').textContent = hautes;
-    $('kpi-basses').textContent = basses;
-    $('rep-haute').style.flexGrow = hautes;
-    $('rep-basse').style.flexGrow = basses;
+    for (const [nom, n] of [['critique', critiques], ['avertissement', avertissements], ['signal', signaux]]) $(`rep-${nom}`).style.flexGrow = n;
+    $('kpi-critiques').textContent = critiques;
+    $('kpi-avertissements').textContent = avertissements;
+    $('kpi-signaux').textContent = signaux;
+    $('compte-tous').textContent = total;
     $('rep-normal').style.flexGrow = Math.max(0, total - enAlerte);
     $('kpi-appareils').textContent = enLigne;
-    $('kpi-appareils-total').textContent = ` / ${total}`;
+    $('kpi-appareils-total').textContent = `/${total}`;
     $('kpi-jauge').style.width = total ? `${(enLigne / total) * 100}%` : '0';
     $('kpi-appareils-detail').textContent = total - enLigne ? `${total - enLigne} silencieux` : total ? 'Tous connectés' : '—';
     $('compte-alerte').textContent = enAlerte;
@@ -892,7 +925,9 @@
   }
 
   function majJournal() {
-    const liste = [...alertes.values()].sort((a, b) => b.debut - a.debut);
+    const toutes = [...alertes.values()];
+    const liste = toutes.filter((a) => (filtreJournal === 'cours' ? estActive(a) : filtreJournal === 'critiques' ? estCritique(a) : true))
+        .sort((a, b) => b.debut - a.debut);
     const corps = $('journal-corps');
     corps.replaceChildren(...liste.map((a) => {
       const tr = document.createElement('tr');
@@ -912,7 +947,7 @@
         const td = document.createElement('td');
         if (classe) td.className = classe;
         if (classe === 'niveau') {
-          const s = document.createElement('span'); s.className = `pilule ${classesAlerte(a)}`; s.textContent = libelleNiveau(a); td.appendChild(s);
+          const s = document.createElement('span'); s.className = `pilule ${classesAlerte(a)}`; s.textContent = `${marqueGravite(a)} ${libelleNiveau(a)}`; td.appendChild(s);
         } else if (classe === 'col-statut') {
           const s = document.createElement('span');
           s.className = `statut ${a.fin == null ? 'active' : 'terminee'}`;
@@ -935,6 +970,7 @@
       return tr;
     }));
     $('journal-vide').hidden = liste.length > 0;
+    $('journal-vide').textContent = toutes.length ? 'Aucune alerte ne correspond à ce filtre.' : 'Aucune alerte sur les dernières 24 heures.';
     const actives = liste.filter(estActive).length;
     $('journal-resume').textContent = liste.length ? `${liste.length} alerte${liste.length > 1 ? 's' : ''}, dont ${actives} en cours` : '';
   }
@@ -956,6 +992,7 @@
     $('detail').hidden = false;
     $('detail-fermer').focus();
     construireTuiles(c);
+    fermerReglage();
     majDetailAlertes();
     chargerSeriesDetail();
   }
@@ -963,6 +1000,7 @@
   function fermerDetail() {
     if (!detail.chambre) return;
     detail.chambre = null;
+    reglage = null;
     $('voile').hidden = true;
     $('detail').hidden = true;
     if (detail.retourFocus && document.contains(detail.retourFocus)) detail.retourFocus.focus();
@@ -977,6 +1015,7 @@
       const t = document.createElement('button');
       t.type = 'button';
       t.className = 'tuile';
+      t.style.setProperty('--couleur-param', couleurType(p.type));
       t.dataset.type = p.type;
       t.setAttribute('aria-pressed', String(p.type === detail.type));
       t.addEventListener('click', () => {
@@ -985,14 +1024,22 @@
         planifierRedessin('detail');
       });
       t.innerHTML = '<p class="lecture-entete"><span class="libelle"></span><span class="unite"></span></p><p class="valeur"></p><p class="plage"></p>';
-      t.querySelector('.libelle').textContent = p.libelle;
+      t.querySelector('.libelle').textContent = infoType(p.type).nom || p.libelle;
+      t.title = p.libelle;
       t.querySelector('.unite').textContent = p.unite;
-      const s = seuilDe(c.patientId, p.type);
-      const dec = infoType(p.type).dec;
-      t.querySelector('.plage').textContent = s ? `Plage normale ${nombre(s.min, dec)}–${nombre(s.max, dec)} ${p.unite}` : '';
       return t;
     }));
+    majPlagesDetail();
     majValeursDetail();
+  }
+
+  function majPlagesDetail() {
+    const c = chambres.get(detail.chambre);
+    if (!c) return;
+    for (const t of $('detail-valeurs').children) {
+      const plage = textePlage(c.patientId, t.dataset.type);
+      t.querySelector('.plage').textContent = plage && `Seuils ${plage}`;
+    }
   }
 
   function majValeursDetail() {
@@ -1001,10 +1048,9 @@
     for (const t of $('detail-valeurs').children) {
       const p = c.parametres.get(t.dataset.type);
       const a = activeDe(c.patientId, t.dataset.type);
+      if (reglage?.type === t.dataset.type) majEssai();
       t.querySelector('.valeur').textContent = p?.points.length ? valeurAffichee(p.points.at(-1).v, p.type) : '—';
-      t.classList.toggle('HAUTE', a?.niveau === 'HAUTE');
-      t.classList.toggle('BASSE', a?.niveau === 'BASSE');
-      t.classList.toggle('SIGNAL_PERDU', a?.niveau === 'SIGNAL_PERDU');
+      marquerAlerte(t, a);
     }
   }
 
@@ -1040,7 +1086,7 @@
         li.innerHTML = '<span class="heure"></span><span class="pilule"></span><span class="quoi"></span><span class="fin"></span>';
         li.querySelector('.heure').textContent = fmtHeure.format(x.debut);
         li.querySelector('.pilule').className = `pilule ${classesAlerte(x)}`;
-        li.querySelector('.pilule').textContent = libelleNiveau(x);
+        li.querySelector('.pilule').textContent = `${marqueGravite(x)} ${libelleNiveau(x)}`;
         li.querySelector('.quoi').textContent = `${abreviation(x.type, x.libelle)} ${valeurAffichee(x.valeurDeclenchement, x.type)} ${x.unite || ''}`;
         li.querySelector('.fin').textContent = x.fin == null ? `en cours · ${duree(Date.now() - x.debut)}` : `durée ${duree(x.fin - x.debut)}`;
         return li;
@@ -1128,23 +1174,188 @@
    * Acquittement enregistré par le serveur (qui, quand), noté au journal d'audit et diffusé à tous les écrans :
    * l'infirmière du poste voisin voit tout de suite que l'alerte est prise en compte.
    */
-  async function acquitterDetail() {
-    const c = chambres.get(detail.chambre);
-    if (!c) return;
+  async function acquitter(liste, chambre) {
     let ok = 0;
-    for (const a of activesDe(c.patientId)) {
+    for (const a of liste) {
       if (a.id == null || acquittees.has(a.id)) continue;
       try {
-        const r = await fetch('/api/alertes/acquitter', {
-          method: 'POST', credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Medmon-Action': '1' },
-          body: `id=${encodeURIComponent(a.id)}`,
-        });
-        if (r.status === 401) { location.href = '/connexion.html'; return; }
+        const r = await poster('/api/alertes/acquitter', { id: a.id });
+        if (!r) return;
         if (r.ok) { recevoirAcquittement(await r.json()); ok++; }
       } catch (e) { console.error('acquittement impossible', e); }
     }
-    annoncer('annonce-info', ok ? `Alerte acquittée, chambre ${c.chambre}` : `Acquittement impossible, chambre ${c.chambre}`);
+    annoncer('annonce-info', ok ? `Alerte acquittée, chambre ${chambre}` : `Acquittement impossible, chambre ${chambre}`);
+  }
+
+  function acquitterDetail() {
+    const c = chambres.get(detail.chambre);
+    if (c) acquitter(activesDe(c.patientId), c.chambre);
+  }
+
+  /** Action envoyée au serveur. L'en-tête X-Medmon-Action prouve qu'elle vient de nos pages. null : session expirée. */
+  async function poster(url, champs) {
+    const r = await fetch(url, {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Medmon-Action': '1' },
+      body: new URLSearchParams(champs).toString(),
+    });
+    if (r.status === 401) { location.href = '/connexion.html'; return null; }
+    return r;
+  }
+
+  // ------------------------------------------------------------------ seuils d'alerte du patient (ADR 0025)
+  /** Réglage ouvert : { type, el (formulaire), origine } ; un seul à la fois. */
+  let reglage = null;
+  const CHAMPS_SEUIL = ['critiqueMin', 'min', 'max', 'critiqueMax'];
+  /** Sans liste de droits (connexion désactivée), c'est le serveur qui tranche. */
+  const peut = (droit) => !Array.isArray(session.droits) || session.droits.includes(droit);
+
+  /** « 50,5 » ou « 50.5 » → 50.5 ; vide → null ; illisible → NaN. */
+  function lireNombre(texte) {
+    const t = texte.trim().replace(',', '.');
+    return t === '' ? null : /^\d{1,3}(\.\d)?$/.test(t) ? Number(t) : NaN;
+  }
+
+  /** « sous 60 ou plus de 100 ». Une saturation ne dépasse pas 100 % : cette limite haute n'est pas dite. */
+  function texteLimites(bas, haut, type) {
+    const muette = type === 'SATURATION_OXYGENE' && haut >= 100;
+    return [bas != null && `sous ${limite(bas, type)}`, haut != null && !muette && `plus de ${limite(haut, type)}`].filter(Boolean).join(' ou ');
+  }
+
+  function majSeuils() {
+    const c = chambres.get(detail.chambre);
+    if (!c || reglage) return;   // un réglage en cours de saisie n'est pas effacé par une mise à jour
+    const s = sejours.get(c.patientId);
+    const reglable = Boolean(s) && peut('REGLER_SEUILS');
+    $('seuils-note').textContent = !s ? 'Patient non identifié : seuils par défaut, réglables après son admission.'
+        : reglable ? 'Propres à ce patient. Un changement vaut tout de suite, sur tous les écrans.'
+        : 'Propres à ce patient. Seul un médecin peut les changer.';
+    const connus = s?.seuils || seuils;
+    const types = Object.keys(connus).sort((a, b) => infoType(a).ordre - infoType(b).ordre);
+    $('seuils-liste').replaceChildren(...types.map((type) => {
+      const li = $('modele-seuil').content.firstElementChild.cloneNode(true);
+      const v = connus[type], r = s?.reglages?.[type];
+      li.dataset.type = type;
+      li.style.setProperty('--couleur-param', couleurType(type));
+      li.querySelector('.libelle').textContent = abreviation(type, v.libelle);
+      li.querySelector('.libelle').title = v.libelle;
+      li.querySelector('.unite').textContent = v.unite;
+      li.querySelector('.regle-alerte').textContent = `Alerte ${texteLimites(v.min, v.max, type)}`;
+      const critique = texteLimites(v.critiqueMin, v.critiqueMax, type);
+      li.querySelector('.regle-critique').textContent = critique ? `Critique ${critique}` : 'Pas de niveau critique';
+      li.querySelector('.seuil-origine').textContent = r ? `Réglé par ${r.par}, ${fmtDateHeure.format(instantMs(r.le))}` : '';
+      const b = li.querySelector('.regler');
+      b.hidden = !reglable;
+      b.setAttribute('aria-label', `Régler les seuils : ${v.libelle}`);
+      b.addEventListener('click', () => ouvrirReglage(type));
+      return li;
+    }));
+  }
+
+  function fermerReglage() {
+    reglage = null;
+    majSeuils();
+  }
+
+  function ouvrirReglage(type) {
+    fermerReglage();
+    const c = chambres.get(detail.chambre);
+    const s = sejours.get(c?.patientId);
+    if (!s) return;
+    const li = $('seuils-liste').querySelector(`[data-type="${type}"]`);
+    const f = $('modele-reglage').content.firstElementChild.cloneNode(true);
+    reglage = { type, el: f, patientId: c.patientId, origine: s.seuilsPathologie?.[type] || s.seuils[type], libelle: s.seuils[type].libelle };
+    for (const nom of CHAMPS_SEUIL) {
+      const v = s.seuils[type][nom];
+      f[nom].value = v == null ? '' : String(v).replace('.', ',');
+      f[nom].addEventListener('input', majEssai);
+    }
+    const o = reglage.origine, retablir = f.querySelector('.retablir');
+    retablir.hidden = !s.reglages?.[type];
+    retablir.textContent = `Revenir aux seuils de la pathologie (${limite(o.min, type)}–${limite(o.max, type)})`;
+    retablir.addEventListener('click', () => envoyerReglage({ retablir: 1 }));
+    f.querySelector('.annuler').addEventListener('click', () => { fermerReglage(); focusRegler(type); });
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (majEssai()) envoyerReglage(Object.fromEntries(CHAMPS_SEUIL.map((n) => [n, f[n].value])));
+    });
+    li.classList.add('ouvert');
+    li.append(f);
+    majEssai();
+    f.min.focus();
+    f.scrollIntoView({ block: 'nearest' });
+  }
+
+  const focusRegler = (type) => $('seuils-liste').querySelector(`[data-type="${type}"] .regler`)?.focus();
+
+  /**
+   * Contrôle la saisie, dessine l'échelle et dit ce que donnerait la valeur actuelle du patient avec ces seuils.
+   * Mêmes règles que le serveur, qui revérifie. @return vrai si le réglage peut être envoyé.
+   */
+  function majEssai() {
+    const { type, el: f, origine } = reglage;
+    const [cMin, min, max, cMax] = CHAMPS_SEUIL.map((n) => lireNombre(f[n].value));
+    const erreur = [cMin, min, max, cMax].some(Number.isNaN) ? 'Saisir des nombres, avec une décimale au plus.'
+        : min == null || max == null ? 'Les deux limites d\'alerte sont obligatoires.'
+        : min >= max ? 'La limite basse doit être en dessous de la limite haute.'
+        : cMin != null && cMin > min ? 'La limite critique basse doit être sous la limite d\'alerte basse.'
+        : cMax != null && cMax < max ? 'La limite critique haute doit être au-dessus de la limite d\'alerte haute.'
+        : (cMin == null && origine.critiqueMin != null) || (cMax == null && origine.critiqueMax != null)
+          ? 'Une limite critique peut être déplacée, pas supprimée.' : null;
+    montrerErreurReglage(erreur);
+    f.querySelector('[type="submit"]').disabled = Boolean(erreur);
+    const echelle = f.querySelector('.echelle'), essai = f.querySelector('.reglage-essai');
+    echelle.hidden = Boolean(erreur);
+    essai.hidden = Boolean(erreur);
+    if (erreur) return false;
+
+    const c = chambres.get(detail.chambre);
+    const valeur = c?.parametres.get(type)?.points.at(-1)?.v;
+    const marge = Math.max((max - min) * 0.35, 1);
+    const lo = Math.min(cMin ?? min, valeur ?? min) - marge, hi = Math.max(cMax ?? max, valeur ?? max) + marge;
+    const zones = [(cMin ?? lo) - lo, min - (cMin ?? lo), max - min, (cMax ?? hi) - max, hi - (cMax ?? hi)];
+    [...echelle.children].slice(0, 5).forEach((z, i) => z.style.setProperty('flex-grow', zones[i]));
+    const repere = echelle.querySelector('.repere');
+    repere.hidden = valeur == null;
+    if (valeur == null) { ecrire(essai, 'Pas encore de mesure pour ce paramètre.'); return true; }
+    repere.style.setProperty('left', `${((valeur - lo) / (hi - lo)) * 100}%`);
+    const effet = (cMin != null && valeur < cMin) || (cMax != null && valeur > cMax) ? 'une alerte critique'
+        : valeur < min || valeur > max ? 'une alerte' : 'aucune alerte';
+    ecrire(essai, `Valeur actuelle ${valeurAffichee(valeur, type)} : ${effet} avec ces seuils.`);
+    return true;
+  }
+
+  /** N'écrit que si le texte change : un lecteur d'écran ne relit pas la même phrase à chaque mesure. */
+  function ecrire(el, texte) { if (el.textContent !== texte) el.textContent = texte; }
+
+  function montrerErreurReglage(texte) {
+    const e = reglage.el.querySelector('.reglage-erreur');
+    e.hidden = !texte;
+    ecrire(e, texte || '');
+  }
+
+  async function envoyerReglage(champs) {
+    const en = reglage;
+    const boutons = [...en.el.querySelectorAll('button')];
+    boutons.forEach((b) => { b.disabled = true; });
+    let erreur = 'Réglage non enregistré : le poste ne répond pas.';
+    try {
+      const r = await poster('/api/seuils/patient', { patient: en.patientId, type: en.type, ...champs });
+      if (!r) return;
+      if (r.ok) {
+        if (reglage !== en) return;   // le dossier a été fermé entre-temps
+        annoncer('annonce-info', `Seuils enregistrés : ${en.libelle}`);
+        reglage = null;
+        await chargerSejours();   // l'événement « sejour » arrive aussi ; ceci évite d'attendre s'il se perd
+        focusRegler(en.type);
+        return;
+      }
+      erreur = (await r.json()).erreur || erreur;
+      erreur = `${erreur.charAt(0).toUpperCase()}${erreur.slice(1)}.`;
+    } catch (e) { console.error('réglage impossible', e); }
+    if (reglage !== en) return;
+    boutons.forEach((b) => { b.disabled = false; });
+    montrerErreurReglage(erreur);
   }
 
   function recevoirAcquittement(q) {
@@ -1193,7 +1404,7 @@
         planifierRedessin(c.chambre);
       }
     }
-    if (detail.chambre === s.chambre) majDossier();
+    if (detail.chambre === s.chambre) { majDossier(); majPlagesDetail(); majSeuils(); planifierRedessin('detail'); }
   }
 
   /** Sortie : la carte disparaît (le lit est vide), ses alertes ont été closes par le serveur. */
@@ -1265,12 +1476,14 @@
     const s = await lireJson('/api/session');
     const bloc = $('session');
     session = s || {};
-    // Sans liste de droits (connexion désactivée, ancien serveur), c'est le serveur qui tranche.
-    $('detail-exports').hidden = Array.isArray(session.droits) && !session.droits.includes('EXPORTER');
+    $('detail-exports').hidden = !peut('EXPORTER');
+    majSeuils();
     majAlertesGlobales();
     if (!bloc || !s || !s.identifiant) return;
     $('session-nom').textContent = s.identifiant;
+    $('session-role').textContent = { INFIRMIER: 'Infirmier', MEDECIN: 'Médecin' }[s.role] || '';
     bloc.hidden = false;
+    $('compte-ouvrir').hidden = false;
   }
 
   // ------------------------------------------------------------------ long terme : revoir une alerte, bilans (ADR 0018)
@@ -1388,7 +1601,6 @@
     $('bilan').hidden = true;
     $('dossiers-liste').hidden = false;
     const liste = (await lireJson('/api/sejours/termines?nombre=100')) || [];
-    $('dossiers-vide').hidden = liste.length > 0;
     $('dossiers-corps').replaceChildren(...liste.map((s) => {
       const tr = document.createElement('tr');
       tr.tabIndex = 0;
@@ -1405,6 +1617,7 @@
       tr.addEventListener('keydown', (e) => { if (e.key === 'Enter') ouvrirBilan(s.sejour); });
       return tr;
     }));
+    chercherSortis();
   }
 
   async function ouvrirBilan(id) {
@@ -1452,7 +1665,7 @@
   }
 
   // ------------------------------------------------------------------ navigation
-  const TITRES_VUES = { ensemble: "Vue d'ensemble", journal: 'Journal des alertes', dossiers: 'Patients sortis' };
+  const TITRES_VUES = { ensemble: 'Patients', journal: 'Journal des alertes', dossiers: 'Patients sortis' };
 
   function changerVue(nouvelle) {
     vue = TITRES_VUES[nouvelle] ? nouvelle : 'ensemble';
@@ -1460,12 +1673,32 @@
     $('vue-journal').hidden = vue !== 'journal';
     $('vue-dossiers').hidden = vue !== 'dossiers';
     $('filtres').hidden = vue !== 'ensemble';
+    $('filtres-journal').hidden = vue !== 'journal';
+    $('recherche-bloc').hidden = vue !== 'dossiers';
+    ouvrirCompte(false);
     $('titre-vue').textContent = TITRES_VUES[vue];
     if (vue === 'dossiers') chargerDossiers();
     for (const a of document.querySelectorAll('.menu a')) {
       if (a.dataset.vue === vue) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     }
     if (vue === 'journal') majJournal();
+  }
+
+  /** Sur un téléphone, le compte et la déconnexion s'ouvrent au-dessus de la barre du bas. */
+  function ouvrirCompte(ouvert) {
+    $('session').classList.toggle('ouvert', ouvert);
+    $('compte-ouvrir').setAttribute('aria-expanded', String(ouvert));
+  }
+
+  function chercherSortis() {
+    const mots = $('recherche').value.trim().toLocaleLowerCase('fr-FR').split(/\s+/);
+    const lignes = [...$('dossiers-corps').children];
+    for (const tr of lignes) {
+      const texte = tr.textContent.toLocaleLowerCase('fr-FR');
+      tr.hidden = !mots.every((m) => texte.includes(m));
+    }
+    $('dossiers-vide').hidden = lignes.some((tr) => !tr.hidden);
+    $('dossiers-vide').textContent = lignes.length ? 'Aucun patient sorti ne correspond.' : 'Aucun patient sorti pour l\'instant.';
   }
 
   function changerFiltre(f) {
@@ -1582,10 +1815,11 @@
   function tic() {
     const maintenant = new Date();
     $('horloge').textContent = fmtHeure.format(maintenant);
-    $('date-jour').textContent = fmtDate.format(maintenant).replace(/^./, (x) => x.toUpperCase());
+    $('date-jour').textContent = fmtDate.format(maintenant);
     for (const c of chambres.values()) majEtatCarte(c);
     for (const el of document.querySelectorAll('#liste-alertes .duree')) el.textContent = duree(Date.now() - Number(el.dataset.debut));
     majAppelMedecin();
+    if (urgence) majUrgence([urgence]);
     majIndicateurs();
     if (detail.chambre) { majDetailAlertes(); }
     if (vue === 'journal') majJournal();
@@ -1604,6 +1838,25 @@
       chargerSeriesDetail();
     });
   }
+  for (const b of document.querySelectorAll('#filtres-journal button')) {
+    b.addEventListener('click', () => {
+      filtreJournal = b.dataset.journal;
+      for (const x of document.querySelectorAll('#filtres-journal button')) x.setAttribute('aria-pressed', String(x === b));
+      majJournal();
+    });
+  }
+  $('recherche').addEventListener('input', () => { if (!$('bilan').hidden) chargerDossiers(); else chercherSortis(); });
+  $('compte-ouvrir').addEventListener('click', () => ouvrirCompte(!$('session').classList.contains('ouvert')));
+  $('urgence-ouvrir').addEventListener('click', () => { if (urgence) ouvrirDetail(urgence.chambre); });
+  // Une alerte plus urgente peut prendre la place entre l'appui et le relâchement : on acquitte celle qui a été visée.
+  let visee = null;
+  $('urgence-acquitter').addEventListener('pointerdown', () => { visee = urgence; });
+  $('urgence-acquitter').addEventListener('click', () => {
+    const a = visee || urgence;
+    visee = null;
+    if (a) acquitter([a], a.chambre);
+  });
+  $('aller-seuils').addEventListener('click', () => $('seuils').scrollIntoView());
   $('detail-fermer').addEventListener('click', fermerDetail);
   $('revoir-fermer').addEventListener('click', () => $('revoir').close());
   $('revoir').addEventListener('click', (e) => { if (e.target === $('revoir')) $('revoir').close(); });
@@ -1615,6 +1868,12 @@
 
   $('bandeau-plus').addEventListener('click', () => { bandeauDeplie = !bandeauDeplie; majBandeau(); });
   $('appel-ouvrir').addEventListener('click', (e) => ouvrirDetail(e.currentTarget.dataset.chambre));
+
+  // La navigation latérale commence sous l'en-tête, dont la hauteur change quand la barre d'alerte apparaît.
+  if ('ResizeObserver' in window) {
+    const haut = document.querySelector('.haut');
+    new ResizeObserver(() => document.documentElement.style.setProperty('--haut', `${haut.offsetHeight}px`)).observe(haut);
+  }
 
   changerVue(location.hash.slice(1));
   tic();

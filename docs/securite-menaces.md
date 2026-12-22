@@ -43,6 +43,7 @@
 | W11 | Compte administrateur volé | il ne voit aucun patient, et le journal qu'il lit ne montre ni pathologie ni issue | `RolesTest.lAdministrateurNeVoitAucunPatient` | Il peut créer un compte soignant (tracé) ; pas de double authentification |
 | W12 | Compte supprimé dont l'écran reste ouvert | session et flux temps réel coupés tout de suite | `RolesTest.unCompteSupprimePerdAussiSonFluxTempsReel` | — |
 | W13 | **Sortie de données en masse** par les exports FHIR et HL7 | droit `EXPORTER` (médecins), 6 h et 1000 mesures par requête, ni numéro de sécurité sociale ni coordonnées, chaque export au journal d'audit avec le patient | `RolesTest.seulLeMedecinExporteEtChaqueExportEstTrace`, `ServiceInteropTest` | Pas de limite du nombre d'exports par heure |
+| W14 | **Seuil élargi pour faire taire une alarme** | droit `REGLER_SEUILS` (médecins), bornes contrôlées par le serveur, limite critique non supprimable, réglage visible sur la carte et au journal d'audit (ADR 0025) | `RolesTest.seulLeMedecinRegleLesSeuilsEtChaqueReglageEstTrace`, `RegistreSejoursTest.unReglageDangereuxEstRefuse` | Pas de double validation |
 
 ## Menaces côté régie de la simulation (port 8444, ADR 0015)
 

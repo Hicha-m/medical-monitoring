@@ -47,6 +47,7 @@ import java.util.regex.Pattern;
  *   <li>{@code GET /api/tendance?patient=PAT-001&type=SATURATION_OXYGENE&heures=48} : résumés par minute
  *       (min, max, moyenne), disponibles après la purge des mesures brutes (ADR 0014) ; {@code pas=15} les
  *       regroupe par 15 minutes</li>
+ *   <li>{@code POST /api/seuils/patient} : règle les seuils d'un patient, ou revient à ceux de sa pathologie (ADR 0025)</li>
  *   <li>{@code GET /api/escalades} : alertes restées sans réponse (ADR 0023)</li>
  *   <li>{@code GET /fhir/...} et {@code GET /hl7/oru?patient=...} : export aux formats standard (ADR 0024)</li>
  * </ul>
@@ -99,7 +100,8 @@ public final class ServeurWeb implements AutoCloseable {
     static final String COOKIE_SESSION = "__Host-medmon_session";
     /** Fichiers servis sans connexion : la page de connexion et ce dont elle a besoin. */
     private static final java.util.Set<String> FICHIERS_PUBLICS = java.util.Set.of(
-            "/connexion.html", "/connexion.css", "/connexion.js", "/favicon.svg");
+            "/connexion.html", "/connexion.css", "/connexion.js", "/favicon.svg",
+            "/polices/ibm-plex-sans-latin-400-normal.woff2", "/polices/ibm-plex-sans-latin-600-normal.woff2");
     private static final int TAILLE_MAX_FORMULAIRE = 4096;
     /** Seuils courants, fournis par le moteur d'alertes (vide tant qu'aucun n'est branché). */
     private volatile java.util.function.Supplier<Map<TypeParametre, com.medmon.modele.Seuil>> seuils = Map::of;
@@ -139,6 +141,7 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/session", protege(null, this::session));
         serveur.createContext("/api/alertes/recentes", protege(this::alertesRecentes));
         serveur.createContext("/api/seuils", protege(this::seuilsCourants));
+        serveur.createContext("/api/seuils/patient", protege(Droit.REGLER_SEUILS, this::reglerSeuil));
         serveur.createContext("/api/alertes/acquitter", protege(Droit.ACQUITTER, this::acquitter));
         serveur.createContext("/api/acquittements", protege(this::acquittements));
         serveur.createContext("/api/audit", protege(Droit.ADMINISTRER, this::journalAudit));
@@ -221,6 +224,14 @@ public final class ServeurWeb implements AutoCloseable {
     /** Branche l'export FHIR et HL7 v2 (ADR 0024). Sans appel, ces routes répondent 404. */
     public void definirInterop(com.medmon.interop.ServiceInterop service) {
         this.interop = Objects.requireNonNull(service, "service");
+    }
+
+    private volatile com.medmon.admissions.RegistreSejours registre;
+
+    /** Branche les séjours en cours : liste, seuils réglés à la main et seuils effectifs d'un séjour. */
+    public void definirRegistre(com.medmon.admissions.RegistreSejours registre) {
+        this.registre = Objects.requireNonNull(registre, "registre");
+        definirSejours(registre::json);
     }
 
     private volatile java.util.function.Supplier<String> sejours = () -> "[]";
@@ -451,7 +462,8 @@ public final class ServeurWeb implements AutoCloseable {
             return;
         }
         Instant fin = s.sortie() == null ? Instant.now() : s.sortie();
-        repondreJson(ex, 200, "{\"sejour\":" + Json.sejour(s, s.pathologieConnue().seuils(seuils.get()), Instant.now())
+        repondreJson(ex, 200, "{\"sejour\":" + Json.sejour(s,
+                        registre == null ? s.pathologieConnue().seuils(seuils.get()) : registre.seuilsDe(s), Instant.now())
                 + ",\"parametres\":" + Json.tableau(mesures.bilan(s.id()), Json::bilan)
                 + ",\"alertes\":" + Json.alertes(alertes.duPatient(s.patient().ipp(), s.admission(), fin)) + "}");
     }
@@ -614,6 +626,60 @@ public final class ServeurWeb implements AutoCloseable {
         noterAudit(ex, qui, "ACQUITTEMENT", "alerte " + id);
         diffuseur.publierAcquittement(acquittement);
         repondreJson(ex, 200, Json.acquittement(acquittement));
+    }
+
+    /**
+     * POST /api/seuils/patient : {@code patient}, {@code type}, puis {@code min}, {@code max}, {@code critiqueMin} et
+     * {@code critiqueMax} (vide : pas de limite critique), ou {@code retablir=1} pour revenir aux seuils de la
+     * pathologie. Noté au journal d'audit ; tous les écrans reçoivent les nouveaux seuils par l'événement « sejour ».
+     */
+    private void reglerSeuil(HttpExchange ex) throws IOException {
+        if (!actionAutorisee(ex)) return;
+        var r = registre;
+        if (r == null) {
+            repondreJson(ex, 503, Json.erreur("réglage des seuils indisponible"));
+            return;
+        }
+        Map<String, String> p = formulaire(ex);
+        String patient = p.get("patient");
+        String qui = utilisateur(ex);
+        try {
+            TypeParametre type = typeParametre(p.get("type"));
+            String reglage;
+            if ("1".equals(p.get("retablir"))) {
+                r.retablirSeuil(patient, type);
+                reglage = type.libelle() + " : retour aux seuils de la pathologie";
+            } else {
+                var seuil = new com.medmon.modele.Seuil(type, limite(p, "min"), limite(p, "max"),
+                        limite(p, "critiqueMin"), limite(p, "critiqueMax"));
+                r.reglerSeuil(patient, seuil, qui);
+                reglage = com.medmon.modele.ReglageSeuil.resume(seuil);
+            }
+            String sejour = r.sejourDe(patient).map(com.medmon.patients.Sejour::id).orElse("?");
+            noterAudit(ex, qui, "REGLAGE_SEUIL", "séjour " + sejour + ", " + reglage);
+            repondreJson(ex, 200, "{\"ok\":true}");
+        } catch (IllegalArgumentException e) {
+            repondreJson(ex, 400, Json.erreur(e.getMessage()));
+        } catch (com.medmon.persistance.PersistanceException e) {
+            LOG.log(Level.SEVERE, "réglage de seuil non enregistré", e);
+            repondreJson(ex, 503, Json.erreur("réglage non enregistré : base de données indisponible, réessayer"));
+        }
+    }
+
+    private static TypeParametre typeParametre(String nom) {
+        try {
+            return TypeParametre.valueOf(String.valueOf(nom));
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("paramètre inconnu");
+        }
+    }
+
+    /** Limite saisie : virgule ou point ; vide = NaN (absente). */
+    private static double limite(Map<String, String> p, String champ) {
+        String v = p.getOrDefault(champ, "").strip().replace(',', '.');
+        if (v.isEmpty()) return Double.NaN;
+        if (!v.matches("[0-9]{1,3}(\\.[0-9])?")) throw new IllegalArgumentException("saisir un nombre, avec une décimale au plus");
+        return Double.parseDouble(v);
     }
 
     /** Vrai pour un POST venu de nos pages (protection CSRF) ; sinon répond 405 ou 403 et renvoie faux. */

@@ -142,6 +142,8 @@ Plus d'index B-tree sur `mesure` : il pesait 67 octets par ligne, plus que la li
   nom se fait donc dans le programme, pas en SQL.
 - `revocation (appareil_id, serie, motif, revoque_par, revoque_le)` : certificats refusés, `serie = '*'` pour tous ceux
   de l'appareil ([ADR 0020](adr/0020-revocation.md)).
+- `reglage_seuil (sejour_id, type, minimum, maximum, critique_min, critique_max, regle_par, regle_le)` : seuils réglés à
+  la main par un médecin ; sans ligne, ceux de la pathologie ([ADR 0025](adr/0025-seuils-reglables.md)).
 
 ## Volumétrie
 

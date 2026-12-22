@@ -3,6 +3,7 @@ package com.medmon.admissions;
 import com.medmon.config.Configuration;
 import com.medmon.modele.Alerte;
 import com.medmon.modele.Mesure;
+import com.medmon.modele.Seuil;
 import com.medmon.modele.TypeParametre;
 import com.medmon.patients.GenerateurPatients;
 import com.medmon.patients.MotifSortie;
@@ -58,7 +59,7 @@ class RegistreSejoursTest {
             @Override public void publierAlerte(Alerte a) { }
         });
         attaches = new ControlesMesures.Attaches();
-        registre = new RegistreSejours(base.sejours(), moteur, pipeline, attaches, base.traces(), horloge);
+        registre = new RegistreSejours(base.sejours(), base.reglagesSeuils(), moteur, pipeline, attaches, base.traces(), horloge);
         registre.definirPublication((nom, json) -> publies.add(nom));
         pipeline.definirSignalAttendu(registre::signalAttendu);
     }
@@ -157,9 +158,75 @@ class RegistreSejoursTest {
         Sejour s = sejour("S-1", "101", "APP-101", Pathologie.FIBRILLATION_ATRIALE);
         registre.admettre(s);
         MoteurAlertes neuf = new MoteurAlertes(moteur.seuils(), moteur.regles());
-        RegistreSejours apres = new RegistreSejours(base.sejours(), neuf, pipeline, attaches, base.traces(), horloge);
+        RegistreSejours apres = new RegistreSejours(base.sejours(), base.reglagesSeuils(), neuf, pipeline, attaches, base.traces(), horloge);
         assertEquals(1, apres.charger());
         assertEquals(120, neuf.seuilsPour(s.patient().ipp()).get(FC).max());
+    }
+
+    @Test
+    void lesSeuilsReglesALaMainPassentAvantLaPathologieEtSurvivent() {
+        Sejour s = sejour("S-1", "101", "APP-101", Pathologie.AUTRE);
+        String ipp = s.patient().ipp();
+        registre.admettre(s);
+        registre.reglerSeuil(ipp, new Seuil(FC, 50, 130, 40, 160), "medecin");
+        mesures(s, 120, 30);
+        assertEquals(0, alertesDe(s), "120/min : dans la plage réglée");
+        assertEquals(List.of("sejour", "sejour"), publies, "les écrans reçoivent le nouveau seuil");
+        assertTrue(registre.json().contains("\"FREQUENCE_CARDIAQUE\":{\"par\":\"medecin\""));
+
+        registre.admettre(s);
+        assertEquals(130, moteur.seuilsPour(ipp).get(FC).max(), "un message du SIH n'efface pas le réglage");
+        MoteurAlertes neuf = new MoteurAlertes(moteur.seuils(), moteur.regles());
+        new RegistreSejours(base.sejours(), base.reglagesSeuils(), neuf, pipeline, attaches, base.traces(), horloge).charger();
+        assertEquals(130, neuf.seuilsPour(ipp).get(FC).max(), "gardé après un redémarrage");
+
+        assertTrue(registre.retablirSeuil(ipp, FC));
+        assertFalse(registre.retablirSeuil(ipp, FC));
+        assertEquals(100, moteur.seuilsPour(ipp).get(FC).max());
+        horloge.t = horloge.t.plusSeconds(60);
+        mesures(s, 120, 30);
+        assertEquals(1, alertesDe(s), "seuils d'origine : 120/min sonne de nouveau");
+    }
+
+    @Test
+    void unReglageDangereuxEstRefuse() {
+        Sejour s = sejour("S-1", "101", "APP-101", Pathologie.AUTRE);
+        String ipp = s.patient().ipp();
+        registre.admettre(s);
+        double non = Double.NaN;
+        for (Seuil refuse : new Seuil[]{new Seuil(FC, 50, 400, 40, 400), new Seuil(FC, 60, 60, 40, 150),
+                new Seuil(FC, 50, 130, non, 160), new Seuil(FC, 50, 130, 40, non), new Seuil(FC, non, 130, 40, 160)}) {
+            assertThrows(IllegalArgumentException.class, () -> registre.reglerSeuil(ipp, refuse, "medecin"), refuse.toString());
+        }
+        assertThrows(IllegalArgumentException.class, () -> registre.reglerSeuil("INCONNU", new Seuil(FC, 50, 130, 40, 160), "medecin"));
+        assertEquals(100, moteur.seuilsPour(ipp).get(FC).max(), "rien n'a changé");
+    }
+
+    @Test
+    void leReglageNeSuitPasLePatientDansUnAutreSejourMaisResteDansLeBilan() {
+        Sejour s = sejour("S-1", "101", "APP-101", Pathologie.AUTRE);
+        registre.admettre(s);
+        registre.reglerSeuil(s.patient().ipp(), new Seuil(FC, 50, 130, 40, 160), "medecin");
+        registre.sortir("S-1", MotifSortie.RETOUR_DOMICILE, horloge.instant().plusSeconds(60));
+        assertEquals(130, registre.seuilsDe(base.sejours().parId("S-1").orElseThrow()).get(FC).max());
+        registre.admettre(new Sejour("S-2", s.patient(), "USC", "101", "A", "APP-101", s.pathologie(), s.motif(), s.medecin(),
+                s.modeEntree(), horloge.instant().plusSeconds(120), s.sortiePrevue(), null, null));
+        assertEquals(100, moteur.seuilsPour(s.patient().ipp()).get(FC).max());
+    }
+
+    @Test
+    void baseEnPanneLeReglageEstRefusePlutotQuePerdu() {
+        Sejour s = sejour("S-1", "101", "APP-101", Pathologie.AUTRE);
+        var enPanne = new com.medmon.persistance.ReglageSeuilRepository() {
+            @Override public List<com.medmon.modele.ReglageSeuil> duSejour(String id) { throw new IllegalStateException("base en panne"); }
+            @Override public void enregistrer(com.medmon.modele.ReglageSeuil r) { throw new IllegalStateException("base en panne"); }
+            @Override public boolean retirer(String id, TypeParametre t) { throw new IllegalStateException("base en panne"); }
+        };
+        RegistreSejours fragile = new RegistreSejours(base.sejours(), enPanne, moteur, pipeline, attaches, null, horloge);
+        assertTrue(fragile.admettre(s));
+        assertThrows(IllegalStateException.class,
+                () -> fragile.reglerSeuil(s.patient().ipp(), new Seuil(FC, 50, 130, 40, 160), "medecin"));
+        assertEquals(100, moteur.seuilsPour(s.patient().ipp()).get(FC).max());
     }
 
     @Test
@@ -169,7 +236,7 @@ class RegistreSejoursTest {
             @Override public boolean cloturer(String id, Instant q, MotifSortie m) { throw new IllegalStateException("base en panne"); }
             @Override public List<Sejour> enCours() { return List.of(); }
             @Override public java.util.Optional<Sejour> parId(String id) { return java.util.Optional.empty(); }
-        }, moteur, pipeline, attaches, null, horloge);
+        }, base.reglagesSeuils(), moteur, pipeline, attaches, null, horloge);
         Sejour s = sejour("S-1", "101", "APP-101", Pathologie.FIBRILLATION_ATRIALE);
         assertTrue(fragile.admettre(s));
         assertEquals(120, moteur.seuilsPour(s.patient().ipp()).get(FC).max());

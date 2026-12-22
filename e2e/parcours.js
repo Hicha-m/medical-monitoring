@@ -325,7 +325,7 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
       await inf.evaluate(() => scrollTo({ top: 0 }));
       await attendre(async () => (await classes(inf, A)).includes('BASSE'), 'carte en alerte', 8000);
       debutAlerte = Date.now();
-      verifier((await texte(inf, '#liste-alertes')).includes(A.chambre), 'chambre absente du bandeau');
+      verifier((await texte(inf, '#urgence')).includes(A.chambre), 'chambre absente de la barre d’alerte');
       await attendre(() => inf.evaluate(() => window.medmonSons.some((s) => s.motif === 'critique')), 'alarme sonore', 3000);
       const base = await attendre(() => sql(`SELECT gravite || ' ' || niveau FROM alerte WHERE patient_id='${A.patient}' AND fin IS NULL`), 'alerte en base');
       verifier(base === 'CRITIQUE BASSE', `base : ${base}`);
@@ -338,7 +338,7 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
     await etape('8. Personne ne répond : rappel, puis appel du médecin', async () => {
       med = await ecran(POSTE);
       await connecter(med, 'medecin', mdp['comptes.medecin']);
-      await attendre(async () => (await texte(inf, '#liste-alertes')).includes('sans réponse'), 'rappel dans le bandeau', 30000);
+      await attendre(async () => (await texte(inf, '#urgence')).includes('sans réponse'), 'rappel dans la barre d’alerte', 30000);
       const rappel = Math.round((Date.now() - debutAlerte) / 1000);
       montage.antenne(inf, 'Personne n’acquitte : rappel, l’alarme insiste');
       await pause(5000);
@@ -397,6 +397,47 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
       await attendre(async () => !(await classes(inf, A)).includes('BASSE'), 'carte normale', 40000);
       await attendre(() => alertes(A, 'AND fin IS NULL') === 0, 'alerte fermée en base');
       return 'fermée à l’écran et en base';
+    });
+
+    await etape('11 bis. Le médecin règle un seuil : l’infirmier le voit, la base le garde, l’alerte suit', async () => {
+      const ligne = (p) => p.locator('.seuil[data-type="FREQUENCE_CARDIAQUE"]');
+      const reglages = () => Number(sql('SELECT count(*) FROM reglage_seuil'));
+      const ouvertes = () => alertes(B, "AND type='FREQUENCE_CARDIAQUE' AND fin IS NULL");
+      await cliquer(inf, carte(inf, B));
+      await ligne(inf).waitFor();
+      verifier(await inf.locator('.regler:visible').count() === 0, 'l’infirmier peut régler un seuil');
+      await inf.keyboard.press('Escape');
+      const fc = await med.evaluate((ipp) => fetch('/api/dernieres').then((r) => r.json())
+        .then((l) => l.find((m) => m.patientId === ipp && m.type === 'FREQUENCE_CARDIAQUE').valeur), B.patient);
+      await cliquer(med, carte(med, B));
+      montage.antenne(med, 'Le médecin règle les seuils d’alerte de ce patient');
+      await cliquer(med, ligne(med).locator('.regler'));
+      await med.fill('.reglage [name=min]', '200');
+      await attendre(() => med.locator('.reglage-erreur').isVisible(), 'saisie incohérente signalée', 2000);
+      verifier(await med.locator('.reglage [type=submit]').isDisabled(), 'une saisie incohérente peut être envoyée');
+      // Plage de 10 bpm juste au-dessus de la valeur actuelle : l'alerte doit s'ouvrir sans que le patient change.
+      const min = Math.round(fc) + 15;
+      await med.fill('.reglage [name=min]', String(min));
+      await med.fill('.reglage [name=max]', String(min + 10));
+      verifier((await texte(med, '.reglage-essai')).includes('une alerte'), 'l’essai n’annonce pas l’alerte');
+      await capture(med, 'reglage-seuil');
+      await pause(1500);
+      await cliquer(med, '.reglage [type=submit]');
+      await attendre(async () => (await ligne(med).innerText()).includes('Réglé par medecin'), 'réglage affiché', 5000);
+      verifier(reglages() === 1, `${reglages()} réglage(s) en base`);
+      await attendre(async () => (await carte(inf, B).innerText()).includes(`${min}–${min + 10}`), 'nouveau seuil sur la carte de l’infirmier', 5000);
+      await attendre(() => ouvertes() === 1, 'alerte selon le nouveau seuil', 25000);
+      montage.antenne(inf, 'L’écran de l’infirmier suit tout de suite');
+      await carte(inf, B).scrollIntoViewIfNeeded();
+      await pause(2500);
+      montage.coupe();
+      await cliquer(med, ligne(med).locator('.regler'));
+      await cliquer(med, '.reglage .retablir');
+      await attendre(() => reglages() === 0, 'retour aux seuils de la pathologie', 5000);
+      await attendre(() => ouvertes() === 0, 'alerte fermée', 40000);
+      await med.keyboard.press('Escape');
+      verifier(Number(sql("SELECT count(*) FROM journal_audit WHERE action='REGLAGE_SEUIL' AND utilisateur='medecin'")) === 2, 'réglages absents du journal d’audit');
+      return `FC ${Math.round(fc)}, plage réglée ${min}–${min + 10} : alerte, puis retour`;
     });
 
     await etape('12. Arrêt cardiaque : plusieurs alertes critiques, l’infirmier prend en charge', async () => {
@@ -510,7 +551,8 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
     });
 
     await etape('18. Fausse alerte de l’étape 6 : toujours aucune alerte à la fin du scénario', async () => {
-      verifier(alertes(B) === 0, `${alertes(B)} alerte(s) pour la chambre ${B.chambre}`);
+      const n = alertes(B, "AND type <> 'FREQUENCE_CARDIAQUE'");   // celle du seuil réglé à l'étape 11 bis est voulue
+      verifier(n === 0, `${n} alerte(s) pour la chambre ${B.chambre}`);
       return '3 chutes de saturation, 0 alerte';
     });
 
@@ -522,7 +564,17 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
       await pause(500);
       await capture(inf, 'telephone');
       verifier(depasse <= 0, `la page dépasse de ${depasse} px`);
-      return '390 × 844, sans défilement horizontal';
+      await cliquer(inf, '#compte-ouvrir');
+      verifier(await inf.locator('.session-sortir').isVisible(), 'déconnexion introuvable sur téléphone');
+      await cliquer(inf, '#compte-ouvrir');
+      await cliquer(inf, carte(inf, B));
+      await cliquer(inf, '#aller-seuils');
+      await pause(500);
+      verifier(await inf.locator('.seuil').first().isVisible(), 'seuils introuvables sur téléphone');
+      verifier(await inf.locator('#detail').evaluate((e) => e.scrollWidth - e.clientWidth) <= 0, 'le dossier dépasse en largeur');
+      await capture(inf, 'telephone-seuils');
+      await inf.keyboard.press('Escape');
+      return '390 × 844, sans défilement horizontal, seuils et déconnexion accessibles';
     });
 
     await etape('20. Aucune erreur JavaScript pendant tout le parcours', async () => {

@@ -171,3 +171,17 @@ CREATE TABLE IF NOT EXISTS revocation (
     revoque_le  INTEGER NOT NULL,
     PRIMARY KEY (appareil_id, serie)
 );
+
+-- Seuils d'alerte réglés à la main pour un séjour (ADR 0025) ; sans ligne, ceux de la pathologie s'appliquent.
+-- critique_min / critique_max NULL : pas de limite critique de ce côté.
+CREATE TABLE IF NOT EXISTS reglage_seuil (
+    sejour_id    TEXT     NOT NULL,
+    type         SMALLINT NOT NULL,
+    minimum      REAL NOT NULL,
+    maximum      REAL NOT NULL,
+    critique_min REAL NULL,
+    critique_max REAL NULL,
+    regle_par    TEXT     NOT NULL,
+    regle_le     INTEGER NOT NULL,
+    PRIMARY KEY (sejour_id, type)
+);

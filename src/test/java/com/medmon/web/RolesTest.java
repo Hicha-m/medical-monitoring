@@ -142,6 +142,46 @@ class RolesTest {
     }
 
     @Test
+    void seulLeMedecinRegleLesSeuilsEtChaqueReglageEstTrace() throws Exception {
+        var config = com.medmon.config.Configuration.charger(null);
+        var base = new com.medmon.persistance.memoire.MemoireFabrique();
+        var moteur = new com.medmon.traitement.MoteurAlertes(config.seuils(), config.reglesAlerte());
+        var registre = new com.medmon.admissions.RegistreSejours(base.sejours(), base.reglagesSeuils(), moteur,
+                new com.medmon.traitement.PipelineTraitement(moteur, base.mesures(), base.alertes(), serveur.diffuseur()),
+                null, null, java.time.Clock.systemUTC());
+        serveur.definirRegistre(registre);
+        registre.admettre(new com.medmon.patients.Sejour("S1-1", new com.medmon.patients.Patient("800000001", "Martin", "Anne", "F",
+                java.time.LocalDate.of(1950, 3, 2), "", "A+", 165, 60, "", "", "", "", "", "", "", "", "", "", ""),
+                "USC", "104", "A", "APP-104", "AUTRE", "Autre", "Dr Roux", "Urgences", java.time.Instant.now().minusSeconds(60),
+                null, null, null));
+        String route = "/api/seuils/patient", fc = "patient=800000001&type=FREQUENCE_CARDIAQUE";
+        String valable = fc + "&min=50&max=110,5&critiqueMin=40&critiqueMax=150";
+        for (Role r : new Role[]{Role.INFIRMIER, Role.ADMIN}) {
+            assertEquals(403, poster(route, connecter(r), valable).statusCode(), r.name());
+        }
+        String medecin = connecter(Role.MEDECIN);
+        assertEquals(200, poster(route, medecin, valable).statusCode());
+        var seuil = moteur.seuilsPour("800000001").get(com.medmon.modele.TypeParametre.FREQUENCE_CARDIAQUE);
+        assertEquals(110.5, seuil.max());
+        var trace = traces.audit(1).get(0);
+        assertEquals("REGLAGE_SEUIL", trace.action());
+        assertEquals("medecin", trace.utilisateur());
+        assertEquals("séjour S1-1, Fréquence cardiaque 50 à 110,5 bpm, critique sous 40 et au-dessus de 150", trace.detail());
+
+        for (String refuse : new String[]{fc + "&min=110&max=50", fc + "&min=50&max=110", fc + "&min=abc&max=110",
+                "patient=800000001&type=POULS&min=1&max=2", "patient=X&type=FREQUENCE_CARDIAQUE&min=50&max=110&critiqueMin=40&critiqueMax=150"}) {
+            var r = poster(route, medecin, refuse);
+            assertEquals(400, r.statusCode(), refuse);
+            assertTrue(r.body().contains("erreur"), r.body());
+        }
+        assertEquals(200, poster(route, medecin, fc + "&retablir=1").statusCode());
+        assertEquals(100, moteur.seuilsPour("800000001").get(com.medmon.modele.TypeParametre.FREQUENCE_CARDIAQUE).max());
+        var sansEntete = client.send(requete(route, medecin).POST(HttpRequest.BodyPublishers.ofString(valable)).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(403, sansEntete.statusCode(), "protection CSRF");
+    }
+
+    @Test
     void acquitterArreteLEscalade() throws Exception {
         var acquittees = new java.util.concurrent.CopyOnWriteArrayList<Long>();
         serveur.definirEscalade(() -> "[{\"niveau\":1}]", acquittees::add);
@@ -166,7 +206,7 @@ class RolesTest {
 
     @Test
     void laSessionDitLeRoleEtLesDroits() throws Exception {
-        assertEquals("{\"identifiant\":\"medecin\",\"role\":\"MEDECIN\",\"droits\":[\"CONSULTER\",\"ACQUITTER\",\"EXPORTER\"]}",
+        assertEquals("{\"identifiant\":\"medecin\",\"role\":\"MEDECIN\",\"droits\":[\"CONSULTER\",\"ACQUITTER\",\"REGLER_SEUILS\",\"EXPORTER\"]}",
                 get("/api/session", connecter(Role.MEDECIN)).body());
         assertFalse(Role.INFIRMIER.peut(Droit.EXPORTER));
         assertEquals(401, get("/api/session", null).statusCode());

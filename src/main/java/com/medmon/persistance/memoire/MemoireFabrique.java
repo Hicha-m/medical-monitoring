@@ -118,5 +118,8 @@ public final class MemoireFabrique implements FabriqueRepositories {
     @Override public com.medmon.persistance.SejourRepository sejours() { return sejours; }
     private final MemoireRevocations revocations = new MemoireRevocations();
     @Override public com.medmon.persistance.RevocationRepository revocations() { return revocations; }
+
+    private final MemoireReglagesSeuils reglagesSeuils = new MemoireReglagesSeuils();
+    @Override public com.medmon.persistance.ReglageSeuilRepository reglagesSeuils() { return reglagesSeuils; }
     @Override public void close() { }
 }
