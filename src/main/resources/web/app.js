@@ -909,6 +909,9 @@
     $('kpi-critiques').textContent = critiques;
     $('kpi-avertissements').textContent = avertissements;
     $('kpi-signaux').textContent = signaux;
+    for (const [nom, n] of [['alerte', actives.length], ['critique', critiques], ['avertissement', avertissements]]) {
+      $(`kpi-${nom}s-nom`).textContent = n > 1 ? `${nom}s` : nom;
+    }
     $('compte-tous').textContent = total;
     $('rep-normal').style.flexGrow = Math.max(0, total - enAlerte);
     $('kpi-appareils').textContent = enLigne;
