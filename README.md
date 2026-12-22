@@ -84,12 +84,17 @@ node e2e/parcours.js target/parcours   # rapport.md, captures et parcours.mp4 ; 
 
 ## Interface
 
-- **Vue d'ensemble** : indicateurs du service, bandeau des alertes en cours (les 8 plus urgentes), une carte par chambre
-  (courbe de la dernière minute, valeur en grand, plage normale), filtres « En alerte » et « Silencieuses ».
+- **Patients** : l'alerte la plus urgente en barre avec « Acquitter », les autres en dessous, les indicateurs du service, une
+  carte par chambre (courbe de la dernière minute, valeur en grand, seuils), filtres « En alerte » et « Sans signal ».
+  Couleur du cadre = gravité : rouge critique, jaune avertissement, bleu signal perdu ([ADR 0026](docs/adr/0026-interface-lisible.md)).
 - **Détail patient** (clic sur une carte, une alerte ou une ligne du journal) : tendance sur 10 min à 7 jours
   avec plage normale et périodes en alerte, statistiques, alertes des 24 h, bouton « Acquitter ».
-- **Journal des alertes** : toutes les alertes des dernières 24 h.
-
+- **Seuils d'alerte** (dans le détail) : visibles par tous, réglables par le médecin pour ce patient, avec retour aux seuils
+  de la pathologie ([ADR 0025](docs/adr/0025-seuils-reglables.md)).
+- **Seuils** (menu) : seuils de tout le service, réglables par le médecin. L'écran dit combien de patients changent avant
+  d'enregistrer ; les seuils d'une maladie ou d'un patient restent prioritaires ([ADR 0027](docs/adr/0027-seuils-du-service.md)).
+- **Alertes** : toutes les alertes des dernières 24 h, filtres « En cours » et « Critiques », « Revoir ».
+- **Sortis** : patients sortis et bilan de leur séjour, avec recherche.
 - **Alarme sonore et escalade** : une alerte non acquittée sonne, est rappelée, puis appelle le médecin
   ([ADR 0023](docs/adr/0023-alarme-sonore-escalade.md)). L'acquittement est enregistré en base et partagé par tous les écrans.
 - **Exports** (médecin) : HL7 FHIR R4 et HL7 v2 ([docs/interoperabilite.md](docs/interoperabilite.md)).

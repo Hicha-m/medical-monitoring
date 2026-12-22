@@ -2,24 +2,24 @@
    avec une couleur d'accent violette pour qu'on ne confonde jamais la régie avec l'écran des soignants. */
 :root {
   color-scheme: dark;
-  --fond: #0a0b0f;
-  --panneau: #11131a;
-  --panneau-2: #161923;
-  --filet: #20242f;
-  --filet-fort: #2d3342;
-  --texte: #e7e9f0;
-  --texte-2: #9ba1b3;
-  --texte-3: #666d80;
+  --fond: #05080b;
+  --panneau: #0d1318;
+  --panneau-2: #18222a;
+  --filet: #26323c;
+  --filet-fort: #3a4956;
+  --texte: #e8eef2;
+  --texte-2: #b6c1ca;
+  --texte-3: #8d9aa5;
   --accent: #a78bfa;
   --accent-fond: rgba(167, 139, 250, 0.12);
-  --vital: #3ee089;
-  --haute: #ff5d5d;
+  --vital: #3ddc84;
+  --haute: #ff6b70;
   --haute-fond: rgba(255, 93, 93, 0.12);
-  --basse: #f6b73c;
+  --basse: #ffc21a;
   --basse-fond: rgba(246, 183, 60, 0.12);
-  --info: #6fb6ff;
-  --rayon: 12px;
-  --rayon-petit: 8px;
+  --info: #6aa9ff;
+  --rayon: 4px;
+  --rayon-petit: 4px;
   --police: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --chiffres: "SF Mono", ui-monospace, "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
 }
@@ -36,11 +36,10 @@ code { font-family: var(--chiffres); font-size: 12px; background: var(--panneau-
 .barre {
   position: sticky; top: 0; z-index: 10;
   display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
-  padding: 12px 20px; background: rgba(10, 11, 15, 0.92); backdrop-filter: blur(8px);
+  padding: 12px 20px; background: var(--panneau-2);
   border-bottom: 1px solid var(--filet);
 }
 .marque { display: flex; align-items: center; gap: 12px; }
-.logo { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; background: var(--accent-fond); color: var(--accent); font-size: 18px; }
 h1 { font-size: 16px; font-weight: 650; }
 .sous-titre { color: var(--texte-3); font-size: 12px; }
 .etat-global { display: flex; gap: 14px; color: var(--texte-2); font-size: 13px; }
@@ -55,7 +54,7 @@ h1 { font-size: 16px; font-weight: 650; }
   border: 1px solid var(--filet-fort); background: var(--panneau-2); color: var(--texte); cursor: pointer;
   font-size: 13px; white-space: nowrap; transition: background .12s, border-color .12s;
 }
-.bouton:hover { background: #1d2130; border-color: #3a4256; }
+.bouton:hover { background: #22303a; border-color: var(--texte-3); }
 .bouton.principal { background: var(--accent); border-color: var(--accent); color: #160a33; font-weight: 600; }
 .bouton.principal:hover { background: #b9a2ff; }
 .bouton.danger { border-color: rgba(255, 93, 93, 0.45); color: #ffb1b1; }
@@ -78,7 +77,13 @@ h1 { font-size: 16px; font-weight: 650; }
   .grille { grid-template-columns: minmax(280px, 340px) 1fr; }
   .suivi { grid-column: 1 / -1; position: static; }
 }
-@media (max-width: 820px) { .grille { grid-template-columns: 1fr; } }
+@media (max-width: 820px) {
+  .grille { grid-template-columns: minmax(0, 1fr); }
+  .barre { position: static; gap: 10px; padding: 10px 12px; }
+  .actions-globales { margin-left: 0; flex-wrap: wrap; }
+  /* La liste défile dans son cadre : les commandes du patient choisi restent à portée. */
+  .liste-patients { max-height: 42vh; overflow-y: auto; }
+}
 
 /* ------------------------------------------------------------ cartes patients */
 .liste-patients { display: flex; flex-direction: column; gap: 8px; }
@@ -132,7 +137,7 @@ h1 { font-size: 16px; font-weight: 650; }
 .reglage { display: grid; grid-template-columns: 1fr 74px 96px; gap: 8px; align-items: center; }
 .reglage input[type=range] { width: 100%; accent-color: var(--accent); }
 .reglage input[type=number], select, input:not([type]), input[type=text] {
-  width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--filet-fort); background: var(--fond);
+  width: 100%; padding: 6px 8px; border-radius: 4px; border: 1px solid var(--filet-fort); background: var(--fond);
 }
 .param .boutons { display: flex; gap: 6px; }
 .etat-param { grid-column: 2 / -1; font-size: 11.5px; color: var(--texte-3); margin-top: -4px; }
@@ -223,23 +228,23 @@ textarea#script {
 
 /* ------------------------------------------------------------ connexion */
 body.connexion { display: grid; place-items: center; min-height: 100vh; }
-.boite { width: min(380px, 92vw); padding: 32px; background: var(--panneau); border: 1px solid var(--filet); border-radius: 14px; }
+.boite { width: min(380px, 92vw); padding: 32px; background: var(--panneau); border: 1px solid var(--filet); border-radius: 4px; }
 .boite h1 { font-size: 20px; margin-bottom: 4px; }
 .boite .sous-titre { margin-bottom: 24px; }
 .boite label { display: block; margin: 14px 0 6px; font-size: 13px; color: var(--texte-2); }
-.boite input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--filet-fort); background: var(--fond); }
-.boite button { width: 100%; margin-top: 24px; padding: 11px; border: 0; border-radius: 8px; background: var(--accent); color: #160a33; font-weight: 600; cursor: pointer; }
-.boite .erreur { padding: 10px 12px; border-radius: 8px; background: var(--haute-fond); color: var(--haute); font-size: 14px; }
+.boite input { width: 100%; padding: 10px 12px; border-radius: 4px; border: 1px solid var(--filet-fort); background: var(--fond); }
+.boite button { width: 100%; margin-top: 24px; padding: 11px; border: 0; border-radius: 4px; background: var(--accent); color: #160a33; font-weight: 600; cursor: pointer; }
+.boite .erreur { padding: 10px 12px; border-radius: 4px; background: var(--haute-fond); color: var(--haute); font-size: 14px; }
 
 /* Hôpital simulé : identité du lit, lit libre, sortie / admission */
 .carte-patient .motif { font-size: 11.5px; color: var(--texte-3); margin-top: 2px; }
 .carte-patient.veille { opacity: .6; }
 .carte-patient.veille .mini-valeurs { display: none; }
-.mini-bouton { margin-top: 8px; font: inherit; font-size: 11.5px; padding: 3px 8px; border-radius: 6px; cursor: pointer;
+.mini-bouton { margin-top: 8px; font: inherit; font-size: 11.5px; padding: 3px 8px; border-radius: 4px; cursor: pointer;
   background: var(--panneau-2); color: var(--texte-2); border: 1px solid var(--filet-fort); }
 .mini-bouton:hover { border-color: var(--accent); color: var(--texte); }
 .motif-sortie { display: flex; gap: 8px; align-items: center; }
-.motif-sortie select { font: inherit; background: var(--panneau-2); color: var(--texte); border: 1px solid var(--filet-fort); border-radius: 6px; padding: 2px 4px; }
+.motif-sortie select { font: inherit; background: var(--panneau-2); color: var(--texte); border: 1px solid var(--filet-fort); border-radius: 4px; padding: 2px 4px; }
 
 /* ------------------------------------------------------------ seuils du patient, ambiance de l'unité */
 .param .libelle .plage-adaptee { display: block; color: var(--accent); }

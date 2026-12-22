@@ -6,6 +6,8 @@ public enum Droit {
     CONSULTER,
     /** Prendre une alerte en compte. */
     ACQUITTER,
+    /** Changer les seuils d'alerte d'un patient (ADR 0025). */
+    REGLER_SEUILS,
     /** Sortir un dossier du poste (export vers un autre logiciel). */
     EXPORTER,
     /** Gérer les comptes et les appareils, lire le journal d'audit. */

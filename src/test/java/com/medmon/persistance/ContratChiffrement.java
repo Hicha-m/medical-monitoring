@@ -1,6 +1,9 @@
 package com.medmon.persistance;
 
+import com.medmon.modele.ReglageSeuil;
 import com.medmon.modele.Revocation;
+import com.medmon.modele.Seuil;
+import com.medmon.modele.TypeParametre;
 import com.medmon.patients.GenerateurPatients;
 import com.medmon.patients.Pathologie;
 import com.medmon.patients.Patient;
@@ -17,7 +20,7 @@ import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Chiffrement des identités (ADR 0021) et révocations (ADR 0020), vérifiés à l'identique sur SQLite et PostgreSQL. */
+/** Chiffrement des identités (ADR 0021) révocations (ADR 0020) et seuils réglés (ADR 0025), vérifiés à l'identique sur SQLite et PostgreSQL. */
 public final class ContratChiffrement {
     private ContratChiffrement() {}
 
@@ -73,6 +76,21 @@ public final class ContratChiffrement {
                 assertTrue(depot.retirer("APP-104", "1f"));
                 assertFalse(depot.retirer("APP-104", "1f"));
             }
+
+            // 5) Seuils réglés à la main (ADR 0025), avec ou sans limite critique.
+            try (FabriqueJdbc f = base.get()) {
+                ReglageSeuilRepository depot = f.reglagesSeuils();
+                Instant le = Instant.parse("2027-01-07T08:00:00Z");
+                ReglageSeuil fc = new ReglageSeuil("S-CHIFFRE", new Seuil(TypeParametre.FREQUENCE_CARDIAQUE, 50, 110, 40, 150), "medecin", le);
+                ReglageSeuil t = new ReglageSeuil("S-CHIFFRE", new Seuil(TypeParametre.TEMPERATURE, 36, 38.8), "medecin", le);
+                depot.enregistrer(new ReglageSeuil("S-CHIFFRE", new Seuil(TypeParametre.FREQUENCE_CARDIAQUE, 55, 105, 45, 145), "autre", le));
+                depot.enregistrer(fc);
+                depot.enregistrer(t);
+                assertEquals(java.util.List.of(fc, t), depot.duSejour("S-CHIFFRE"), "le dernier réglage remplace le précédent");
+                assertEquals(java.util.List.of(), depot.duSejour("AUTRE"));
+                assertTrue(depot.retirer("S-CHIFFRE", TypeParametre.TEMPERATURE));
+                assertFalse(depot.retirer("S-CHIFFRE", TypeParametre.TEMPERATURE));
+            }
         } finally {
             vider(directe);
         }
@@ -89,7 +107,7 @@ public final class ContratChiffrement {
 
     private static void vider(Connexion directe) throws Exception {
         try (Connection c = directe.ouvrir(); Statement st = c.createStatement()) {
-            for (String t : new String[]{"sejour", "patient", "revocation"}) {
+            for (String t : new String[]{"sejour", "patient", "revocation", "reglage_seuil"}) {
                 try {
                     st.execute("DELETE FROM " + t);
                 } catch (java.sql.SQLException e) {

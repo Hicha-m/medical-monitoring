@@ -125,6 +125,26 @@ public final class Json {
         return sb.append('}').toString();
     }
 
+    /** Qui a réglé quel paramètre : {"FREQUENCE_CARDIAQUE":{"par":"medecin","le":...}}. */
+    private static String reglages(java.util.Collection<com.medmon.modele.ReglageSeuil> reglages) {
+        return reglages.stream().map(r -> texte(r.type().name()) + ":{\"par\":" + texte(r.par()) + ",\"le\":" + instant(r.le()) + "}")
+                .collect(java.util.stream.Collectors.joining(",", "{", "}"));
+    }
+
+    /** Seuils du service (ADR 0027) : en vigueur, valeurs de la configuration, et qui a réglé quoi. */
+    public static String seuilsService(java.util.Map<com.medmon.modele.TypeParametre, com.medmon.modele.Seuil> enVigueur,
+                                       java.util.Map<com.medmon.modele.TypeParametre, com.medmon.modele.Seuil> origine,
+                                       java.util.Collection<com.medmon.modele.ReglageSeuil> reglages) {
+        return "{\"seuils\":" + seuils(enVigueur) + ",\"origine\":" + seuils(origine) + ",\"reglages\":" + reglages(reglages) + "}";
+    }
+
+    /** Ce que changerait un seuil du service, en nombre de patients. */
+    public static String effetService(com.medmon.admissions.RegistreSejours.EffetService e) {
+        return "{\"patients\":" + e.patients() + ",\"touches\":" + e.touches() + ",\"parMaladie\":" + e.parMaladie()
+                + ",\"parReglage\":" + e.parReglage() + ",\"horsPlageAvant\":" + e.horsPlageAvant()
+                + ",\"horsPlageApres\":" + e.horsPlageApres() + "}";
+    }
+
     public static String acquittement(com.medmon.modele.Acquittement a) {
         return "{\"alerteId\":" + a.alerteId() + ",\"par\":" + texte(a.par()) + ",\"a\":" + instant(a.a()) + "}";
     }
@@ -147,6 +167,17 @@ public final class Json {
     public static String sejour(com.medmon.patients.Sejour s,
                                 java.util.Map<com.medmon.modele.TypeParametre, com.medmon.modele.Seuil> seuils,
                                 Instant maintenant) {
+        return sejour(s, seuils, java.util.Map.of(), List.of(), maintenant);
+    }
+
+    /**
+     * Séjour en cours, avec en plus les seuils réglés à la main : par qui, quand, et les seuils de la pathologie
+     * auxquels on peut revenir (ADR 0025).
+     */
+    public static String sejour(com.medmon.patients.Sejour s,
+                                java.util.Map<com.medmon.modele.TypeParametre, com.medmon.modele.Seuil> seuils,
+                                java.util.Map<com.medmon.modele.TypeParametre, com.medmon.modele.Seuil> origine,
+                                java.util.Collection<com.medmon.modele.ReglageSeuil> reglages, Instant maintenant) {
         var p = s.patient();
         var patho = s.pathologieConnue();
         java.time.LocalDate aujourdhui = maintenant.atZone(java.time.ZoneId.systemDefault()).toLocalDate();
@@ -187,6 +218,8 @@ public final class Json {
                 + ",\"motifSortieLibelle\":" + texte(s.motifSortie() == null ? null : s.motifSortie().libelle())
                 + ",\"seuilsAdaptes\":" + !patho.ajustements().isEmpty()
                 + ",\"seuils\":" + seuils(seuils)
+                + ",\"seuilsPathologie\":" + seuils(origine)
+                + ",\"reglages\":" + reglages(reglages)
                 + "}";
     }
 
