@@ -355,8 +355,13 @@ main { padding: 12px 16px 32px; outline: none; }
 .seuil-regles .regle-alerte { color: var(--avertissement); }
 .seuil-origine { grid-column: 2 / -1; grid-row: 2; color: var(--info); font-size: 12px; line-height: 16px; }
 .seuil-origine:empty { display: none; }
-.seuil .regler { min-height: var(--touche); min-width: 68px; justify-content: center; }
+.seuil .regler { grid-area: 1 / 3; min-height: var(--touche); min-width: 68px; justify-content: center; }
 .seuil.ouvert .regler { visibility: hidden; }
+.vue-seuils { max-width: 720px; }
+.vue-seuils h2 { font-size: 18px; }
+.vue-seuils h3 { margin-top: 20px; font-size: 15px; }
+.seuil .exceptions { grid-column: 2 / -1; color: var(--texte-3); font-size: 12px; line-height: 16px; }
+.seuil .exceptions:empty { display: none; }
 .reglage { padding: 4px 12px 14px; display: grid; gap: 12px; }
 .echelle { position: relative; display: flex; height: 14px; margin-top: 8px; }
 .echelle span { flex: 1 1 0; min-width: 0; background: var(--g); }
@@ -405,7 +410,7 @@ main { padding: 12px 16px 32px; outline: none; }
     position: fixed; inset: auto 0 0; z-index: 12; height: auto; flex-direction: row; gap: 8px;
     padding: 4px 8px calc(4px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--filet); background: var(--panneau-2);
   }
-  .menu { flex: 3; grid-auto-flow: column; grid-auto-columns: 1fr; }
+  .menu { flex: 4; grid-auto-flow: column; grid-auto-columns: 1fr; }
   .menu a, .compte-ouvrir { min-height: 54px; gap: 2px; }
   .menu a[aria-current="page"] { background: var(--fond); }
   .compte-ouvrir { display: grid; flex: 1; }

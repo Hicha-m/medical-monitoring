@@ -48,6 +48,8 @@ import java.util.regex.Pattern;
  *       (min, max, moyenne), disponibles après la purge des mesures brutes (ADR 0014) ; {@code pas=15} les
  *       regroupe par 15 minutes</li>
  *   <li>{@code POST /api/seuils/patient} : règle les seuils d'un patient, ou revient à ceux de sa pathologie (ADR 0025)</li>
+ *   <li>{@code GET /api/seuils/service} : seuils de tout le service ; {@code /effet} : patients qu'un changement
+ *       toucherait ; {@code POST .../regler} : les règle (ADR 0027)</li>
  *   <li>{@code GET /api/escalades} : alertes restées sans réponse (ADR 0023)</li>
  *   <li>{@code GET /fhir/...} et {@code GET /hl7/oru?patient=...} : export aux formats standard (ADR 0024)</li>
  * </ul>
@@ -142,6 +144,9 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/alertes/recentes", protege(this::alertesRecentes));
         serveur.createContext("/api/seuils", protege(this::seuilsCourants));
         serveur.createContext("/api/seuils/patient", protege(Droit.REGLER_SEUILS, this::reglerSeuil));
+        serveur.createContext("/api/seuils/service", protege(this::seuilsService));
+        serveur.createContext("/api/seuils/service/effet", protege(Droit.REGLER_SEUILS, this::effetSeuilService));
+        serveur.createContext("/api/seuils/service/regler", protege(Droit.REGLER_SEUILS, this::reglerSeuilService));
         serveur.createContext("/api/alertes/acquitter", protege(Droit.ACQUITTER, this::acquitter));
         serveur.createContext("/api/acquittements", protege(this::acquittements));
         serveur.createContext("/api/audit", protege(Droit.ADMINISTRER, this::journalAudit));
@@ -650,8 +655,7 @@ public final class ServeurWeb implements AutoCloseable {
                 r.retablirSeuil(patient, type);
                 reglage = type.libelle() + " : retour aux seuils de la pathologie";
             } else {
-                var seuil = new com.medmon.modele.Seuil(type, limite(p, "min"), limite(p, "max"),
-                        limite(p, "critiqueMin"), limite(p, "critiqueMax"));
+                var seuil = seuilSaisi(p);
                 r.reglerSeuil(patient, seuil, qui);
                 reglage = com.medmon.modele.ReglageSeuil.resume(seuil);
             }
@@ -664,6 +668,59 @@ public final class ServeurWeb implements AutoCloseable {
             LOG.log(Level.SEVERE, "réglage de seuil non enregistré", e);
             repondreJson(ex, 503, Json.erreur("réglage non enregistré : base de données indisponible, réessayer"));
         }
+    }
+
+    /** GET /api/seuils/service : seuils en vigueur, valeurs de la configuration et auteurs des réglages. */
+    private void seuilsService(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        var r = registre;
+        if (r == null) repondreJson(ex, 503, Json.erreur("réglage des seuils indisponible"));
+        else repondreJson(ex, 200, r.jsonSeuilsService());
+    }
+
+    /** GET /api/seuils/service/effet : combien de patients changeraient de seuil, sans rien enregistrer. */
+    private void effetSeuilService(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        var r = registre;
+        if (r == null) {
+            repondreJson(ex, 503, Json.erreur("réglage des seuils indisponible"));
+            return;
+        }
+        try {
+            repondreJson(ex, 200, Json.effetService(r.effetSeuilService(seuilSaisi(parametres(ex.getRequestURI().getRawQuery())))));
+        } catch (IllegalArgumentException e) {
+            repondreJson(ex, 400, Json.erreur(e.getMessage()));
+        }
+    }
+
+    /**
+     * POST /api/seuils/service/regler : mêmes champs que pour un patient, sans {@code patient}. Remettre la valeur de
+     * la configuration efface le réglage. Tous les écrans sont prévenus par l'événement « seuils ».
+     */
+    private void reglerSeuilService(HttpExchange ex) throws IOException {
+        if (!actionAutorisee(ex)) return;
+        var r = registre;
+        if (r == null) {
+            repondreJson(ex, 503, Json.erreur("réglage des seuils indisponible"));
+            return;
+        }
+        String qui = utilisateur(ex);
+        try {
+            var seuil = seuilSaisi(formulaire(ex));
+            r.reglerSeuilService(seuil, qui);
+            noterAudit(ex, qui, "REGLAGE_SEUIL", "tout le service, " + com.medmon.modele.ReglageSeuil.resume(seuil));
+            repondreJson(ex, 200, "{\"ok\":true}");
+        } catch (IllegalArgumentException e) {
+            repondreJson(ex, 400, Json.erreur(e.getMessage()));
+        } catch (com.medmon.persistance.PersistanceException e) {
+            LOG.log(Level.SEVERE, "réglage de seuil du service non enregistré", e);
+            repondreJson(ex, 503, Json.erreur("réglage non enregistré : base de données indisponible, réessayer"));
+        }
+    }
+
+    private static com.medmon.modele.Seuil seuilSaisi(Map<String, String> p) {
+        return new com.medmon.modele.Seuil(typeParametre(p.get("type")), limite(p, "min"), limite(p, "max"),
+                limite(p, "critiqueMin"), limite(p, "critiqueMax"));
     }
 
     private static TypeParametre typeParametre(String nom) {

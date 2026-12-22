@@ -88,6 +88,12 @@
             Sortis
           </a>
         </li>
+        <li>
+          <a href="#seuils-service" data-vue="seuils-service">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h7M14 5.5h3M3 10h2M9 10h8M3 14.5h8M15 14.5h2"/><circle cx="12" cy="5.5" r="2"/><circle cx="7" cy="10" r="2"/><circle cx="13" cy="14.5" r="2"/></svg>
+            Seuils
+          </a>
+        </li>
       </ul>
       <button type="button" id="compte-ouvrir" class="compte-ouvrir" aria-controls="session" aria-expanded="false" hidden>
         <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="7" r="3.5"/><path d="M3.5 17a6.5 6.5 0 0 1 13 0"/></svg>
@@ -209,6 +215,15 @@
             <ul id="bilan-alertes" class="detail-liste"></ul>
           </div>
         </section>
+
+        <!-- ---------------------------- Seuils de tout le service (ADR 0027) -->
+        <section id="vue-seuils-service" class="vue vue-seuils" hidden>
+          <h2>Seuils d'alerte de tout le service</h2>
+          <p id="seuils-service-note" class="panneau-note"></p>
+          <ul id="seuils-service-liste" class="seuils-liste"></ul>
+          <h3>Quel seuil s'applique à un patient ?</h3>
+          <p class="panneau-note">Le plus précis : celui réglé pour lui dans son dossier, sinon celui de sa maladie, sinon celui du service.</p>
+        </section>
       </main>
     </div>
   </div>
@@ -307,6 +322,7 @@
         <p class="seuil-nom"><span class="libelle"></span> <span class="unite"></span></p>
         <p class="seuil-regles"><span class="regle-alerte"></span><span class="regle-critique"></span></p>
         <p class="seuil-origine"></p>
+        <p class="exceptions"></p>
         <button type="button" class="bouton-lien regler">Régler</button>
       </div>
     </li>

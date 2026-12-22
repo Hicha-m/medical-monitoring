@@ -32,5 +32,6 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0024](0024-interoperabilite-fhir-hl7.md) | Lecture en HL7 FHIR R4 et message HL7 v2 | Acceptée |
 | [0025](0025-seuils-reglables.md) | Seuils d'alerte réglables patient par patient, par le médecin | Acceptée |
 | [0026](0026-interface-lisible.md) | Interface : gravité par le cadre, paramètre par la couleur, téléphone | Acceptée |
+| [0027](0027-seuils-du-service.md) | Seuils d'alerte de tout le service, réglables à l'écran | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).

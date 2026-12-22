@@ -54,6 +54,7 @@ pour le serveur. CPU : part des 4 cœurs utilisée par le programme du poste de 
 | D-35 | Alertes spontanées pendant la démonstration | défaut (0,005) / **réglage « Rares » (0,0002)** / aucune | 169 patients : 54 alertes/min par défaut (81 en 90 s), 1,5/min en « Rares » (4 en 165 s) ; pour 12 lits, environ une toutes les 15 s contre une toutes les 10 min | **Défaut inchangé** ; « Rares » dans `demo.properties` et dans la régie | Mesuré |
 | D-36 | Régler les seuils d'un patient | configuration seulement / par service / **par séjour, par le médecin** | Réglage gardé après redémarrage et recensement, refusé si la base est en panne, vu sur l'autre écran sans recharger ; saisies incohérentes refusées par la page et par le serveur | **Par séjour**, limite critique non supprimable | Testé, ADR 0025 |
 | D-37 | Couleur d'une alerte | sens de l'écart / **gravité** | Avant : SpO₂ à 78 % (critique) en orange, FC à 105 (avertissement) en rouge | **Gravité** (rouge, jaune, bleu), doublée d'un signe et d'un mot | Choisi avec hicham sur maquette, ADR 0026 |
+| D-38 | Régler les seuils de tout le service | fichier de configuration / **écran « Seuils », par le médecin** | L'écran annonce le nombre de patients touchés avant d'enregistrer ; le parcours vérifie que c'est le nombre réel ; un seul événement envoyé aux écrans | **À l'écran**, sans toucher aux seuils d'une maladie ni d'un patient | Testé, ADR 0027 |
 
 ## 2. Base de données (D-01, D-04, D-05, D-06)
 

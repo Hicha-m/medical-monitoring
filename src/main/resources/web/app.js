@@ -3,7 +3,7 @@
  *
  * Données :
  *   - /events (SSE)            : événements « mesure », « mesures » (lot) et « alerte » en temps réel ;
- *   - /api/seuils              : plages normales par paramètre ;
+ *   - /api/seuils/service      : seuils de tout le service, réglables par un médecin (« /regler », « /effet ») ;
  *   - /api/alertes/recentes    : alertes des dernières 24 h (journal, resynchronisation) ;
  *   - /api/historique          : mesures d'un patient (courbes, vue détail) ;
  *   - /api/sejours             : patients hospitalisés (identité, motif, seuils adaptés à leur pathologie),
@@ -995,7 +995,8 @@
     $('detail').hidden = false;
     $('detail-fermer').focus();
     construireTuiles(c);
-    fermerReglage();
+    if (reglage?.cible === CIBLE_PATIENT) reglage = null;
+    majSeuils();
     majDetailAlertes();
     chargerSeriesDetail();
   }
@@ -1003,7 +1004,7 @@
   function fermerDetail() {
     if (!detail.chambre) return;
     detail.chambre = null;
-    reglage = null;
+    if (reglage?.cible === CIBLE_PATIENT) reglage = null;
     $('voile').hidden = true;
     $('detail').hidden = true;
     if (detail.retourFocus && document.contains(detail.retourFocus)) detail.retourFocus.focus();
@@ -1051,7 +1052,7 @@
     for (const t of $('detail-valeurs').children) {
       const p = c.parametres.get(t.dataset.type);
       const a = activeDe(c.patientId, t.dataset.type);
-      if (reglage?.type === t.dataset.type) majEssai();
+      if (reglage?.cible === CIBLE_PATIENT && reglage.type === t.dataset.type) majEssai();
       t.querySelector('.valeur').textContent = p?.points.length ? valeurAffichee(p.points.at(-1).v, p.type) : '—';
       marquerAlerte(t, a);
     }
@@ -1206,12 +1207,43 @@
     return r;
   }
 
-  // ------------------------------------------------------------------ seuils d'alerte du patient (ADR 0025)
-  /** Réglage ouvert : { type, el (formulaire), origine } ; un seul à la fois. */
+  // ------------------------------------------------------------------ seuils d'alerte : patient (ADR 0025), service (ADR 0027)
+  /** Réglage ouvert : { cible, type, el (formulaire), origine } ; un seul à la fois. */
   let reglage = null;
+  /** Seuils du service : { seuils, origine (configuration), reglages }. */
+  let service = null;
   const CHAMPS_SEUIL = ['critiqueMin', 'min', 'max', 'critiqueMax'];
   /** Sans liste de droits (connexion désactivée), c'est le serveur qui tranche. */
   const peut = (droit) => !Array.isArray(session.droits) || session.droits.includes(droit);
+
+  /**
+   * Les deux listes de seuils se règlent avec le même formulaire. {@code etat()} donne les seuils affichés, ceux
+   * auxquels on peut revenir et les réglages déjà faits ; null si rien n'est réglable.
+   */
+  const CIBLE_PATIENT = {
+    liste: 'seuils-liste',
+    etat() {
+      const c = chambres.get(detail.chambre), s = sejours.get(c?.patientId);
+      return s && { seuils: s.seuils, origine: s.seuilsPathologie, reglages: s.reglages, patientId: c.patientId };
+    },
+    retour: (o, type) => `Revenir aux seuils de la pathologie (${limite(o.min, type)}–${limite(o.max, type)})`,
+    retablir: () => envoyerReglage({ retablir: 1 }),
+    essayer: essayerPatient,
+    envoyer: (en, champs) => poster('/api/seuils/patient', { patient: en.patientId, type: en.type, ...champs }),
+    recharger: () => chargerSejours(),   // l'événement « sejour » arrive aussi ; ceci évite d'attendre s'il se perd
+    afficher: () => majSeuils(),
+  };
+  const CIBLE_SERVICE = {
+    liste: 'seuils-service-liste',
+    etat: () => service,
+    retour: (o, type) => `Remettre les valeurs d'origine (${limite(o.min, type)}–${limite(o.max, type)})`,
+    /** Remplit la saisie sans l'envoyer : on voit d'abord combien de patients sont touchés. */
+    retablir: () => { remplirReglage(reglage.origine); majEssai(); },
+    essayer: essayerService,
+    envoyer: (en, champs) => poster('/api/seuils/service/regler', { type: en.type, ...champs }),
+    recharger: () => chargerService(),
+    afficher: () => majSeuilsService(),
+  };
 
   /** « 50,5 » ou « 50.5 » → 50.5 ; vide → null ; illisible → NaN. */
   function lireNombre(texte) {
@@ -1227,17 +1259,39 @@
 
   function majSeuils() {
     const c = chambres.get(detail.chambre);
-    if (!c || reglage) return;   // un réglage en cours de saisie n'est pas effacé par une mise à jour
+    if (!c || reglage?.cible === CIBLE_PATIENT) return;   // un réglage en cours de saisie n'est pas effacé par une mise à jour
     const s = sejours.get(c.patientId);
     const reglable = Boolean(s) && peut('REGLER_SEUILS');
-    $('seuils-note').textContent = !s ? 'Patient non identifié : seuils par défaut, réglables après son admission.'
+    $('seuils-note').textContent = !s ? 'Patient non identifié : seuils du service, réglables après son admission.'
         : reglable ? 'Propres à ce patient. Un changement vaut tout de suite, sur tous les écrans.'
         : 'Propres à ce patient. Seul un médecin peut les changer.';
-    const connus = s?.seuils || seuils;
+    remplirListe(CIBLE_PATIENT, s?.seuils || seuils, s?.reglages, reglable);
+  }
+
+  function majSeuilsService() {
+    if (reglage?.cible === CIBLE_SERVICE) return;
+    const reglable = Boolean(service) && peut('REGLER_SEUILS');
+    $('seuils-service-note').textContent = !service ? 'Seuils indisponibles : le poste ne répond pas.'
+        : reglable ? 'Un changement vaut tout de suite, sur tous les écrans.' : 'Seul un médecin peut les changer.';
+    remplirListe(CIBLE_SERVICE, service?.seuils || {}, service?.reglages, reglable);
+    majExceptions();
+  }
+
+  /** Combien de patients ont d'autres seuils que ceux du service, paramètre par paramètre. */
+  function majExceptions() {
+    if (vue !== 'seuils-service' || !service) return;
+    for (const li of $('seuils-service-liste').children) {
+      const type = li.dataset.type, base = service.seuils[type];
+      const autres = [...sejours.values()].filter((s) => s.seuils?.[type] && CHAMPS_SEUIL.some((n) => s.seuils[type][n] !== base[n])).length;
+      ecrire(li.querySelector('.exceptions'), autres ? `${patients(autres)} sur ${sejours.size} ${autres > 1 ? 'ont' : 'a'} d'autres seuils` : '');
+    }
+  }
+
+  function remplirListe(cible, connus, reglages, reglable) {
     const types = Object.keys(connus).sort((a, b) => infoType(a).ordre - infoType(b).ordre);
-    $('seuils-liste').replaceChildren(...types.map((type) => {
+    $(cible.liste).replaceChildren(...types.map((type) => {
       const li = $('modele-seuil').content.firstElementChild.cloneNode(true);
-      const v = connus[type], r = s?.reglages?.[type];
+      const v = connus[type], r = reglages?.[type];
       li.dataset.type = type;
       li.style.setProperty('--couleur-param', couleurType(type));
       li.querySelector('.libelle').textContent = abreviation(type, v.libelle);
@@ -1250,37 +1304,43 @@
       const b = li.querySelector('.regler');
       b.hidden = !reglable;
       b.setAttribute('aria-label', `Régler les seuils : ${v.libelle}`);
-      b.addEventListener('click', () => ouvrirReglage(type));
+      b.addEventListener('click', () => ouvrirReglage(cible, type));
       return li;
     }));
   }
 
   function fermerReglage() {
+    const cible = reglage?.cible;
     reglage = null;
-    majSeuils();
+    cible?.afficher();
   }
 
-  function ouvrirReglage(type) {
-    fermerReglage();
-    const c = chambres.get(detail.chambre);
-    const s = sejours.get(c?.patientId);
-    if (!s) return;
-    const li = $('seuils-liste').querySelector(`[data-type="${type}"]`);
-    const f = $('modele-reglage').content.firstElementChild.cloneNode(true);
-    reglage = { type, el: f, patientId: c.patientId, origine: s.seuilsPathologie?.[type] || s.seuils[type], libelle: s.seuils[type].libelle };
+  function remplirReglage(valeurs) {
     for (const nom of CHAMPS_SEUIL) {
-      const v = s.seuils[type][nom];
-      f[nom].value = v == null ? '' : String(v).replace('.', ',');
-      f[nom].addEventListener('input', majEssai);
+      const v = valeurs[nom];
+      reglage.el[nom].value = v == null ? '' : String(v).replace('.', ',');
     }
-    const o = reglage.origine, retablir = f.querySelector('.retablir');
-    retablir.hidden = !s.reglages?.[type];
-    retablir.textContent = `Revenir aux seuils de la pathologie (${limite(o.min, type)}–${limite(o.max, type)})`;
-    retablir.addEventListener('click', () => envoyerReglage({ retablir: 1 }));
-    f.querySelector('.annuler').addEventListener('click', () => { fermerReglage(); focusRegler(type); });
-    f.addEventListener('submit', (e) => {
-      e.preventDefault();
-      if (majEssai()) envoyerReglage(Object.fromEntries(CHAMPS_SEUIL.map((n) => [n, f[n].value])));
+  }
+
+  function ouvrirReglage(cible, type) {
+    fermerReglage();
+    const e = cible.etat();
+    if (!e) return;
+    const li = $(cible.liste).querySelector(`[data-type="${type}"]`);
+    const f = $('modele-reglage').content.firstElementChild.cloneNode(true);
+    reglage = { cible, type, el: f, patientId: e.patientId, origine: e.origine?.[type] || e.seuils[type], libelle: e.seuils[type].libelle };
+    remplirReglage(e.seuils[type]);
+    for (const nom of CHAMPS_SEUIL) f[nom].addEventListener('input', majEssai);
+    const retablir = f.querySelector('.retablir');
+    retablir.hidden = !e.reglages?.[type];
+    retablir.textContent = cible.retour(reglage.origine, type);
+    retablir.addEventListener('click', cible.retablir);
+    f.querySelector('.annuler').addEventListener('click', () => { fermerReglage(); focusRegler(cible, type); });
+    f.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      if (majEssai() && !f.querySelector('[type="submit"]').disabled) {
+        envoyerReglage(Object.fromEntries(CHAMPS_SEUIL.map((n) => [n, f[n].value])));
+      }
     });
     li.classList.add('ouvert');
     li.append(f);
@@ -1289,14 +1349,14 @@
     f.scrollIntoView({ block: 'nearest' });
   }
 
-  const focusRegler = (type) => $('seuils-liste').querySelector(`[data-type="${type}"] .regler`)?.focus();
+  const focusRegler = (cible, type) => $(cible.liste).querySelector(`[data-type="${type}"] .regler`)?.focus();
 
   /**
-   * Contrôle la saisie, dessine l'échelle et dit ce que donnerait la valeur actuelle du patient avec ces seuils.
-   * Mêmes règles que le serveur, qui revérifie. @return vrai si le réglage peut être envoyé.
+   * Contrôle la saisie et dessine l'échelle ; la cible dit ensuite ce que ces seuils donneraient. Mêmes règles que le
+   * serveur, qui revérifie. @return vrai si la saisie est valable.
    */
   function majEssai() {
-    const { type, el: f, origine } = reglage;
+    const { type, el: f, origine, cible } = reglage;
     const [cMin, min, max, cMax] = CHAMPS_SEUIL.map((n) => lireNombre(f[n].value));
     const erreur = [cMin, min, max, cMax].some(Number.isNaN) ? 'Saisir des nombres, avec une décimale au plus.'
         : min == null || max == null ? 'Les deux limites d\'alerte sont obligatoires.'
@@ -1307,25 +1367,70 @@
           ? 'Une limite critique peut être déplacée, pas supprimée.' : null;
     montrerErreurReglage(erreur);
     f.querySelector('[type="submit"]').disabled = Boolean(erreur);
-    const echelle = f.querySelector('.echelle'), essai = f.querySelector('.reglage-essai');
+    const echelle = f.querySelector('.echelle');
     echelle.hidden = Boolean(erreur);
-    essai.hidden = Boolean(erreur);
-    if (erreur) return false;
+    f.querySelector('.reglage-essai').hidden = Boolean(erreur);
+    if (erreur) { clearTimeout(reglage.minuterie); reglage.demande = null; return false; }
 
-    const c = chambres.get(detail.chambre);
-    const valeur = c?.parametres.get(type)?.points.at(-1)?.v;
+    const valeur = cible === CIBLE_PATIENT ? chambres.get(detail.chambre)?.parametres.get(type)?.points.at(-1)?.v : null;
     const marge = Math.max((max - min) * 0.35, 1);
     const lo = Math.min(cMin ?? min, valeur ?? min) - marge, hi = Math.max(cMax ?? max, valeur ?? max) + marge;
     const zones = [(cMin ?? lo) - lo, min - (cMin ?? lo), max - min, (cMax ?? hi) - max, hi - (cMax ?? hi)];
     [...echelle.children].slice(0, 5).forEach((z, i) => z.style.setProperty('flex-grow', zones[i]));
     const repere = echelle.querySelector('.repere');
     repere.hidden = valeur == null;
-    if (valeur == null) { ecrire(essai, 'Pas encore de mesure pour ce paramètre.'); return true; }
-    repere.style.setProperty('left', `${((valeur - lo) / (hi - lo)) * 100}%`);
-    const effet = (cMin != null && valeur < cMin) || (cMax != null && valeur > cMax) ? 'une alerte critique'
+    if (valeur != null) repere.style.setProperty('left', `${((valeur - lo) / (hi - lo)) * 100}%`);
+    cible.essayer({ type, valeur, critiqueMin: cMin, min, max, critiqueMax: cMax });
+    return true;
+  }
+
+  /** Ce que donnerait la valeur actuelle du patient. */
+  function essayerPatient({ type, valeur, critiqueMin, min, max, critiqueMax }) {
+    const essai = reglage.el.querySelector('.reglage-essai');
+    if (valeur == null) { ecrire(essai, 'Pas encore de mesure pour ce paramètre.'); return; }
+    const effet = (critiqueMin != null && valeur < critiqueMin) || (critiqueMax != null && valeur > critiqueMax) ? 'une alerte critique'
         : valeur < min || valeur > max ? 'une alerte' : 'aucune alerte';
     ecrire(essai, `Valeur actuelle ${valeurAffichee(valeur, type)} : ${effet} avec ces seuils.`);
-    return true;
+  }
+
+  const patients = (n) => `${n} patient${n > 1 ? 's' : ''}`;
+
+  /**
+   * Combien de patients changeraient de seuil : calculé par le serveur, qui connaît les seuils de chaque maladie. On
+   * ne peut enregistrer qu'après avoir reçu la réponse pour la saisie affichée.
+   */
+  function essayerService(essaye) {
+    const en = reglage;
+    const essai = en.el.querySelector('.reglage-essai'), envoi = en.el.querySelector('[type="submit"]');
+    const actuel = service.seuils[essaye.type];
+    clearTimeout(en.minuterie);
+    en.demande = null;
+    if (CHAMPS_SEUIL.every((n) => (essaye[n] ?? null) === (actuel[n] ?? null))) {
+      envoi.disabled = true;
+      ecrire(essai, 'Ce sont les seuils actuels du service.');
+      return;
+    }
+    const champs = new URLSearchParams({ type: essaye.type, ...Object.fromEntries(CHAMPS_SEUIL.map((n) => [n, essaye[n] ?? ''])) }).toString();
+    if (en.connu?.champs === champs) { envoi.disabled = false; ecrire(essai, en.connu.texte); return; }
+    envoi.disabled = true;
+    ecrire(essai, 'Calcul des patients touchés…');
+    en.demande = champs;
+    en.minuterie = setTimeout(async () => {
+      const e = await lireJson(`/api/seuils/service/effet?${champs}`);
+      if (reglage !== en || en.demande !== champs) return;   // la saisie a changé entre-temps
+      if (!e) { ecrire(essai, 'Patients touchés inconnus : le poste ne répond pas ou refuse ces valeurs.'); return; }
+      en.connu = { champs, texte: texteEffet(e) };
+      ecrire(essai, en.connu.texte);
+      envoi.disabled = false;
+    }, 300);
+  }
+
+  function texteEffet(e) {
+    const gardent = [e.parMaladie && `${patients(e.parMaladie)} ${e.parMaladie > 1 ? 'gardent le seuil de leur' : 'garde le seuil de sa'} maladie`,
+      e.parReglage && `${patients(e.parReglage)} ${e.parReglage > 1 ? 'gardent leur' : 'garde son'} réglage personnel`].filter(Boolean).join(', ');
+    return `${e.touches ? patients(e.touches) : 'Aucun patient'} sur ${e.patients} ${e.touches > 1 ? 'changent' : 'change'} de seuil.`
+        + (gardent ? ` ${gardent}.` : '')
+        + ` Valeurs hors plage : ${patients(e.horsPlageApres)} avec ces seuils, ${e.horsPlageAvant} aujourd'hui.`;
   }
 
   /** N'écrit que si le texte change : un lecteur d'écran ne relit pas la même phrase à chaque mesure. */
@@ -1343,14 +1448,15 @@
     boutons.forEach((b) => { b.disabled = true; });
     let erreur = 'Réglage non enregistré : le poste ne répond pas.';
     try {
-      const r = await poster('/api/seuils/patient', { patient: en.patientId, type: en.type, ...champs });
+      const r = await en.cible.envoyer(en, champs);
       if (!r) return;
       if (r.ok) {
-        if (reglage !== en) return;   // le dossier a été fermé entre-temps
         annoncer('annonce-info', `Seuils enregistrés : ${en.libelle}`);
+        if (reglage !== en) return;   // fermé entre-temps
         reglage = null;
-        await chargerSejours();   // l'événement « sejour » arrive aussi ; ceci évite d'attendre s'il se perd
-        focusRegler(en.type);
+        await en.cible.recharger();
+        en.cible.afficher();
+        focusRegler(en.cible, en.type);
         return;
       }
       erreur = (await r.json()).erreur || erreur;
@@ -1359,6 +1465,17 @@
     if (reglage !== en) return;
     boutons.forEach((b) => { b.disabled = false; });
     montrerErreurReglage(erreur);
+  }
+
+  async function chargerService() {
+    recevoirService(await lireJson('/api/seuils/service'));
+  }
+
+  /** Seuils du service lus ou changés par un médecin : les patients non identifiés les suivent aussi. */
+  function recevoirService(s) {
+    if (s) { service = s; seuils = s.seuils; }
+    for (const c of chambres.values()) for (const p of c.parametres.values()) majPlage(p);
+    majSeuilsService();
   }
 
   function recevoirAcquittement(q) {
@@ -1394,6 +1511,7 @@
     if (!liste) return;
     sejours.clear();
     for (const s of liste) recevoirSejour(s);
+    majExceptions();
   }
 
   /** Admission (ou mise à jour) : la carte du lit prend l'identité et les seuils du patient. */
@@ -1481,6 +1599,7 @@
     session = s || {};
     $('detail-exports').hidden = !peut('EXPORTER');
     majSeuils();
+    majSeuilsService();
     majAlertesGlobales();
     if (!bloc || !s || !s.identifiant) return;
     $('session-nom').textContent = s.identifiant;
@@ -1668,13 +1787,15 @@
   }
 
   // ------------------------------------------------------------------ navigation
-  const TITRES_VUES = { ensemble: 'Patients', journal: 'Journal des alertes', dossiers: 'Patients sortis' };
+  const TITRES_VUES = { ensemble: 'Patients', journal: 'Journal des alertes', dossiers: 'Patients sortis', 'seuils-service': 'Seuils du service' };
 
   function changerVue(nouvelle) {
     vue = TITRES_VUES[nouvelle] ? nouvelle : 'ensemble';
     $('vue-ensemble').hidden = vue !== 'ensemble';
     $('vue-journal').hidden = vue !== 'journal';
     $('vue-dossiers').hidden = vue !== 'dossiers';
+    $('vue-seuils-service').hidden = vue !== 'seuils-service';
+    if (vue === 'seuils-service') majSeuilsService();
     $('filtres').hidden = vue !== 'ensemble';
     $('filtres-journal').hidden = vue !== 'journal';
     $('recherche-bloc').hidden = vue !== 'dossiers';
@@ -1724,11 +1845,6 @@
     }
   }
 
-  async function chargerSeuils() {
-    seuils = (await lireJson('/api/seuils')) || {};
-    for (const c of chambres.values()) for (const p of c.parametres.values()) majPlage(p);
-  }
-
   /** Photo serveur des alertes (24 h) : resynchronise après chargement ou reconnexion. */
   async function chargerAlertes() {
     recuesPendantChargement = new Set();
@@ -1755,7 +1871,7 @@
   function chargerPhoto() {
     const sejoursCharges = chargerSejours();
     return Promise.all([
-      chargerSeuils(), chargerAlertes(), chargerAcquittements(), chargerEscalades(),
+      chargerService(), chargerAlertes(), chargerAcquittements(), chargerEscalades(),
       sejoursCharges.then(() => Promise.all([chargerDernieres(), chargerRecentes()])),
     ]);
   }
@@ -1796,6 +1912,8 @@
     source.addEventListener('acquittement', (e) => lire(e, recevoirAcquittement));
     source.addEventListener('escalade', (e) => lire(e, recevoirEscalade));
     source.addEventListener('sejour', (e) => lire(e, recevoirSejour));
+    // Seuils du service changés : un seul événement, puis chaque écran relit les seuils de ses patients.
+    source.addEventListener('seuils', (e) => lire(e, (s) => { recevoirService(s); chargerSejours(); }));
     source.addEventListener('sortie', (e) => lire(e, recevoirSortie));
     source.addEventListener('error', () => {
       if (source.readyState === EventSource.CLOSED) {

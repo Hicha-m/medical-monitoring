@@ -1,6 +1,6 @@
 # 0025. Seuils d'alerte réglables patient par patient
 
-- Statut : acceptée
+- Statut : acceptée, complétée par l'[ADR 0027](0027-seuils-du-service.md) (seuils de tout le service)
 - Date : 2026-12-22
 - Exigences : hicham : « je ne vois pas les seuils pour pouvoir régler les alertes selon tel critère » ; ne pas créer
   de fatigue d'alarme (ADR 0006)
