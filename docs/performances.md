@@ -111,7 +111,19 @@ Lecture : si les temps « sur la machine » sont bons et ceux « depuis Internet
 | « Aucune connexion disponible » | 39 en une heure | 0 (poste démarré depuis 91 s seulement) |
 
 Le réseau du second passage était plus variable (1er octet 0,19 à 0,70 s contre 0,30 à 0,42 s).
-À relancer après déploiement de P-13.
+
+### Troisième passage (21/12/2026, P-13 déployé, 10 chargements)
+
+| Mesure (VPS, depuis Internet, 20 patients) | 20/12 | 21/12, avant P-13 | 21/12, après P-13 |
+| --- | --- | --- | --- |
+| Écran complet, médiane (pire essai) | 1,5 s (1,7 s) | 1,2 s (**22,5 s**) | 1,2 s (**1,6 s**) |
+| Fraîcheur du temps réel, médiane / 95ᵉ centile | 48 ms / 7,1 s | 73 ms / 17,7 s | **53 / 60 ms** |
+| Pire réponse sur le VPS lui-même | 17 ms | 21,6 s | **44 ms** |
+| Détail 10 min / 1 h (médiane) | 0,85 / 1,46 s | 0,24 / 0,24 s | 0,21 / 0,20 s |
+| Requêtes | 141 | 31 | 33 |
+
+Aucun blocage sur 10 chargements : P-13 expliquait bien les retards du temps réel. Ce qui reste (≈ 1 s) est
+surtout du réseau : ≈ 0,35 s pour le premier octet depuis Virginie, puis trois allers-retours de 0,1 à 0,3 s.
 
 ## 5. Reproduire
 
