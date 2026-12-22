@@ -22,14 +22,15 @@ java -cp "target/medical-monitoring.jar:target/lib/*" com.medmon.simulateur.Simu
 ```
 
 Ouvrir https://localhost:8443/ (le navigateur ne connaît pas l'autorité de développement : accepter
-l'avertissement, ou importer `certs/autorite.crt`). Au premier lancement, le compte `infirmier` est créé
-et son mot de passe affiché dans la console. Autres comptes :
-`java -cp "target/medical-monitoring.jar:target/lib/*" com.medmon.securite.OutilCompte <identifiant>`.
+l'avertissement, ou importer `certs/autorite.crt`). Au premier lancement, les comptes `infirmier`, `medecin`
+et `admin` sont créés et leurs mots de passe affichés dans la console. L'administrateur arrive sur sa propre page
+(https://localhost:8443/admin.html) : comptes, appareils à révoquer, journal d'audit, état du poste. Il ne voit aucun patient.
 
 Sécurité : TLS 1.3/1.2 seulement, TLS mutuel entre appareils et serveur (chaque appareil a son certificat,
 dont le nom doit correspondre à l'identifiant des mesures), connexion des soignants (mots de passe PBKDF2,
-session de 12 h, blocage après 5 échecs). `securite.mode=production` refuse de démarrer avec les mots de
-passe par défaut.
+session de 12 h, blocage après 5 échecs), trois rôles, identités des patients chiffrées en base
+(clé dans `config/cle-donnees.key` : la perdre rend les identités illisibles). `securite.mode=production` refuse de démarrer avec les mots de
+passe par défaut. Détail : [fiche des menaces](docs/securite-menaces.md).
 
 Pour voir le tableau de bord seul, sans base ni simulateur :
 `java -cp "target/medical-monitoring.jar:target/lib/*" com.medmon.web.DemoWeb`
@@ -78,7 +79,9 @@ node e2e/parcours.js target/parcours             # rapport.md, captures et vidé
   avec plage normale et périodes en alerte, statistiques, alertes des 24 h, bouton « Acquitter ».
 - **Journal des alertes** : toutes les alertes des dernières 24 h.
 
-L'acquittement est pour l'instant conservé dans le navigateur (localStorage), pas sur le serveur.
+- **Administration** (compte `admin`) : comptes et rôles, révocation d'un appareil sans redémarrage, journal d'audit.
+
+L'acquittement est enregistré sur le serveur, avec son auteur, et partagé entre tous les écrans.
 
 ## Architecture
 
@@ -102,6 +105,10 @@ résultats bruts dans `docs/bancs/`. État du programme en marche : `https://loc
 
 ## Limites actuelles
 
-- Un seul paramètre vital : la fréquence cardiaque.
-- Seuils dans le fichier de configuration, pas encore modifiables depuis l'interface.
-- Une alerte ouverte pendant une panne de base est affichée mais pas enregistrée.
+- **Un seul poste** : s'il tombe, la surveillance s'arrête. Il se restaure en quelques minutes depuis la sauvegarde du
+  jour (24 h de données perdues au pire), mais il n'y a pas de poste de secours ([ADR 0022](docs/adr/0022-sauvegardes-supervision.md)).
+- Les sauvegardes sont chiffrées et vérifiées, mais restent sur le serveur tant qu'on ne les copie pas ailleurs.
+- La clé des identités est sur la même machine que la base ; un vrai service la mettrait dans un coffre de clés, chez un
+  hébergeur certifié HDS ([déploiement, section 11](docs/deploiement.md)).
+- Pas de double authentification, ni de traçage des consultations de dossiers.
+- Seuils réglés par la configuration et la pathologie, pas encore modifiables pour un patient depuis l'interface.

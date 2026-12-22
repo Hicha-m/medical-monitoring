@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>MedMon · Administration</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="admin.css">
+</head>
+<body>
+  <a class="evitement" href="#contenu">Aller au contenu</a>
+  <header class="admin-entete">
+    <div class="marque">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
+        <rect x="1" y="1" width="30" height="30" rx="9" />
+        <polyline points="5,17 10,17 12.5,10.5 16,23 18.5,13 20.5,17 27,17" />
+      </svg>
+      <h1 class="marque-nom">Administration</h1>
+    </div>
+    <form method="post" action="/api/deconnexion" class="admin-session">
+      <span id="session-nom"></span>
+      <button type="submit" class="bouton secondaire">Se déconnecter</button>
+    </form>
+  </header>
+
+  <main id="contenu" class="admin" tabindex="-1">
+    <p id="message" class="admin-message" role="status" hidden></p>
+
+    <section class="panneau" aria-labelledby="t-etat">
+      <div class="panneau-entete"><h2 id="t-etat">État du poste</h2><p class="panneau-note" id="etat-note"></p></div>
+      <div class="admin-corps">
+        <p><span id="etat" class="etiquette">…</span></p>
+        <ul id="problemes" class="admin-problemes"></ul>
+      </div>
+    </section>
+
+    <section class="panneau" aria-labelledby="t-comptes">
+      <div class="panneau-entete"><h2 id="t-comptes">Comptes</h2><p class="panneau-note">Un changement s'applique tout de suite</p></div>
+      <div class="tableau-defilant">
+        <table class="tableau">
+          <thead><tr><th scope="col">Identifiant</th><th scope="col">Rôle</th><th scope="col"><span class="lecteur-seul">Actions</span></th></tr></thead>
+          <tbody id="comptes"></tbody>
+        </table>
+      </div>
+      <form id="nouveau-compte" class="admin-formulaire">
+        <label>Identifiant <input name="identifiant" required pattern="[A-Za-z0-9._\-]{1,64}" autocomplete="off" title="Lettres, chiffres, point, tiret"></label>
+        <label>Rôle <select name="role"><option value="INFIRMIER">Infirmier</option><option value="MEDECIN">Médecin</option><option value="ADMIN">Administrateur</option></select></label>
+        <button class="bouton">Créer le compte</button>
+      </form>
+    </section>
+
+    <section class="panneau" aria-labelledby="t-appareils">
+      <div class="panneau-entete"><h2 id="t-appareils">Appareils connectés</h2><p class="panneau-note" id="appareils-note"></p></div>
+      <div class="tableau-defilant admin-haut">
+        <table class="tableau">
+          <thead><tr><th scope="col">Appareil</th><th scope="col">Certificat</th><th scope="col">Expire le</th><th scope="col">Adresse</th><th scope="col"><span class="lecteur-seul">Actions</span></th></tr></thead>
+          <tbody id="connectes"></tbody>
+        </table>
+      </div>
+      <form id="revoquer-hors-ligne" class="admin-formulaire">
+        <label>Appareil hors ligne <input name="appareil" required pattern="[A-Za-z0-9_\-]{1,32}" placeholder="APP-104" autocomplete="off"></label>
+        <button class="bouton danger">Révoquer</button>
+      </form>
+    </section>
+
+    <section class="panneau" aria-labelledby="t-revoques">
+      <div class="panneau-entete"><h2 id="t-revoques">Certificats révoqués</h2></div>
+      <div class="tableau-defilant">
+        <table class="tableau">
+          <thead><tr><th scope="col">Appareil</th><th scope="col">Certificat</th><th scope="col">Motif</th><th scope="col">Par</th><th scope="col">Le</th><th scope="col"><span class="lecteur-seul">Actions</span></th></tr></thead>
+          <tbody id="revoques"></tbody>
+        </table>
+      </div>
+      <p id="revoques-vide" class="vide">Aucun certificat révoqué.</p>
+    </section>
+
+    <section class="panneau" aria-labelledby="t-audit">
+      <div class="panneau-entete"><h2 id="t-audit">Journal d'audit</h2><p class="panneau-note">200 dernières actions</p></div>
+      <div class="tableau-defilant admin-haut">
+        <table class="tableau">
+          <thead><tr><th scope="col">Date</th><th scope="col">Compte</th><th scope="col">Action</th><th scope="col">Détail</th><th scope="col">Adresse</th></tr></thead>
+          <tbody id="audit"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="confirmation" class="admin-dialogue" aria-labelledby="confirmation-titre">
+    <form method="dialog">
+      <h2 id="confirmation-titre"></h2>
+      <p id="confirmation-texte"></p>
+      <label id="confirmation-motif">Motif <input name="motif" maxlength="200" placeholder="Perdu, volé, remplacé…" autocomplete="off"></label>
+      <div class="admin-actions">
+        <button value="non" class="bouton secondaire" formnovalidate>Annuler</button>
+        <button value="oui" class="bouton danger" id="confirmation-oui"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="mot-de-passe" class="admin-dialogue" aria-labelledby="mdp-titre">
+    <form method="dialog">
+      <h2 id="mdp-titre"></h2>
+      <p>Il ne sera plus affiché. Transmettez-le à la personne concernée.</p>
+      <output id="mdp-valeur" class="admin-mdp"></output>
+      <div class="admin-actions"><button class="bouton">C'est noté</button></div>
+    </form>
+  </dialog>
+  <script src="admin.js"></script>
+</body>
+</html>

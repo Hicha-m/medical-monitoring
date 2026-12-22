@@ -6,3 +6,6 @@ e2e/node_modules
 .claude
 *.db
 .env
+config/*.key
+config/admins.properties
+sauvegardes

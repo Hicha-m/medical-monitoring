@@ -92,6 +92,39 @@ public final class ContexteTls {
         }
     }
 
+    /** Numéro de série (hexadécimal) du certificat présenté par l'autre partie, ou null s'il n'y en a pas. */
+    public static String serieDistante(SSLSession session) {
+        X509Certificate c = certificatDistant(session);
+        return c == null ? null : c.getSerialNumber().toString(16);
+    }
+
+    /** Certificat présenté par l'autre partie, ou null. */
+    static X509Certificate certificatDistant(SSLSession session) {
+        try {
+            Certificate[] chaine = session.getPeerCertificates();
+            return chaine.length > 0 && chaine[0] instanceof X509Certificate x ? x : null;
+        } catch (SSLPeerUnverifiedException e) {
+            return null;
+        }
+    }
+
+    /** Date d'expiration la plus proche parmi les certificats d'un fichier PKCS12, ou null s'il n'en contient pas. */
+    public static java.time.Instant expiration(Path keystore, char[] motDePasse) {
+        try {
+            KeyStore ks = charger(keystore, motDePasse);
+            java.time.Instant plusProche = null;
+            for (String alias : java.util.Collections.list(ks.aliases())) {
+                if (ks.getCertificate(alias) instanceof X509Certificate x) {
+                    java.time.Instant fin = x.getNotAfter().toInstant();
+                    if (plusProche == null || fin.isBefore(plusProche)) plusProche = fin;
+                }
+            }
+            return plusProche;
+        } catch (GeneralSecurityException | IOException e) {
+            throw new IllegalStateException("certificats illisibles : " + keystore, e);
+        }
+    }
+
     private static KeyManager[] cles(Path keystore, char[] motDePasse) throws GeneralSecurityException, IOException {
         KeyManagerFactory kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
         kmf.init(charger(keystore, motDePasse), motDePasse);

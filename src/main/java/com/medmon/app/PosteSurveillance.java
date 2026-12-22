@@ -41,6 +41,11 @@ public final class PosteSurveillance implements AutoCloseable {
     private final ScheduledExecutorService veilleSignaux = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().name("veille-signaux").daemon(true).factory());
     private final Instant demarrage = Instant.now();
+    private final com.medmon.reception.RegistreRevocations revocations;
+    /** Ce qui ne va pas, pour /api/sante et la supervision externe. */
+    private final Diagnostic diagnostic;
+    private final ScheduledExecutorService tacheDiagnostic = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().name("diagnostic").daemon(true).factory());
     /** Résumé par minute puis purge des mesures anciennes (null si conservation.active=false). */
     private final com.medmon.persistance.Conservation conservation;
     /** Bilan de chaque séjour terminé (ADR 0018). */
@@ -102,7 +107,19 @@ public final class PosteSurveillance implements AutoCloseable {
         web.definirSejours(registre::json);
         web.definirDepotSejours(repositories.sejours());
         if (tlsMutuel) reception.exigerCertificatClient(config.booleen("reception.verifierIdentiteAppareil", true));
-        if (config.texte("web.connexion").equals("obligatoire")) web.exigerConnexion(authentification(config));
+        revocations = new com.medmon.reception.RegistreRevocations(repositories.revocations());
+        reception.definirRevocations(revocations);
+        if (config.texte("web.connexion").equals("obligatoire")) {
+            web.exigerConnexion(authentification(config));
+            web.activerAdministration(reception, revocations);
+        }
+        diagnostic = new Diagnostic(repositories::joignable, reception::connexionsActives, pipeline::alertesEnAttenteBase,
+                () -> ecritureMesures instanceof EcrivainParLots e ? e.enAttente() : 0,
+                config.entier("db.lots.capaciteFile", 300_000, 1, 10_000_000) / 2,
+                ContexteTls.expiration(Path.of(config.texte("tls.keystore")), config.texte("tls.keystore.motdepasse").toCharArray()),
+                config.texte("sauvegarde.etat", "").isBlank() ? null : Path.of(config.texte("sauvegarde.etat")),
+                java.time.Duration.ofHours(config.entier("sauvegarde.ageMaxHeures", 26, 1, 8760)),
+                java.time.Clock.systemUTC());
         web.definirProxysDeConfiance(listeTexte(config.texte("web.proxysDeConfiance", "")));
         web.definirEtatSante(this::etatJson);
         web.definirTraces(repositories.traces());
@@ -125,28 +142,40 @@ public final class PosteSurveillance implements AutoCloseable {
         return r;
     }
 
-    /** Comptes des soignants ; en développement, crée le compte « infirmier » si le fichier n'existe pas. */
+    /**
+     * Comptes du poste. En développement, crée un compte par rôle si le fichier n'existe pas. Dans tous les modes, crée
+     * un administrateur s'il n'y en a aucun (installation d'avant les rôles) : sinon personne ne pourrait gérer les comptes.
+     */
     private static Authentification authentification(Configuration config) {
         Path fichier = Path.of(config.texte("web.comptes"));
         if (!config.estEnProduction()) {
-            Authentification.creerCompteSiAbsent(fichier, "infirmier").ifPresent(mdp -> System.out.printf(
-                    "%nCompte de développement créé dans %s :%n  identifiant : infirmier%n  mot de passe : %s%n%n",
-                    fichier, mdp));
+            annoncerSiCree(fichier, "infirmier", com.medmon.securite.Role.INFIRMIER);
+            annoncerSiCree(fichier, "medecin", com.medmon.securite.Role.MEDECIN);
         }
         if (!java.nio.file.Files.exists(fichier)) {
             throw new IllegalStateException("aucun compte soignant : créez-en un avec "
                     + "java -cp ... com.medmon.securite.OutilCompte <identifiant> " + fichier);
         }
+        annoncerSiCree(fichier, "admin", com.medmon.securite.Role.ADMIN);
         return Authentification.depuisFichier(fichier, java.time.Duration.ofHours(config.entier("web.sessionHeures", 1, 168)));
     }
 
+    private static void annoncerSiCree(Path fichier, String identifiant, com.medmon.securite.Role role) {
+        Authentification.garantirRole(fichier, identifiant, role).ifPresent(c -> System.out.printf(
+                "%nCompte %s créé dans %s :%n  identifiant : %s%n  mot de passe : %s%n",
+                role.libelle().toLowerCase(Locale.ROOT), fichier, c.getKey(), c.getValue()));
+    }
+
     public void demarrer() throws Exception {
+        diagnostic.executer();
+        tacheDiagnostic.scheduleWithFixedDelay(diagnostic::executer, 10, 10, TimeUnit.SECONDS);
         web.demarrer();
         reception.demarrer();
         veilleSignaux.scheduleAtFixedRate(() -> {
             try {
                 pipeline.verifierSignaux(Instant.now());
                 pipeline.rattraperAlertes();
+                web.verifierSessions();
             } catch (RuntimeException e) {
                 System.getLogger(PosteSurveillance.class.getName())
                         .log(System.Logger.Level.ERROR, "vérification des signaux impossible", e);
@@ -187,6 +216,7 @@ public final class PosteSurveillance implements AutoCloseable {
     public String etatJson() {
         Runtime rt = Runtime.getRuntime();
         StringBuilder sb = new StringBuilder("{");
+        sb.append(diagnostic.json()).append(',');
         champ(sb, "depuisSecondes", Instant.now().getEpochSecond() - demarrage.getEpochSecond());
         champ(sb, "appareilsConnectes", reception.connexionsActives());
         champ(sb, "mesuresRecues", reception.mesuresRecues());
@@ -257,6 +287,7 @@ public final class PosteSurveillance implements AutoCloseable {
     public void close() {
         veilleSignaux.shutdownNow();
         tacheConservation.shutdownNow();
+        tacheDiagnostic.shutdownNow();
         reception.close();
         web.close();
         if (ecritureMesures instanceof EcrivainParLots e) e.close();
