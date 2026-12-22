@@ -1130,7 +1130,18 @@ public final class ServeurWeb implements AutoCloseable {
         envoyer(ex, statut, texte.getBytes(StandardCharsets.UTF_8));
     }
 
+    /**
+     * À appeler avant de répondre. Un refus (401, 403...) part souvent sans que le corps du POST ait été lu : s'il arrive
+     * après la réponse, la requête suivante de la même connexion peut rester sans réponse (vu 1 fois sur 16 dans RolesTest).
+     */
+    public static void viderRequete(HttpExchange ex) throws IOException {
+        if (ex.getRequestBody().readNBytes(TAILLE_MAX_FORMULAIRE + 1).length > TAILLE_MAX_FORMULAIRE) {
+            ex.getResponseHeaders().set("Connection", "close");   // trop long pour être lu : connexion abandonnée
+        }
+    }
+
     private static void envoyer(HttpExchange ex, int statut, byte[] corps) throws IOException {
+        viderRequete(ex);
         if (ex.getRequestMethod().equals("HEAD")) {
             ex.sendResponseHeaders(statut, -1);
             return;
