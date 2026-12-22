@@ -112,6 +112,42 @@ class RolesTest {
         assertEquals("ACCES_REFUSE", traces.audit(1).get(0).action(), "les refus sont tracés");
     }
 
+    /** Corps d'un POST refusé arrivé après les en-têtes : la requête suivante de la même connexion restait sans réponse. */
+    @Test
+    void unRefusNeBloquePasLaRequeteSuivante() throws Exception {
+        String cookie = connecter(Role.INFIRMIER);
+        String entetes = " HTTP/1.1\r\nHost: localhost:" + serveur.port() + "\r\nCookie: " + cookie + "\r\n";
+        try (var s = ContexteTls.client(dossier.resolve("test.p12"), MDP).getSocketFactory().createSocket("localhost", serveur.port())) {
+            var sortie = s.getOutputStream();
+            var entree = new java.io.BufferedReader(new java.io.InputStreamReader(s.getInputStream(),
+                    java.nio.charset.StandardCharsets.ISO_8859_1));   // un caractère = un octet
+            for (int i = 0; i < 3; i++) {
+                sortie.write(("POST /api/admin/appareils/revoquer" + entetes + "Content-Length: 16\r\n\r\n").getBytes());
+                sortie.flush();
+                s.setSoTimeout(300);
+                assertThrows(java.net.SocketTimeoutException.class, entree::read, "le refus attend la fin du corps");
+                s.setSoTimeout(5000);
+                sortie.write("appareil=APP-101".getBytes());
+                sortie.flush();
+                assertEquals("HTTP/1.1 403 Forbidden", statut(entree));
+                sortie.write(("GET /api/seuils" + entetes + "\r\n").getBytes());
+                sortie.flush();
+                assertEquals("HTTP/1.1 200 OK", statut(entree));
+            }
+        }
+    }
+
+    /** Lit une réponse entière et rend sa première ligne. */
+    private static String statut(java.io.BufferedReader entree) throws Exception {
+        String premiere = entree.readLine();
+        int taille = 0;
+        for (String l; !(l = entree.readLine()).isEmpty(); ) {
+            if (l.toLowerCase().startsWith("content-length:")) taille = Integer.parseInt(l.substring(15).strip());
+        }
+        for (int i = 0; i < taille; i++) entree.read();
+        return premiere;
+    }
+
     @Test
     void seulLeMedecinExporteEtChaqueExportEstTrace() throws Exception {
         var sejour = new com.medmon.patients.Sejour("S1-1", new com.medmon.patients.Patient("800000001", "Martin", "Anne", "F",
