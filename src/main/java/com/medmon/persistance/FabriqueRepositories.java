@@ -21,6 +21,9 @@ public interface FabriqueRepositories extends AutoCloseable {
     /** Certificats d'appareils révoqués. */
     RevocationRepository revocations();
 
+    /** Seuils d'alerte réglés à la main pour un patient. */
+    ReglageSeuilRepository reglagesSeuils();
+
     /** Vrai si la base répond (supervision). */
     default boolean joignable() { return true; }
 

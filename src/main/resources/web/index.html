@@ -12,71 +12,35 @@
   <a class="evitement" href="#contenu">Aller au contenu</a>
 
   <div class="app">
-    <!-- ============================== Navigation latérale -->
-    <nav class="lateral" aria-label="Navigation principale">
-      <div class="marque">
-        <svg class="logo" viewBox="0 0 32 32" aria-hidden="true">
-          <rect x="1" y="1" width="30" height="30" rx="9" />
-          <polyline points="5,17 10,17 12.5,10.5 16,23 18.5,13 20.5,17 27,17" />
-        </svg>
-        <span class="marque-nom">MedMon</span>
-      </div>
-
-      <p class="menu-titre">Surveillance</p>
-      <ul class="menu">
-        <li>
-          <a href="#ensemble" data-vue="ensemble" aria-current="page">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="2.5" width="6" height="6" rx="1.5"/><rect x="11.5" y="2.5" width="6" height="6" rx="1.5"/><rect x="2.5" y="11.5" width="6" height="6" rx="1.5"/><rect x="11.5" y="11.5" width="6" height="6" rx="1.5"/></svg>
-            Vue d'ensemble
-          </a>
-        </li>
-        <li>
-          <a href="#journal" data-vue="journal">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a5 5 0 0 0-5 5v3.2L3.5 14h13L15 10.7V7.5a5 5 0 0 0-5-5Z"/><path d="M8 16.5a2 2 0 0 0 4 0"/></svg>
-            Journal des alertes
-            <span id="badge-alertes" class="badge" hidden>0</span>
-          </a>
-        </li>
-        <li>
-          <a href="#dossiers" data-vue="dossiers">
-            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h8l4 4v9H4z"/><path d="M12 3.5v4h4M7 11h6M7 14h4"/></svg>
-            Patients sortis
-          </a>
-        </li>
-      </ul>
-
-      <div class="lateral-pied">
-        <p class="menu-titre">Poste</p>
-        <p class="service">Unité de surveillance continue<span>Poste de surveillance 1</span></p>
-        <form id="session" class="session" method="post" action="/api/deconnexion" hidden>
-          <span class="session-nom"><span class="lecteur-seul">Connecté : </span><span id="session-nom"></span></span>
-          <button type="submit" class="session-sortir">Se déconnecter</button>
-        </form>
-        <div id="connexion" class="connexion attente" role="status">
-          <span class="pastille" aria-hidden="true"></span>
-          <span class="texte">Connexion…</span>
-        </div>
-      </div>
-    </nav>
-
-    <!-- ============================== Contenu -->
-    <div class="principal">
+    <!-- ============================== En-tête : les commandes de la vue, l'état du poste -->
+    <div class="haut">
       <header class="entete">
-        <div>
-          <h1 id="titre-vue">Vue d'ensemble</h1>
-          <p class="sous-titre" id="date-jour"></p>
+        <h1 id="titre-vue" class="lecteur-seul">Patients</h1>
+        <div class="segments" id="filtres" role="group" aria-label="Filtrer les chambres">
+          <button type="button" data-filtre="toutes" aria-pressed="true">Tous <span class="compte" id="compte-tous">0</span></button>
+          <button type="button" data-filtre="alerte" aria-pressed="false"><span class="large">En alerte</span><span class="etroit">Alerte</span> <span class="compte" id="compte-alerte">0</span></button>
+          <button type="button" data-filtre="silence" aria-pressed="false"><span class="large">Sans signal</span><span class="etroit">Signal</span> <span class="compte" id="compte-silence">0</span></button>
         </div>
+        <div class="segments" id="filtres-journal" role="group" aria-label="Filtrer les alertes" hidden>
+          <button type="button" data-journal="toutes" aria-pressed="true">Toutes</button>
+          <button type="button" data-journal="cours" aria-pressed="false">En cours</button>
+          <button type="button" data-journal="critiques" aria-pressed="false">Critiques</button>
+        </div>
+        <label class="recherche" id="recherche-bloc" hidden><span class="lecteur-seul">Chercher un patient sorti</span>
+          <input type="search" id="recherche" placeholder="Nom, chambre ou motif" autocomplete="off"></label>
         <div class="entete-droite">
-          <div class="segments" id="filtres" role="group" aria-label="Filtrer les chambres">
-            <button type="button" data-filtre="toutes" aria-pressed="true">Toutes</button>
-            <button type="button" data-filtre="alerte" aria-pressed="false">En alerte <span class="compte" id="compte-alerte">0</span></button>
-            <button type="button" data-filtre="silence" aria-pressed="false">Silencieuses <span class="compte" id="compte-silence">0</span></button>
+          <div id="connexion" class="connexion attente" role="status">
+            <span class="pastille" aria-hidden="true"></span>
+            <span class="texte">Connexion…</span>
           </div>
           <button type="button" id="son" class="son" data-etat="bloque">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8v4h3l4 3.5v-11L6 8H3Z"/><path class="ondes" d="M13 7.2a4 4 0 0 1 0 5.6M15.3 5a7 7 0 0 1 0 10"/><path class="barre-son" d="M13 8l4 4M17 8l-4 4"/></svg>
             <span class="son-texte">Activer le son</span>
           </button>
-          <time id="horloge" class="horloge">--:--:--</time>
+          <div class="heure-bloc">
+            <time id="horloge" class="horloge">--:--:--</time>
+            <span class="date-jour" id="date-jour"></span>
+          </div>
         </div>
       </header>
 
@@ -91,41 +55,91 @@
         <button type="button" id="appel-ouvrir" class="bouton">Voir le patient</button>
       </section>
 
+      <!-- L'alerte la plus urgente que personne n'a encore prise en compte : visible dans toutes les vues. -->
+      <section id="urgence" class="urgence" aria-label="Alerte la plus urgente" hidden>
+        <span class="marque-gravite" id="urgence-marque" aria-hidden="true"></span>
+        <button type="button" id="urgence-ouvrir" class="urgence-texte">
+          <span id="urgence-titre"></span>
+          <span id="urgence-detail"></span>
+        </button>
+        <button type="button" id="urgence-acquitter" class="bouton">Acquitter</button>
+      </section>
+    </div>
+
+    <!-- ============================== Navigation : à gauche, en bas sur un téléphone -->
+    <nav class="lateral" aria-label="Navigation principale">
+      <ul class="menu">
+        <li>
+          <a href="#ensemble" data-vue="ensemble" aria-current="page">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="2.5" width="6" height="6"/><rect x="11.5" y="2.5" width="6" height="6"/><rect x="2.5" y="11.5" width="6" height="6"/><rect x="11.5" y="11.5" width="6" height="6"/></svg>
+            Patients
+          </a>
+        </li>
+        <li>
+          <a href="#journal" data-vue="journal">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.5a5 5 0 0 0-5 5v3.2L3.5 14h13L15 10.7V7.5a5 5 0 0 0-5-5Z"/><path d="M8 16.5a2 2 0 0 0 4 0"/></svg>
+            Alertes
+            <span id="badge-alertes" class="badge" hidden>0</span>
+          </a>
+        </li>
+        <li>
+          <a href="#dossiers" data-vue="dossiers">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h8l4 4v9H4z"/><path d="M12 3.5v4h4M7 11h6M7 14h4"/></svg>
+            Sortis
+          </a>
+        </li>
+        <li>
+          <a href="#seuils-service" data-vue="seuils-service">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h7M14 5.5h3M3 10h2M9 10h8M3 14.5h8M15 14.5h2"/><circle cx="12" cy="5.5" r="2"/><circle cx="7" cy="10" r="2"/><circle cx="13" cy="14.5" r="2"/></svg>
+            Seuils
+          </a>
+        </li>
+      </ul>
+      <button type="button" id="compte-ouvrir" class="compte-ouvrir" aria-controls="session" aria-expanded="false" hidden>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="7" r="3.5"/><path d="M3.5 17a6.5 6.5 0 0 1 13 0"/></svg>
+        Compte
+      </button>
+      <form id="session" class="session" method="post" action="/api/deconnexion" hidden>
+        <span class="lecteur-seul">Connecté : </span>
+        <span id="session-nom" class="session-nom"></span>
+        <span id="session-role" class="session-role"></span>
+        <button type="submit" class="session-sortir">Se déconnecter</button>
+      </form>
+    </nav>
+
+    <!-- ============================== Contenu -->
+    <div class="principal">
       <main id="contenu" tabindex="-1">
         <!-- ---------------------------- Vue d'ensemble -->
         <section id="vue-ensemble" class="vue" aria-labelledby="titre-vue">
-          <div class="kpis">
-            <article class="kpi">
-              <h2>Patients surveillés</h2>
-              <p class="kpi-valeur" id="kpi-patients">0</p>
-              <p class="kpi-detail" id="kpi-patients-detail">En attente des appareils</p>
-            </article>
-            <article class="kpi" id="kpi-alertes-bloc">
-              <h2>Alertes actives</h2>
-              <p class="kpi-valeur" id="kpi-alertes">0</p>
-              <div class="repartition" aria-hidden="true">
-                <span class="r-haute" id="rep-haute"></span><span class="r-basse" id="rep-basse"></span><span class="r-normal" id="rep-normal"></span>
-              </div>
-              <p class="kpi-detail"><span class="puce haute"></span><span id="kpi-hautes">0</span> hautes <span class="puce basse"></span><span id="kpi-basses">0</span> basses</p>
-            </article>
-            <article class="kpi">
-              <h2>Appareils en ligne</h2>
-              <p class="kpi-valeur"><span id="kpi-appareils">0</span><span class="kpi-total" id="kpi-appareils-total"> / 0</span></p>
-              <div class="jauge" aria-hidden="true"><span id="kpi-jauge"></span></div>
-              <p class="kpi-detail" id="kpi-appareils-detail">—</p>
-            </article>
-            <article class="kpi">
-              <h2>Mesures reçues</h2>
-              <p class="kpi-valeur"><span id="kpi-debit">0</span><span class="kpi-total"> / min</span></p>
-              <canvas id="kpi-sparkline" class="sparkline" role="img" aria-label="Débit de mesures sur les 5 dernières minutes"></canvas>
-            </article>
-          </div>
-
           <section id="bandeau" class="bandeau" aria-labelledby="bandeau-titre" hidden>
             <h2 id="bandeau-titre" class="bandeau-titre"></h2>
             <ul id="liste-alertes" class="liste-alertes"></ul>
             <button type="button" id="bandeau-plus" class="bandeau-plus" aria-controls="liste-alertes" aria-expanded="false" hidden></button>
           </section>
+
+          <div class="kpis">
+            <article class="kpi">
+              <p><span class="kpi-valeur" id="kpi-patients">0</span> <span class="kpi-nom">patients</span></p>
+              <p class="kpi-detail" id="kpi-patients-detail">En attente des appareils</p>
+            </article>
+            <article class="kpi" id="kpi-alertes-bloc">
+              <p><span class="kpi-valeur" id="kpi-alertes">0</span> <span class="kpi-nom" id="kpi-alertes-nom">alertes</span></p>
+              <p class="kpi-detail"><span class="puce CRITIQUE"></span><span id="kpi-critiques">0</span> <span id="kpi-critiques-nom">critiques</span> <span class="puce HAUTE"></span><span id="kpi-avertissements">0</span> <span id="kpi-avertissements-nom">avertissements</span> <span class="puce SIGNAL_PERDU"></span><span id="kpi-signaux">0</span> sans signal</p>
+              <div class="repartition" aria-hidden="true">
+                <span class="CRITIQUE" id="rep-critique"></span><span class="HAUTE" id="rep-avertissement"></span><span class="SIGNAL_PERDU" id="rep-signal"></span><span class="r-normal" id="rep-normal"></span>
+              </div>
+            </article>
+            <article class="kpi">
+              <p><span class="kpi-valeur"><span id="kpi-appareils">0</span><span class="kpi-total" id="kpi-appareils-total">/0</span></span> <span class="kpi-nom">en ligne</span></p>
+              <p class="kpi-detail" id="kpi-appareils-detail">—</p>
+              <div class="jauge" aria-hidden="true"><span id="kpi-jauge"></span></div>
+            </article>
+            <article class="kpi">
+              <p><span class="kpi-valeur" id="kpi-debit">0</span> <span class="kpi-nom">mesures/min</span></p>
+              <canvas id="kpi-sparkline" class="sparkline" role="img" aria-label="Débit de mesures sur les 5 dernières minutes"></canvas>
+            </article>
+          </div>
 
           <h2 class="lecteur-seul">Chambres surveillées</h2>
           <div id="grille" class="grille">
@@ -142,7 +156,7 @@
               <p class="panneau-note" id="journal-resume"></p>
             </div>
             <div class="tableau-defilant">
-              <table class="tableau">
+              <table class="tableau journal">
                 <thead>
                   <tr>
                     <th scope="col">Début</th>
@@ -158,7 +172,7 @@
                 <tbody id="journal-corps"></tbody>
               </table>
             </div>
-            <p id="journal-vide" class="vide">Aucune alerte sur les dernières 24 heures.</p>
+            <p id="journal-vide" class="vide"></p>
           </div>
         </section>
 
@@ -170,7 +184,7 @@
               <p class="panneau-note">Bilan de chaque séjour et alertes, gardés à vie</p>
             </div>
             <div class="tableau-defilant">
-              <table class="tableau">
+              <table class="tableau sortis">
                 <thead>
                   <tr>
                     <th scope="col">Sortie</th>
@@ -184,7 +198,7 @@
                 <tbody id="dossiers-corps"></tbody>
               </table>
             </div>
-            <p id="dossiers-vide" class="vide" hidden>Aucun patient sorti pour l'instant.</p>
+            <p id="dossiers-vide" class="vide" hidden></p>
           </div>
           <div class="panneau bilan" id="bilan" hidden>
             <div class="panneau-entete">
@@ -201,6 +215,15 @@
             <ul id="bilan-alertes" class="detail-liste"></ul>
           </div>
         </section>
+
+        <!-- ---------------------------- Seuils de tout le service (ADR 0027) -->
+        <section id="vue-seuils-service" class="vue vue-seuils" hidden>
+          <h2>Seuils d'alerte de tout le service</h2>
+          <p id="seuils-service-note" class="panneau-note"></p>
+          <ul id="seuils-service-liste" class="seuils-liste"></ul>
+          <h3>Quel seuil s'applique à un patient ?</h3>
+          <p class="panneau-note">Le plus précis : celui réglé pour lui dans son dossier, sinon celui de sa maladie, sinon celui du service.</p>
+        </section>
       </main>
     </div>
   </div>
@@ -214,14 +237,11 @@
         <h2 id="detail-titre"></h2>
         <p class="tiroir-ident" id="detail-appareil"></p>
       </div>
+      <button type="button" id="aller-seuils" class="bouton-lien aller-seuils">Seuils d'alerte</button>
       <button type="button" id="detail-fermer" class="bouton-icone" aria-label="Fermer le détail">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15"/></svg>
       </button>
     </header>
-
-    <section id="detail-dossier" class="detail-dossier" aria-label="Dossier du patient" hidden>
-      <dl id="detail-identite" class="identite"></dl>
-    </section>
 
     <div id="detail-alerte" class="detail-alerte" hidden>
       <div>
@@ -231,35 +251,53 @@
       <button type="button" id="detail-acquitter" class="bouton">Acquitter</button>
     </div>
 
-    <div id="detail-valeurs" class="detail-valeurs"></div>
+    <div class="colonnes">
+      <div class="colonne">
+        <div id="detail-valeurs" class="detail-valeurs"></div>
 
-    <section class="detail-graphe">
-      <div class="detail-graphe-entete">
-        <h3>Tendance</h3>
-        <div class="segments petits" id="detail-plages" role="group" aria-label="Période affichée">
-          <button type="button" data-minutes="10" aria-pressed="true">10 min</button>
-          <button type="button" data-minutes="30" aria-pressed="false">30 min</button>
-          <button type="button" data-minutes="60" aria-pressed="false">1 h</button>
-          <button type="button" data-minutes="360" aria-pressed="false">6 h</button>
-          <button type="button" data-minutes="1440" aria-pressed="false">24 h</button>
-          <button type="button" data-minutes="10080" aria-pressed="false">7 j</button>
-        </div>
+        <section class="detail-graphe">
+          <div class="detail-graphe-entete">
+            <h3>Tendance</h3>
+            <div class="segments petits" id="detail-plages" role="group" aria-label="Période affichée">
+              <button type="button" data-minutes="10" aria-pressed="true">10 min</button>
+              <button type="button" data-minutes="30" aria-pressed="false">30 min</button>
+              <button type="button" data-minutes="60" aria-pressed="false">1 h</button>
+              <button type="button" data-minutes="360" aria-pressed="false">6 h</button>
+              <button type="button" data-minutes="1440" aria-pressed="false">24 h</button>
+              <button type="button" data-minutes="10080" aria-pressed="false">7 j</button>
+            </div>
+          </div>
+          <canvas id="detail-canvas" class="detail-canvas" role="img" aria-label="Tendance du paramètre"></canvas>
+          <p class="legende"><span class="legende-zone"></span> Plage normale <span class="legende-alerte"></span> Période en alerte <span id="legende-bande" hidden><span class="legende-bande"></span> Minimum à maximum</span></p>
+          <dl class="stats" id="detail-stats"></dl>
+        </section>
+
+        <section class="detail-historique">
+          <h3>Alertes de ce patient (24 h)</h3>
+          <ul id="detail-alertes" class="detail-liste"></ul>
+        </section>
       </div>
-      <canvas id="detail-canvas" class="detail-canvas" role="img" aria-label="Tendance du paramètre"></canvas>
-      <p class="legende"><span class="legende-zone"></span> Plage normale <span class="legende-alerte"></span> Période en alerte <span id="legende-bande" hidden><span class="legende-bande"></span> Minimum à maximum</span></p>
-      <dl class="stats" id="detail-stats"></dl>
-    </section>
+      <div class="colonne">
+        <section id="seuils" class="seuils" aria-labelledby="seuils-titre">
+          <div class="seuils-entete">
+            <h3 id="seuils-titre">Seuils d'alerte</h3>
+            <p id="seuils-note" class="panneau-note"></p>
+          </div>
+          <ul id="seuils-liste" class="seuils-liste"></ul>
+        </section>
 
-    <section class="detail-historique">
-      <h3>Alertes de ce patient (24 h)</h3>
-      <ul id="detail-alertes" class="detail-liste"></ul>
-    </section>
+        <section id="detail-dossier" class="detail-dossier" aria-label="Dossier du patient" hidden>
+          <h3>Dossier</h3>
+          <dl id="detail-identite" class="identite"></dl>
+        </section>
 
-    <section id="detail-exports" class="detail-exports" aria-labelledby="exports-titre">
-      <h3 id="exports-titre">Transmettre à un autre logiciel</h3>
-      <a id="export-fhir" class="bouton-lien" title="Patient, séjour et dernières constantes, HL7 FHIR R4">FHIR (JSON)</a>
-      <a id="export-hl7" class="bouton-lien" title="Dernières constantes, message HL7 v2.6 ORU^R01">HL7 v2</a>
-    </section>
+        <section id="detail-exports" class="detail-exports" aria-labelledby="exports-titre">
+          <h3 id="exports-titre">Transmettre à un autre logiciel</h3>
+          <a id="export-fhir" class="bouton-lien" title="Patient, séjour et dernières constantes, HL7 FHIR R4">FHIR (JSON)</a>
+          <a id="export-hl7" class="bouton-lien" title="Dernières constantes, message HL7 v2.6 ORU^R01">HL7 v2</a>
+        </section>
+      </div>
+    </div>
   </aside>
 
   <!-- ============================== Revoir une alerte : mesures 5 min avant et après -->
@@ -278,6 +316,40 @@
   </dialog>
 
   <!-- ============================== Modèles -->
+  <template id="modele-seuil">
+    <li class="seuil">
+      <div class="seuil-ligne">
+        <p class="seuil-nom"><span class="libelle"></span> <span class="unite"></span></p>
+        <p class="seuil-regles"><span class="regle-alerte"></span><span class="regle-critique"></span></p>
+        <p class="seuil-origine"></p>
+        <p class="exceptions"></p>
+        <button type="button" class="bouton-lien regler">Régler</button>
+      </div>
+    </li>
+  </template>
+
+  <template id="modele-reglage">
+    <form class="reglage" novalidate>
+      <div class="echelle" aria-hidden="true">
+        <span class="CRITIQUE"></span><span class="HAUTE"></span><span class="normale"></span><span class="HAUTE"></span><span class="CRITIQUE"></span>
+        <i class="repere"></i>
+      </div>
+      <div class="reglage-champs">
+        <label class="champ-critique">Critique sous <input name="critiqueMin" inputmode="decimal" autocomplete="off"></label>
+        <label class="champ-alerte">Alerte sous <input name="min" inputmode="decimal" autocomplete="off" required></label>
+        <label class="champ-alerte">Alerte au-dessus <input name="max" inputmode="decimal" autocomplete="off" required></label>
+        <label class="champ-critique">Critique au-dessus <input name="critiqueMax" inputmode="decimal" autocomplete="off"></label>
+      </div>
+      <p class="reglage-essai" role="status"></p>
+      <p class="reglage-erreur" role="alert" hidden></p>
+      <div class="reglage-actions">
+        <button type="submit" class="bouton">Enregistrer</button>
+        <button type="button" class="bouton secondaire annuler">Annuler</button>
+        <button type="button" class="bouton-lien retablir"></button>
+      </div>
+    </form>
+  </template>
+
   <template id="modele-carte">
     <article class="carte" tabindex="0" role="button">
       <header class="carte-entete">
@@ -301,8 +373,8 @@
       <canvas class="trace" role="img"></canvas>
       <div class="lecture">
         <p class="lecture-entete"><span class="libelle"></span><span class="unite"></span></p>
-        <p class="valeur">—</p>
         <p class="plage"></p>
+        <p class="valeur">—</p>
       </div>
     </section>
   </template>

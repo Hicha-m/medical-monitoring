@@ -188,3 +188,18 @@ CREATE TABLE IF NOT EXISTS revocation (
     revoque_le  TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (appareil_id, serie)
 );
+
+-- Seuils d'alerte réglés à la main pour un séjour (ADR 0025) ; sans ligne, ceux de la pathologie s'appliquent.
+-- sejour_id '*' : seuil de tout le service, à la place de la configuration (ADR 0027).
+-- critique_min / critique_max NULL : pas de limite critique de ce côté.
+CREATE TABLE IF NOT EXISTS reglage_seuil (
+    sejour_id    TEXT     NOT NULL,
+    type         SMALLINT NOT NULL,
+    minimum      DOUBLE PRECISION NOT NULL,
+    maximum      DOUBLE PRECISION NOT NULL,
+    critique_min DOUBLE PRECISION NULL,
+    critique_max DOUBLE PRECISION NULL,
+    regle_par    TEXT     NOT NULL,
+    regle_le     TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (sejour_id, type)
+);

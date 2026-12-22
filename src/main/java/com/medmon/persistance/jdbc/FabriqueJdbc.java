@@ -23,6 +23,7 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
     private final JdbcTraceRepository traces;
     private final JdbcSejourRepository sejours;
     private final JdbcRevocationRepository revocations;
+    private final JdbcReglageSeuilRepository reglagesSeuils;
 
     protected FabriqueJdbc(PoolConnexions pool, Dialecte dialecte) {
         this.pool = pool;
@@ -32,6 +33,7 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
         this.traces = new JdbcTraceRepository(pool, dialecte);
         this.sejours = new JdbcSejourRepository(pool, dialecte);
         this.revocations = new JdbcRevocationRepository(pool, dialecte);
+        this.reglagesSeuils = new JdbcReglageSeuilRepository(pool, dialecte);
     }
 
     /** Chiffre les identités des patients en base (ADR 0021). À appeler avant {@link #initialiserSchema()}. */
@@ -143,6 +145,9 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
 
     @Override
     public com.medmon.persistance.RevocationRepository revocations() { return revocations; }
+
+    @Override
+    public com.medmon.persistance.ReglageSeuilRepository reglagesSeuils() { return reglagesSeuils; }
 
     @Override
     public boolean joignable() {

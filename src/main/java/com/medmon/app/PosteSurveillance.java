@@ -100,13 +100,13 @@ public final class PosteSurveillance implements AutoCloseable {
                 config.booleen("reception.verrouillerPatient", true),
                 listeTexte(config.texte("reception.appareilsRevoques", ""))));
         // Séjours (ADR 0017) : admissions et sorties envoyées par le SIH sur le port de réception.
-        registre = new com.medmon.admissions.RegistreSejours(repositories.sejours(), moteur, pipeline,
+        registre = new com.medmon.admissions.RegistreSejours(repositories.sejours(), repositories.reglagesSeuils(), moteur, pipeline,
                 reception.attaches(), repositories.traces(), java.time.Clock.systemUTC());
         registre.definirPublication(diffuseur::publier);
         registre.charger();
         pipeline.definirSignalAttendu(registre::signalAttendu);
         reception.accepterAdmissions(registre, listeTexte(config.texte("reception.sourcesAdmission", "SIH")));
-        web.definirSejours(registre::json);
+        web.definirRegistre(registre);
         web.definirDepotSejours(repositories.sejours());
         if (tlsMutuel) reception.exigerCertificatClient(config.booleen("reception.verifierIdentiteAppareil", true));
         revocations = new com.medmon.reception.RegistreRevocations(repositories.revocations());
