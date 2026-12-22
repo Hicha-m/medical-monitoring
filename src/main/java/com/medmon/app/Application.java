@@ -27,6 +27,7 @@ public final class Application {
         System.out.printf("Tableau de bord : https://localhost:%d/%n", poste.portWeb());
         System.out.printf("Réception des appareils : port %d (TLS)%n", poste.portReception());
         System.out.printf("État de fonctionnement : https://localhost:%d/api/sante%n", poste.portWeb());
+        System.out.printf("Administration (compte admin) : https://localhost:%d/admin.html%n", poste.portWeb());
 
         CountDownLatch arret = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {

@@ -336,4 +336,22 @@ class PostgresRepositoriesTest {
         assertEquals(1, b.size());
         assertNull(b.getFirst().points().get(1));
     }
+
+    @Test
+    void identitesChiffreesEtRevocations() throws Exception {
+        // Schéma à part : ne touche pas aux patients du poste de développement.
+        String url = URL + (URL.contains("?") ? "&" : "?") + "currentSchema=essai_chiffrement";
+        try (Connection c = connexionDirecte(); Statement st = c.createStatement()) {
+            st.execute("DROP SCHEMA IF EXISTS essai_chiffrement CASCADE");
+            st.execute("CREATE SCHEMA essai_chiffrement");
+        }
+        try {
+            com.medmon.persistance.ContratChiffrement.verifier(() -> new PostgresFabrique(url, UTILISATEUR, MOT_DE_PASSE),
+                    () -> DriverManager.getConnection(url, UTILISATEUR, MOT_DE_PASSE));
+        } finally {
+            try (Connection c = connexionDirecte(); Statement st = c.createStatement()) {
+                st.execute("DROP SCHEMA IF EXISTS essai_chiffrement CASCADE");
+            }
+        }
+    }
 }

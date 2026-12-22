@@ -1,0 +1,37 @@
+# Supervision externe du poste en ligne (docs/supervision.md) : interroge /api/sante depuis GitHub, donc même quand le
+# serveur est éteint. En cas de problème, ouvre un ticket (GitHub envoie un e-mail) ; au retour à la normale, le ferme.
+# Adresse : variable ou secret MEDMON_DOMAINE (ex. medmon.mondomaine.fr). Sans elle, rien n'est vérifié.
+# Toutes les 30 min : ≈ 1 500 minutes par mois, sous les 2 000 gratuites d'un dépôt privé.
+name: Supervision du poste
+
+on:
+  schedule: [{ cron: "7,37 * * * *" }]
+  workflow_dispatch:
+
+permissions: { contents: read, issues: write }
+concurrency: { group: supervision }
+
+jobs:
+  verifier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Interroger /api/sante
+        env:
+          DOMAINE: ${{ vars.MEDMON_DOMAINE || secrets.MEDMON_DOMAINE }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ -n "$DOMAINE" ] || { echo "::notice::MEDMON_DOMAINE absent : rien à vérifier"; exit 0; }
+          etat=0; resultat=$(scripts/superviser.sh "https://$DOMAINE") || etat=$?
+          echo "$resultat"; echo "$resultat" >> "$GITHUB_STEP_SUMMARY"
+          titre="Supervision : le poste a un problème"
+          ticket=$(gh issue list --state open --search "in:title \"$titre\"" --json number --jq '.[0].number // empty')
+          if [ "$etat" = 0 ]; then
+            [ -z "$ticket" ] || gh issue close "$ticket" --comment "Retour à la normale ($(date -u '+%d/%m %H:%M') UTC)."
+          elif [ -z "$ticket" ]; then
+            gh issue create --title "$titre" --body "$(printf '%s\n\nVu le %s UTC. Que faire : docs/supervision.md. Ce ticket se fermera tout seul au retour à la normale.' "$resultat" "$(date -u '+%d/%m %H:%M')")"
+          else
+            echo "Ticket #$ticket déjà ouvert"
+          fi
+          [ "$etat" -lt 2 ]   # en panne : l'exécution est rouge aussi
