@@ -113,6 +113,46 @@ class RolesTest {
     }
 
     @Test
+    void seulLeMedecinExporteEtChaqueExportEstTrace() throws Exception {
+        var sejour = new com.medmon.patients.Sejour("S1-1", new com.medmon.patients.Patient("800000001", "Martin", "Anne", "F",
+                java.time.LocalDate.of(1950, 3, 2), "", "A+", 165, 60, "", "", "", "", "", "", "", "", "", "", ""),
+                "USC", "104", "A", "APP-104", "BPCO", "BPCO", "Dr Roux", "Urgences", java.time.Instant.now().minusSeconds(60),
+                null, null, null);
+        serveur.definirInterop(new com.medmon.interop.ServiceInterop(() -> java.util.List.of(sejour),
+                ipp -> java.util.Optional.of(sejour).filter(s -> s.patient().ipp().equals(ipp)), s -> java.util.Map.of(),
+                new DemoWeb.MesuresMemoire(), java.util.List::of, java.time.Clock.systemUTC()));
+        String medecin = connecter(Role.MEDECIN);
+        for (Role r : new Role[]{Role.INFIRMIER, Role.ADMIN}) {
+            String c = connecter(r);
+            assertEquals(403, get("/fhir/Patient/800000001", c).statusCode(), r.name());
+            assertEquals(403, get("/hl7/oru?patient=800000001", c).statusCode(), r.name());
+        }
+        assertEquals(401, get("/fhir/Patient", null).statusCode());
+
+        var fhir = get("/fhir/Patient/800000001", medecin);
+        assertEquals(200, fhir.statusCode());
+        assertTrue(fhir.headers().firstValue("Content-Type").orElseThrow().startsWith("application/fhir+json"));
+        assertEquals("EXPORT_FHIR", traces.audit(1).get(0).action());
+        assertEquals("medecin", traces.audit(1).get(0).utilisateur());
+        assertTrue(traces.audit(1).get(0).detail().contains("800000001"));
+        assertEquals(400, get("/fhir/Observation?patient=800000001&date=ge2020-01-01&date=le2020-02-01", medecin).statusCode(),
+                "les deux bornes de date sont lues");
+        assertEquals(200, get("/hl7/oru?patient=800000001", medecin).statusCode());
+        assertEquals("EXPORT_HL7", traces.audit(1).get(0).action());
+    }
+
+    @Test
+    void acquitterArreteLEscalade() throws Exception {
+        var acquittees = new java.util.concurrent.CopyOnWriteArrayList<Long>();
+        serveur.definirEscalade(() -> "[{\"niveau\":1}]", acquittees::add);
+        String c = connecter(Role.INFIRMIER);
+        assertEquals("[{\"niveau\":1}]", get("/api/escalades", c).body());
+        assertEquals(403, get("/api/escalades", connecter(Role.ADMIN)).statusCode());
+        assertEquals(409, poster("/api/alertes/acquitter", c, "id=999").statusCode());
+        assertTrue(acquittees.isEmpty(), "un acquittement refusé n'arrête rien");
+    }
+
+    @Test
     void lAdministrateurNeVoitAucunPatient() throws Exception {
         String c = connecter(Role.ADMIN);
         for (String chemin : CLINIQUE) assertEquals(403, get(chemin, c).statusCode(), chemin);

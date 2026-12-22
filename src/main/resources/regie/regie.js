@@ -4,13 +4,22 @@
   'use strict';
 
   const PARAMS = {
-    FREQUENCE_CARDIAQUE:    { code: 'FC',   nom: 'Fréquence cardiaque', unite: 'bpm',  min: 0,  max: 220, pas: 1,   plage: '60 – 100' },
-    SATURATION_OXYGENE:     { code: 'SPO2', nom: 'Saturation O₂',       unite: '%',    min: 50, max: 100, pas: 0.5, plage: '≥ 95' },
-    PRESSION_SYSTOLIQUE:    { code: 'PAS',  nom: 'PA systolique',       unite: 'mmHg', min: 30, max: 260, pas: 1,   plage: '100 – 140' },
-    PRESSION_DIASTOLIQUE:   { code: 'PAD',  nom: 'PA diastolique',      unite: 'mmHg', min: 10, max: 160, pas: 1,   plage: '60 – 90' },
-    FREQUENCE_RESPIRATOIRE: { code: 'FR',   nom: 'Fréq. respiratoire',  unite: '/min', min: 0,  max: 60,  pas: 1,   plage: '12 – 20' },
-    TEMPERATURE:            { code: 'TEMP', nom: 'Température',         unite: '°C',   min: 30, max: 43,  pas: 0.1, plage: '36 – 38' },
+    FREQUENCE_CARDIAQUE:    { code: 'FC',   nom: 'Fréquence cardiaque', unite: 'bpm',  min: 0,  max: 220, pas: 1 },
+    SATURATION_OXYGENE:     { code: 'SPO2', nom: 'Saturation O₂',       unite: '%',    min: 50, max: 100, pas: 0.5 },
+    PRESSION_SYSTOLIQUE:    { code: 'PAS',  nom: 'PA systolique',       unite: 'mmHg', min: 30, max: 260, pas: 1 },
+    PRESSION_DIASTOLIQUE:   { code: 'PAD',  nom: 'PA diastolique',      unite: 'mmHg', min: 10, max: 160, pas: 1 },
+    FREQUENCE_RESPIRATOIRE: { code: 'FR',   nom: 'Fréq. respiratoire',  unite: '/min', min: 0,  max: 60,  pas: 1 },
+    TEMPERATURE:            { code: 'TEMP', nom: 'Température',         unite: '°C',   min: 30, max: 43,  pas: 0.1 },
   };
+  /** Seuils du patient (selon sa pathologie), envoyés par le simulateur : la même plage que sur le poste. */
+  function textePlage(def, seuil) {
+    if (!seuil) return def.code;
+    const f = (v) => String(v).replace('.', ',');
+    const plage = seuil.max >= 100 && def.code === 'SPO2' ? `≥ ${f(seuil.min)}` : `${f(seuil.min)} – ${f(seuil.max)}`;
+    const critiques = [seuil.critiqueMin == null ? null : `< ${f(seuil.critiqueMin)}`,
+      seuil.critiqueMax == null ? null : `> ${f(seuil.critiqueMax)}`].filter(Boolean).join(' ou ');
+    return `${def.code} · normale ${plage} ${def.unite}${critiques ? ` · critique ${critiques}` : ''}`;
+  }
   const DUREES = [['0', 'immédiat'], ['10s', 'en 10 s'], ['30s', 'en 30 s'], ['1m', 'en 1 min'], ['3m', 'en 3 min'], ['10m', 'en 10 min']];
   const CATEGORIES = {
     urgence: 'Urgences vitales', degradation: 'Dégradation lente', 'fausse-alerte': 'Fausses alertes',
@@ -95,6 +104,7 @@
       etat.patients = d.patients;
       etat.executions = d.executions;
       etat.hopital = !!d.hopital;
+      dessinerAmbiance(d.anomalies);
       if (!etat.focus && d.patients.length) choisirFocus(d.patients[0].appareil);
       $('#utilisateur').textContent = d.utilisateur ? '👤 ' + d.utilisateur : '';
       dessinerEtatGlobal();
@@ -106,6 +116,17 @@
     } catch (e) {
       $('#etat-global').textContent = 'Simulateur injoignable…';
     }
+  }
+
+  /** Fréquence des épisodes spontanés de toute l'unité ; une valeur venue de la configuration est ajoutée à la liste. */
+  function dessinerAmbiance(p) {
+    $('#bloc-ambiance').hidden = p == null;
+    const choix = $('#ambiance');
+    if (p == null || document.activeElement === choix) return;
+    if (![...choix.options].some((o) => Number(o.value) === p)) {
+      choix.add(el('option', { value: String(p), text: `Configuration (${String(p).replace('.', ',')})` }));
+    }
+    choix.value = [...choix.options].find((o) => Number(o.value) === p).value;
   }
 
   function dessinerEtatGlobal() {
@@ -212,8 +233,11 @@
     const z = $('#cible');
     if (!c.length) { z.textContent = 'Aucun patient ciblé.'; return; }
     const texte = c.length > 6 ? c.length + ' patients' : c.join(', ');
+    const affiche = etat.patients.find((p) => p.appareil === etat.focus);
     z.replaceChildren('Les commandes s\'appliquent à ', el('b', { text: texte }),
-      etat.selection.size ? ' (sélection)' : ' (patient affiché)');
+      etat.selection.size ? ' (sélection)' : ' (patient affiché)',
+      affiche?.pathologie ? el('span', { class: 'patient-affiche',
+        text: `Affiché : ${affiche.nom}, chambre ${affiche.chambre}, ${affiche.pathologie}` }) : '');
   }
 
   // ------------------------------------------------------------------ contrôle direct des constantes
@@ -246,7 +270,8 @@
           executer(`${def.code} ${coupe ? 'retabli' : 'coupe'}`, `${def.code} ${coupe ? 'rebranché' : 'débranché'}`);
         });
         const ligne = el('div', { class: 'param' },
-          el('div', { class: 'libelle' }, el('b', { text: def.nom }), el('span', { text: `${def.code} · normale ${def.plage} ${def.unite}` })),
+          el('div', { class: 'libelle' }, el('b', { text: def.nom }), el('span', { class: 'plage-param' }),
+            el('span', { class: 'plage-adaptee', text: 'seuils adaptés à la pathologie' })),
           el('div', { class: 'actuelle' }),
           el('div', { class: 'reglage' }, curseur, nombre, choixDuree),
           el('div', { class: 'boutons' },
@@ -266,6 +291,10 @@
       }
       if ((init || l.nombre.value === '') && x.valeur != null) { l.nombre.value = fmt(x.valeur, def.pas); l.curseur.value = x.valeur; }
       l.ligne.classList.toggle('pilote', !!x.pilote);
+      $('.plage-param', l.ligne).textContent = textePlage(def, x.seuil);
+      $('.plage-adaptee', l.ligne).hidden = !x.seuil?.adapte;
+      const hors = x.valeur != null && x.seuil && (x.valeur < x.seuil.min || x.valeur > x.seuil.max);
+      $('.actuelle', l.ligne).classList.toggle('hors-plage', !!hors);
       l.ligne.classList.toggle('coupe', x.coupe);
       $('.actuelle', l.ligne).replaceChildren(fmt(x.valeur, def.pas), el('small', { text: def.unite }));
       l.boutonCoupe.textContent = x.coupe ? 'Rebrancher' : 'Débrancher';
@@ -426,6 +455,15 @@
 
   document.querySelectorAll('.onglet').forEach((o) => o.addEventListener('click', () => changerOnglet(o.dataset.onglet)));
   document.querySelectorAll('[data-script]').forEach((b) => b.addEventListener('click', () => executer(b.dataset.script, b.textContent.trim())));
+  $('#ambiance').addEventListener('change', async (ev) => {
+    const choix = ev.target;
+    choix.blur();
+    try {
+      await poster('/api/anomalies', { probabilite: choix.value });
+      toast('Alertes spontanées : ' + choix.selectedOptions[0].text.toLowerCase());
+    } catch (e) { toast(e.message, true); }
+    rafraichir();
+  });
   $('#appliquer-anomalies').addEventListener('click', () => executer('anomalies ' + $('#anomalies').value, 'épisodes aléatoires'));
   $('#sel-tous').addEventListener('click', () => { etat.patients.forEach((p) => etat.selection.add(p.appareil)); dessinerPatients(); dessinerCible(); });
   $('#sel-aucun').addEventListener('click', () => { etat.selection.clear(); dessinerPatients(); dessinerCible(); });

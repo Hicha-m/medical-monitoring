@@ -1,46 +1,53 @@
 /*
- * Parcours de test de bout en bout (A à Z) du poste de surveillance.
+ * Parcours de test de bout en bout (A à Z) : la démonstration de la soutenance, vérifiée étape par étape.
  *
- * Lance l'application et le simulateur, pilote un vrai navigateur (Playwright / Chromium),
- * injecte un appareil de test en TLS pour provoquer des alertes de façon déterministe,
- * et vérifie à chaque étape l'interface ET la base PostgreSQL. Enregistre une vidéo,
- * des captures et un rapport Markdown.
+ * Lance le poste et le simulateur avec les réglages de deploiement/demo.properties, ouvre quatre écrans dans un vrai
+ * navigateur (infirmier, médecin, administrateur, régie), déclenche tout depuis la régie comme pendant la démo, et
+ * vérifie à chaque étape l'interface ET la base PostgreSQL. Enregistre un rapport, des captures et une vidéo montée
+ * avec légendes et son : la vidéo de secours si la démonstration en direct ne marche pas.
  *
- * Prérequis : `mvn package`, `./scripts/generer-certificat.sh`, PostgreSQL démarré, Playwright installé.
+ * Tout est isolé : base « medmon_parcours » créée puis supprimée, comptes et clé de chiffrement jetables.
+ *
+ * Prérequis : `mvn package`, PostgreSQL démarré, Playwright installé, ports 8443, 8444 et 9443 libres. ffmpeg pour la vidéo.
  * Usage     : node e2e/parcours.js [dossierSortie]
  */
 'use strict';
 
 const { chromium } = require('playwright');
 const { spawn, execFileSync } = require('child_process');
-const tls = require('tls');
+const crypto = require('crypto');
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
+const tls = require('tls');
+const { Montage, NAVIGATEUR, ECRAN } = require('./camera');
 
 const RACINE = path.resolve(__dirname, '..');
 const SORTIE = path.resolve(process.argv[2] || path.join(RACINE, 'target', 'parcours'));
+const PRIVE = path.join(RACINE, 'target', 'parcours-prive');   // comptes et clé : jamais dans le dossier de sortie
 const CLASSPATH = `${RACINE}/target/medical-monitoring.jar:${RACINE}/target/lib/*`;
-const URL = 'https://localhost:8443/';
-const PORT_RECEPTION = 9443;
-const DB = { hote: 'localhost', base: 'medmon', utilisateur: 'medmon', motDePasse: 'medmon' };
+const POSTE = 'https://localhost:8443/';
+const REGIE = 'https://localhost:8444/';
+const DB = { hote: 'localhost', base: 'medmon_parcours', utilisateur: 'medmon', motDePasse: 'medmon' };
+const LITS = 12;
 
-fs.mkdirSync(SORTIE, { recursive: true });
 const resultats = [];
-const erreursConsole = [];
+const erreursPage = [];
 let numeroCapture = 0;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ------------------------------------------------------------------ outils
 
-function sql(requete) {
-  return execFileSync('psql', ['-h', DB.hote, '-U', DB.utilisateur, '-d', DB.base, '-tAc', requete],
-      { env: { ...process.env, PGPASSWORD: DB.motDePasse } }).toString().trim();
+function psql(base, requete) {
+  return execFileSync('psql', ['-h', DB.hote, '-U', DB.utilisateur, '-d', base, '-qtAc', requete],
+    { env: { ...process.env, PGPASSWORD: DB.motDePasse }, stdio: ['ignore', 'pipe', 'pipe'] }).toString().trim();
 }
+const sql = (requete) => psql(DB.base, requete);
 
-function lancerJava(classe, args = [], journal) {
+function lancerJava(classe, args, journal) {
   const p = spawn('java', ['-Dstdout.encoding=UTF-8', '-Dstderr.encoding=UTF-8', '-cp', CLASSPATH, classe, ...args],
-      { cwd: RACINE, stdio: ['ignore', 'pipe', 'pipe'] });
-  const flux = fs.createWriteStream(path.join(SORTIE, journal), { flags: 'a' });
+    { cwd: RACINE, stdio: ['ignore', 'pipe', 'pipe'] });
+  const flux = fs.createWriteStream(path.join(PRIVE, journal), { flags: 'a' });
   p.stdout.pipe(flux); p.stderr.pipe(flux);
   return p;
 }
@@ -50,283 +57,512 @@ function arreter(p) {
     if (!p || p.exitCode !== null) return r();
     p.once('exit', r);
     p.kill('SIGTERM');
-    setTimeout(() => { if (p.exitCode === null) p.kill('SIGKILL'); }, 5000);
+    setTimeout(() => { if (p.exitCode === null) p.kill('SIGKILL'); }, 5000).unref();
   });
 }
 
 async function attendre(cond, description, delaiMs = 15000) {
   const debut = Date.now();
-  let derniere;
   while (Date.now() - debut < delaiMs) {
-    try { derniere = await cond(); if (derniere) return derniere; } catch (e) { derniere = e.message; }
-    await pause(250);
+    try { const v = await cond(); if (v) return v; } catch { /* pas encore prêt */ }
+    await pause(200);
   }
   throw new Error(`délai dépassé (${delaiMs / 1000} s) : ${description}`);
 }
 
-/** Appareil de test : connexion TLS directe au port de réception, comme un vrai appareil. */
-class AppareilTest {
-  constructor(id, patient, chambre) { Object.assign(this, { id, patient, chambre }); }
-  connecter() {
-    return new Promise((ok, ko) => {
-      this.socket = tls.connect({ host: 'localhost', port: PORT_RECEPTION, rejectUnauthorized: false }, ok);
-      this.socket.once('error', ko);
-    });
-  }
-  brut(ligne) { this.socket.write(ligne + '\n'); }
-  envoyer(fc) { this.brut(`MESURE|v1|${this.id}|${this.patient}|${this.chambre}|FREQUENCE_CARDIAQUE|${fc.toFixed(2)}|${Date.now()}`); }
-  /** Envoie la même valeur chaque seconde (un appareil qui se tait passe « hors ligne »). */
-  maintenir(fc) { this.arreterEnvoi(); this.envoyer(fc); this.minuterie = setInterval(() => this.envoyer(fc), 1000); }
-  arreterEnvoi() { clearInterval(this.minuterie); }
-  fermer() { this.arreterEnvoi(); this.socket?.end(); }
-}
+function verifier(condition, message) { if (!condition) throw new Error(message); }
 
+const portLibre = (port) => new Promise((ok) => {
+  const s = net.connect(port, 'localhost');
+  s.once('connect', () => { s.destroy(); ok(false); });
+  s.once('error', () => ok(true));
+});
+
+/** Une étape qui échoue n'arrête pas le parcours : les suivantes disent si le reste marche. */
 async function etape(nom, fn) {
   const debut = Date.now();
   process.stdout.write(`• ${nom} … `);
   try {
-    const detail = await fn();
-    resultats.push({ nom, ok: true, ms: Date.now() - debut, detail: detail || '' });
+    const detail = await fn() || '';
+    resultats.push({ nom, ok: true, ms: Date.now() - debut, detail });
     console.log(`OK${detail ? ` (${detail})` : ''}`);
   } catch (e) {
-    resultats.push({ nom, ok: false, ms: Date.now() - debut, detail: e.message });
+    resultats.push({ nom, ok: false, ms: Date.now() - debut, detail: e.message.split('\n')[0] });
     console.log(`ÉCHEC : ${e.message}`);
   }
 }
 
 async function capture(page, nom) {
-  const fichier = `${String(++numeroCapture).padStart(2, '0')}-${nom}.png`;
-  await page.screenshot({ path: path.join(SORTIE, fichier) });
-  return fichier;
+  await page.screenshot({ path: path.join(SORTIE, `${String(++numeroCapture).padStart(2, '0')}-${nom}.png`) });
+}
+
+/** Rend le pointeur visible dans la vidéo : l'image envoyée par le navigateur ne contient pas la souris. */
+const pointeur = () => addEventListener('DOMContentLoaded', () => {
+  const p = document.createElement('div');
+  Object.assign(p.style, { position: 'fixed', left: '-60px', top: '0', width: '26px', height: '26px', margin: '-13px', zIndex: 99999,
+    border: '3px solid #ffd54a', borderRadius: '50%', pointerEvents: 'none', transition: 'transform .15s, background .15s' });
+  document.documentElement.append(p);
+  addEventListener('mousemove', (e) => { p.style.left = `${e.clientX}px`; p.style.top = `${e.clientY}px`; }, true);
+  addEventListener('mousedown', () => { p.style.transform = 'scale(.6)'; p.style.background = 'rgba(255,213,74,.6)'; }, true);
+  addEventListener('mouseup', () => setTimeout(() => { p.style.transform = ''; p.style.background = ''; }, 200), true);
+});
+
+/** Clic avec déplacement visible de la souris. */
+async function cliquer(page, cible) {
+  const l = typeof cible === 'string' ? page.locator(cible).first() : cible;
+  await l.scrollIntoViewIfNeeded();
+  const b = await l.boundingBox();
+  if (b) await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 12 });
+  await pause(350);
+  await l.click();
+}
+
+// ------------------------------------------------------------------ préparation
+
+function preparer() {
+  fs.rmSync(PRIVE, { recursive: true, force: true });
+  fs.mkdirSync(PRIVE, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(SORTIE, { recursive: true });
+  if (!fs.existsSync(path.join(RACINE, 'certs/appareils/SIH.p12'))
+      || !fs.existsSync(path.join(RACINE, `certs/appareils/APP-${100 + LITS}.p12`))) {
+    execFileSync('./scripts/generer-certificat.sh', [String(LITS)], { cwd: RACINE, stdio: 'inherit' });
+  }
+  psql('postgres', `DROP DATABASE IF EXISTS ${DB.base}`);
+  psql('postgres', `CREATE DATABASE ${DB.base}`);
+
+  const reglages = path.join(PRIVE, 'parcours.properties');
+  fs.writeFileSync(reglages, `${fs.readFileSync(path.join(RACINE, 'deploiement/demo.properties'), 'utf8')}
+simulateur.nombreAppareils=${LITS}
+simulateur.probabiliteAnomalie=0
+db.url=jdbc:postgresql://${DB.hote}:5432/${DB.base}
+db.utilisateur=${DB.utilisateur}
+db.motdepasse=${DB.motDePasse}
+db.chiffrement.fichierCle=${PRIVE}/cle.key
+web.comptes=${PRIVE}/comptes.properties
+simulateur.regie.comptes=${PRIVE}/admins.properties
+`);
+  const mdp = {};
+  for (const [id, fichier, role] of [['infirmier', 'comptes', 'infirmier'], ['medecin', 'comptes', 'medecin'],
+    ['admin', 'comptes', 'admin'], ['admin', 'admins', 'admin']]) {
+    const m = crypto.randomBytes(12).toString('hex');
+    execFileSync('java', ['-cp', CLASSPATH, 'com.medmon.securite.OutilCompte', id, `${PRIVE}/${fichier}.properties`, role],
+      { input: `${m}\n`, stdio: ['pipe', 'ignore', 'pipe'] });
+    mdp[`${fichier}.${id}`] = m;
+  }
+  return { reglages, mdp };
 }
 
 // ------------------------------------------------------------------ parcours
 
 (async () => {
   const debutParcours = Date.now();
-  // Base joignable ? Sinon inutile d'aller plus loin.
-  try { sql('SELECT 1'); } catch (e) {
-    console.error('PostgreSQL injoignable (docker compose up -d postgres ?) :', e.message);
+  try { psql('postgres', 'SELECT 1'); } catch (e) {
+    console.error('PostgreSQL injoignable (docker compose -f docker-compose.dev.yml up -d ?) :', e.message);
     process.exit(2);
   }
-  // Base propre pour un parcours reproductible.
-  try { sql('TRUNCATE mesure, alerte'); } catch { /* tables créées au premier démarrage */ }
-  const configSimu = path.join(SORTIE, 'simulateur.properties');
-  fs.writeFileSync(configSimu, 'simulateur.nombreAppareils=6\nsimulateur.periodeMs=1000\nsimulateur.probabiliteAnomalie=0.03\n');
+  for (const port of [8443, 8444, 9443]) {
+    if (!await portLibre(port)) { console.error(`Le port ${port} est déjà pris : arrêter d'abord le poste ou le simulateur.`); process.exit(2); }
+  }
+  const { reglages, mdp } = preparer();
+  let poste = lancerJava('com.medmon.app.Application', [reglages], 'poste.log');
+  let simulateur = null;
+  const navigateur = await chromium.launch({ ...NAVIGATEUR, handleSIGINT: false, handleSIGTERM: false });
+  const montage = new Montage(SORTIE);
+  const nettoyer = async () => {
+    await navigateur.close().catch(() => {});
+    await arreter(simulateur);
+    await arreter(poste);
+    try { psql('postgres', `DROP DATABASE IF EXISTS ${DB.base}`); } catch { /* base encore occupée : sans gravité */ }
+    fs.rmSync(PRIVE, { recursive: true, force: true });
+  };
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => nettoyer().finally(() => process.exit(130)));
 
-  let app = lancerJava('com.medmon.app.Application', [], 'application.log');
-  let simu = null;
-  const navigateur = await chromium.launch();
-  const contexte = await navigateur.newContext({
-    viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, ignoreHTTPSErrors: true,
-    recordVideo: { dir: SORTIE, size: { width: 1440, height: 900 } },
-  });
-  const page = await contexte.newPage();
-  page.on('console', (m) => { if (m.type() === 'error') erreursConsole.push(m.text()); });
-  page.on('pageerror', (e) => erreursConsole.push(e.message));
+  async function ecran(url) {
+    const contexte = await navigateur.newContext({ ...ECRAN,
+      ignoreHTTPSErrors: true, locale: 'fr-FR', timezoneId: 'Europe/Paris' });
+    await contexte.addInitScript(pointeur);
+    const page = await contexte.newPage();
+    page.on('console', (m) => { if (m.type() === 'error') erreursPage.push(m.text()); });
+    page.on('pageerror', (e) => erreursPage.push(`JS : ${e.message}`));
+    await attendre(async () => { await page.goto(url, { timeout: 2000 }); return true; }, `${url} accessible`, 25000);
+    await montage.suivre(page);
+    return page;
+  }
+  async function connecter(page, identifiant, motDePasse) {
+    await page.fill('#identifiant', identifiant);
+    await page.fill('#motdepasse', motDePasse);
+    await pause(400);
+    await cliquer(page, 'button[type=submit]');
+    await page.waitForURL((u) => !u.pathname.includes('connexion'), { timeout: 10000 });
+  }
 
-  const texte = (sel) => page.locator(sel).first().innerText();
-  const carte = (ch) => page.locator(`.carte[data-chambre="${ch}"]`);
-  const classesCarte = (ch) => carte(ch).getAttribute('class');
-  const appareil = new AppareilTest('APP-199', 'PAT-099', '199');
+  const sons = new Map();   // heure → alarme jouée par l'écran de l'infirmier (la page les oublie si elle est rechargée)
+  const releverSons = async () => {
+    for (const x of await inf.evaluate(() => window.medmonSons || [])) sons.set(x.a, x);
+  };
+  let inf, med, adm, reg, A, B, C, D;   // écrans, puis les patients de l'histoire
+  // Délai court : la page peut changer pendant qu'on cherche un élément (retour à la connexion) ; attendre() réessaie.
+  const texte = (p, sel) => p.locator(sel).first().innerText({ timeout: 2000 });
+  const carte = (p, x) => p.locator(`.carte[data-chambre="${x.chambre}"]`);
+  const classes = (p, x) => carte(p, x).getAttribute('class');
+  const etatRegie = () => reg.evaluate(() => fetch('/api/etat').then((r) => r.json()));
+  const sante = () => inf.evaluate(() => fetch('/api/sante').then((r) => r.json()));
+  const alertes = (x, suite = '') => Number(sql(`SELECT count(*) FROM alerte WHERE patient_id='${x.patient}' ${suite}`));
+  const parametre = (nom) => reg.locator('.param', { hasText: nom });
 
-  await etape("1. Démarrage du poste : la page s'ouvre et se connecte en temps réel", async () => {
-    await attendre(async () => {
-      if (app.exitCode !== null) throw new Error("l'application s'est arrêtée, voir application.log");
-      try { await page.goto(URL, { timeout: 2000 }); return true; } catch { return false; }
-    }, 'page accessible', 20000);
-    await attendre(async () => (await texte('#connexion')).includes('Temps réel'), 'indicateur « Temps réel »');
-    await capture(page, 'poste-vide');
-    return 'indicateur « Temps réel »';
-  });
+  /** Dans la régie : affiche ce patient et l'onglet voulu. */
+  async function piloter(x, onglet = 'patient') {
+    await cliquer(reg, reg.locator('.carte-patient', { hasText: x.appareil }).locator('.nom'));
+    await cliquer(reg, `[data-onglet="${onglet}"]`);
+  }
+  async function consigne(nom, valeur) {
+    const l = parametre(nom);
+    await l.locator('select').selectOption('0');
+    await l.locator('input[type=number]').fill(String(valeur));
+    await cliquer(reg, l.getByRole('button', { name: 'Appliquer' }));
+  }
+  async function scenario(titre) {
+    const s = reg.locator('.scenario', { hasText: titre }).first();
+    await cliquer(reg, s.getByRole('button', { name: 'Lancer sur la cible' }));
+  }
 
-  await etape('2. Les 6 appareils simulés se connectent et chaque chambre apparaît', async () => {
-    simu = lancerJava('com.medmon.simulateur.Simulateur', [configSimu], 'simulateur.log');
-    await attendre(async () => (await page.locator('.carte').count()) >= 6, '6 cartes');
-    await attendre(async () => (await texte('#kpi-appareils')) === '6', 'KPI 6 appareils en ligne');
-    await pause(30000);   // laisse les courbes se remplir (30 s de données)
-    await capture(page, 'six-chambres');
-    return `${await page.locator('.carte').count()} cartes, ${await texte('#kpi-appareils')} appareils en ligne`;
-  });
+  try {
+    await etape('1. Sans connexion : aucune donnée, la page renvoie au formulaire', async () => {
+      inf = await ecran(POSTE);
+      montage.antenne(inf, 'Le poste de surveillance : connexion de l’infirmier');
+      verifier(inf.url().includes('connexion'), `page ouverte sans session : ${inf.url()}`);
+      const statut = await inf.evaluate(() => fetch('/api/sejours').then((r) => r.status));
+      verifier(statut === 401, `/api/sejours sans session : HTTP ${statut}`);
+      await capture(inf, 'connexion');
+      await pause(1200);
+      await connecter(inf, 'infirmier', mdp['comptes.infirmier']);
+      await attendre(async () => (await texte(inf, '#connexion')).includes('Temps réel'), 'indicateur « Temps réel »');
+      montage.coupe();
+      return '401 sur l’API, puis « Temps réel » une fois connecté';
+    });
 
-  await etape('3. Robustesse : une ligne invalide est rejetée sans couper la connexion', async () => {
-    await appareil.connecter();
-    appareil.brut('CECI N EST PAS UNE MESURE');
-    appareil.brut('MESURE|v1|APP-199|PAT-099|199|INCONNU|12|0');
-    appareil.maintenir(75);
-    await attendre(async () => (await carte('199').count()) === 1, 'carte de la chambre 199');
-    await attendre(async () => (await carte('199').locator('.valeur').innerText()) === '75', 'valeur 75');
-    const enBase = Number(sql("SELECT count(*) FROM mesure WHERE patient_id='PAT-099'"));
-    if (enBase < 1) throw new Error('aucune mesure PAT-099 en base');
-    return `chambre 199 affichée à 75 bpm, ${enBase} mesure(s) en base`;
-  });
+    await etape('2. TLS mutuel : une connexion sans certificat d’appareil est refusée', async () => {
+      const refus = await new Promise((ok) => {
+        const s = tls.connect({ host: 'localhost', port: 9443, rejectUnauthorized: false }, () => s.write('CECI\n'));
+        s.once('error', (e) => ok(e.code || e.message));
+        s.once('close', () => ok('connexion fermée'));
+        setTimeout(() => { s.destroy(); ok(null); }, 5000).unref();
+      });
+      verifier(refus, 'la connexion est restée ouverte');
+      return refus;
+    });
 
-  await etape('4. Tachycardie à 150 bpm : alerte HAUTE sur la carte, le bandeau, le badge et en base', async () => {
-    appareil.maintenir(150);
-    await attendre(async () => (await classesCarte('199')).includes('HAUTE'), 'carte 199 en HAUTE', 5000);
-    await attendre(async () => (await texte('#liste-alertes')).includes('Ch. 199'), 'bandeau');
-    const badge = await texte('#badge-alertes');
-    const base = sql("SELECT niveau || ' ' || valeur_declenchement FROM alerte WHERE patient_id='PAT-099' AND fin IS NULL");
-    if (!base.startsWith('HAUTE')) throw new Error(`base : « ${base} »`);
-    await capture(page, 'alerte-haute');
-    return `base : ${base} ; badge : ${badge}`;
-  });
+    await etape('3. Les appareils se connectent, chaque patient admis a sa carte', async () => {
+      simulateur = lancerJava('com.medmon.simulateur.Simulateur', [reglages], 'simulateur.log');
+      montage.antenne(inf, 'Les moniteurs se connectent en TLS mutuel : les patients apparaissent');
+      await attendre(async () => (await inf.locator('.carte').count()) >= 6, 'cartes', 20000);
+      await attendre(async () => (await sante()).appareilsConnectes > (await inf.locator('.carte').count()), 'appareils et SIH connectés');
+      await pause(6000);
+      const cartes = await inf.locator('.carte').count();
+      const sejours = Number(sql('SELECT count(*) FROM sejour WHERE sortie IS NULL'));
+      verifier(cartes === sejours, `${cartes} cartes, ${sejours} séjours en base`);
+      const clair = sql('SELECT nom FROM patient LIMIT 1');
+      const affiches = await inf.locator('.carte').allInnerTexts();
+      verifier(!affiches.some((t) => t.toUpperCase().includes(clair.toUpperCase())), 'nom lisible en base');
+      await capture(inf, 'vue-ensemble');
+      montage.coupe();
+      return `${cartes} patients, noms chiffrés en base`;
+    });
 
-  await etape('5. Clic sur l’alerte du bandeau : le détail du patient s’ouvre avec sa tendance', async () => {
-    await page.locator('#liste-alertes button[data-chambre="199"]').click();
-    await attendre(async () => page.locator('#detail').isVisible(), 'tiroir visible');
-    const titre = await texte('#detail-titre');
-    if (titre !== 'PAT-099') throw new Error(`titre ${titre}`);
-    await attendre(async () => page.locator('#detail-alerte').isVisible(), 'bloc alerte');
-    await attendre(async () => (await texte('#detail-stats')).includes('Maximum'), 'statistiques');
-    await pause(1500);
-    await capture(page, 'detail-patient');
-    return (await texte('#detail-stats')).replace(/\s+/g, ' ');
-  });
+    await etape('4. La régie : comptes séparés, mêmes seuils que le poste pour chaque patient', async () => {
+      reg = await ecran(REGIE);
+      montage.antenne(reg, 'La régie : le panneau qui pilote les patients simulés (compte séparé)');
+      await connecter(reg, 'admin', mdp['admins.admin']);
+      await reg.locator('.carte-patient').first().waitFor();
+      const presents = (await etatRegie()).patients.filter((p) => !p.enVeille);
+      // A : saturation normale plus basse que d'habitude (BPCO...) ; les autres : patients quelconques.
+      A = presents.find((p) => p.parametres.some((x) => x.type === 'SATURATION_OXYGENE' && x.seuil?.adapte && x.seuil.min <= 90));
+      verifier(A, 'aucun patient avec une saturation adaptée');
+      [B, C, D] = presents.filter((p) => p !== A);
+      const s = A.parametres.find((x) => x.type === 'SATURATION_OXYGENE').seuil;
+      montage.antenne(reg, `Chambre ${A.chambre}, ${A.pathologie} : seuils adaptés, saturation normale dès ${s.min} %`);
+      await piloter(A);
+      await parametre('Saturation').scrollIntoViewIfNeeded();
+      verifier((await parametre('Saturation').innerText()).includes('adaptés'), 'mention « seuils adaptés » absente');
+      verifier((await carte(inf, A).innerText()).includes(`${s.min}–`), `le poste n'affiche pas ${s.min} pour la chambre ${A.chambre}`);
+      await capture(reg, 'regie-seuils-adaptes');
+      await pause(3000);
+      return `${A.pathologie}, SpO2 normale dès ${s.min} % dans la régie et sur le poste`;
+    });
 
-  await etape('6. Changement de période (30 min) dans le détail', async () => {
-    await page.locator('#detail-plages button[data-minutes="30"]').click();
-    await attendre(async () => (await page.locator('#detail-plages button[data-minutes="30"]').getAttribute('aria-pressed')) === 'true', 'bouton 30 min');
-    await pause(800);
-    return 'période 30 min affichée';
-  });
+    await etape('5. 90 % de saturation : normal pour ce patient, aucune alerte', async () => {
+      montage.antenne(reg, 'On impose 90 % : ce serait critique pour un autre patient');
+      await consigne('Saturation', 90);
+      await pause(1500);
+      montage.antenne(inf, 'Sur le poste : 90 % reste vert, aucune alerte inutile');
+      await carte(inf, A).scrollIntoViewIfNeeded();
+      await pause(13000);
+      verifier(alertes(A) === 0, `${alertes(A)} alerte(s) en base`);
+      verifier(!/HAUTE|BASSE/.test(await classes(inf, A)), 'carte en alerte');
+      await capture(inf, 'pas-d-alerte-a-90');
+      montage.coupe();
+      return 'aucune alerte après 13 s (confirmation : 10 s au plus)';
+    });
 
-  await etape("7. Acquittement de l'alerte par le soignant", async () => {
-    const avant = await texte('#badge-alertes').catch(() => '0');
-    await page.locator('#detail-acquitter').click();
-    await attendre(async () => (await texte('#detail-acquitter')) === 'Acquittée', 'bouton « Acquittée »');
-    await attendre(async () => (await classesCarte('199')).includes('acquittee'), 'carte acquittée');
-    const apres = (await page.locator('#badge-alertes').isVisible()) ? await texte('#badge-alertes') : '0';
-    await capture(page, 'alerte-acquittee');
-    return `badge ${avant} → ${apres}`;
-  });
+    await etape('6. Fausse alerte : l’oxymètre bouge, le poste ne sonne pas', async () => {
+      montage.antenne(reg, 'Fausse alerte : l’oxymètre se déplace, 72 % pendant 2 secondes');
+      await piloter(B, 'scenarios');
+      await scenario('Oxymètre déplacé');
+      montage.antenne(inf, `Chambre ${B.chambre} : la chute est trop brève pour être vraie, pas d’alarme`);
+      await carte(inf, B).scrollIntoViewIfNeeded();
+      await pause(7000);
+      verifier(alertes(B) === 0, 'une alerte a été levée');
+      montage.coupe();
+      return 'aucune alerte';
+    });
 
-  await etape('8. Retour à la normale (72 bpm) : l’alerte se ferme partout', async () => {
-    appareil.maintenir(72);
-    await attendre(async () => !(await classesCarte('199')).includes('HAUTE'), 'carte 199 normale', 5000);
-    const ouvertes = sql("SELECT count(*) FROM alerte WHERE patient_id='PAT-099' AND fin IS NULL");
-    if (ouvertes !== '0') throw new Error(`${ouvertes} alerte(s) encore ouverte(s) en base`);
-    await attendre(async () => (await texte('#detail-alertes')).includes('durée'), 'historique du patient');
-    return 'alerte fermée en base et à l’écran';
-  });
+    let debutAlerte;
+    await etape('7. Vraie urgence : alerte critique à l’écran, au son et en base', async () => {
+      montage.antenne(reg, `Vraie urgence : la saturation de la chambre ${A.chambre} tombe à 78 %`);
+      await piloter(A);
+      await consigne('Saturation', 78);
+      montage.antenne(inf, 'Le poste confirme en 3 secondes, puis sonne');
+      await inf.evaluate(() => scrollTo({ top: 0 }));
+      await attendre(async () => (await classes(inf, A)).includes('BASSE'), 'carte en alerte', 8000);
+      debutAlerte = Date.now();
+      verifier((await texte(inf, '#liste-alertes')).includes(A.chambre), 'chambre absente du bandeau');
+      await attendre(() => inf.evaluate(() => window.medmonSons.some((s) => s.motif === 'critique')), 'alarme sonore', 3000);
+      const base = await attendre(() => sql(`SELECT gravite || ' ' || niveau FROM alerte WHERE patient_id='${A.patient}' AND fin IS NULL`), 'alerte en base');
+      verifier(base === 'CRITIQUE BASSE', `base : ${base}`);
+      await pause(5000);
+      await capture(inf, 'alerte-critique');
+      montage.coupe();
+      return `${base} en base, alarme sonore jouée`;
+    });
 
-  await etape('9. Bradycardie à 40 bpm : alerte BASSE (ambre)', async () => {
-    appareil.maintenir(40);
-    await attendre(async () => (await classesCarte('199')).includes('BASSE'), 'carte 199 en BASSE', 5000);
-    const base = sql("SELECT niveau FROM alerte WHERE patient_id='PAT-099' AND fin IS NULL");
-    if (base !== 'BASSE') throw new Error(`base : ${base}`);
-    await pause(1200);
-    await capture(page, 'alerte-basse-detail');
-    return 'alerte BASSE en base et à l’écran';
-  });
+    await etape('8. Personne ne répond : rappel, puis appel du médecin', async () => {
+      med = await ecran(POSTE);
+      await connecter(med, 'medecin', mdp['comptes.medecin']);
+      await attendre(async () => (await texte(inf, '#liste-alertes')).includes('sans réponse'), 'rappel dans le bandeau', 30000);
+      const rappel = Math.round((Date.now() - debutAlerte) / 1000);
+      montage.antenne(inf, 'Personne n’acquitte : rappel, l’alarme insiste');
+      await pause(5000);
+      montage.coupe();
+      await attendre(() => med.locator('#appel-medecin').isVisible(), 'appel du médecin', 35000);
+      const appel = Math.round((Date.now() - debutAlerte) / 1000);
+      montage.antenne(med, 'Toujours personne : le médecin est appelé sur son écran');
+      await pause(4000);
+      await capture(med, 'medecin-appele');
+      const n = Number(sql("SELECT count(*) FROM journal_audit WHERE action='ESCALADE'"));
+      verifier(n === 2, `${n} escalades au journal d'audit`);
+      verifier((await texte(med, '#appel-titre')).includes('Vous êtes appelé'), 'le message ne s’adresse pas au médecin');
+      return `rappel après ${rappel} s, médecin après ${appel} s, 2 lignes au journal d’audit`;
+    });
 
-  await etape('10. Fermeture du détail (Échap) et filtre « En alerte »', async () => {
-    await page.keyboard.press('Escape');
-    await attendre(async () => !(await page.locator('#detail').isVisible()), 'tiroir fermé');
-    await page.locator('#filtres button[data-filtre="alerte"]').click();
-    await pause(300);
-    const visibles = await page.locator('.carte:visible').count();
-    const enAlerte = await page.locator('.carte.HAUTE:visible, .carte.BASSE:visible').count();
-    if (visibles !== enAlerte || visibles < 1) throw new Error(`${visibles} visibles dont ${enAlerte} en alerte`);
-    await capture(page, 'filtre-en-alerte');
-    await page.locator('#filtres button[data-filtre="toutes"]').click();
-    return `${visibles} chambre(s) affichée(s), toutes en alerte`;
-  });
+    await etape('9. Le médecin ouvre le dossier et acquitte : l’alarme s’arrête partout', async () => {
+      await cliquer(med, '#appel-ouvrir');
+      await med.locator('#detail-acquitter').waitFor();
+      montage.antenne(med, 'Le dossier du patient : motif, antécédents, constantes');
+      await pause(3000);
+      await capture(med, 'dossier');
+      await cliquer(med, '#detail-acquitter');
+      await attendre(() => sql(`SELECT acquittee_par FROM alerte WHERE patient_id='${A.patient}' AND fin IS NULL`) === 'medecin', 'acquittement en base');
+      await attendre(async () => (await classes(inf, A)).includes('acquittee'), 'carte acquittée chez l’infirmier', 5000);
+      verifier(!await inf.locator('#appel-medecin').isVisible(), 'appel encore affiché chez l’infirmier');
+      const sons = await inf.evaluate(() => window.medmonSons.length);
+      await pause(6500);
+      verifier(await inf.evaluate(() => window.medmonSons.length) === sons, 'l’alarme sonne encore après l’acquittement');
+      return 'acquittée par « medecin » en base, silence sur l’autre écran';
+    });
 
-  await etape('11. Journal des alertes : historique 24 h, cohérent avec la base', async () => {
-    await page.locator('.menu a[data-vue="journal"]').click();
-    await attendre(async () => page.locator('#vue-journal').isVisible(), 'vue journal');
-    const lignes = await page.locator('#journal-corps tr').count();
-    const enBase = Number(sql('SELECT count(*) FROM alerte'));
-    if (lignes !== enBase) throw new Error(`${lignes} lignes affichées, ${enBase} en base`);
-    await capture(page, 'journal');
-    await page.locator('#journal-corps tr', { hasText: 'PAT-099' }).first().click();
-    await attendre(async () => (await texte('#detail-titre')) === 'PAT-099', 'détail depuis le journal');
-    await page.keyboard.press('Escape');
-    await page.locator('.menu a[data-vue="ensemble"]').click();
-    return `${lignes} alertes affichées = ${enBase} en base`;
-  });
+    await etape('10. Courbe du patient et export HL7 FHIR, réservé au médecin', async () => {
+      montage.antenne(med, 'La courbe de la saturation, avec la plage normale de ce patient');
+      await cliquer(med, med.locator('#detail-valeurs button', { hasText: 'Saturation' }));
+      await med.locator('#detail-canvas').scrollIntoViewIfNeeded();
+      await pause(3500);
+      await capture(med, 'courbe');
+      montage.antenne(med, 'Export pour un autre logiciel de l’hôpital : HL7 FHIR ou HL7 v2');
+      await med.locator('#detail-exports').scrollIntoViewIfNeeded();
+      await pause(1000);
+      const telechargement = med.waitForEvent('download');
+      await cliquer(med, '#export-fhir');
+      const fhir = JSON.parse(fs.readFileSync(await (await telechargement).path(), 'utf8'));
+      verifier(fhir.resourceType === 'Bundle' && fhir.entry.length >= 3, 'ressource FHIR inattendue');
+      const statut = await inf.evaluate((ipp) => fetch(`/fhir/Patient/${ipp}`).then((r) => r.status), A.patient);
+      verifier(statut === 403, `export par l'infirmier : HTTP ${statut}`);
+      await pause(2000);
+      await med.keyboard.press('Escape');
+      montage.coupe();
+      return `Bundle de ${fhir.entry.length} ressources ; infirmier : 403`;
+    });
 
-  await etape('12. Rechargement de la page : état et acquittements conservés', async () => {
-    await page.reload();
-    await attendre(async () => (await texte('#connexion')).includes('Temps réel'), 'reconnexion');
-    await attendre(async () => (await classesCarte('199')).includes('BASSE'), 'alerte BASSE restaurée');
-    return 'alerte en cours retrouvée après rechargement';
-  });
+    await etape('11. Retour à la normale : l’alerte se ferme toute seule', async () => {
+      await piloter(A);
+      await cliquer(reg, parametre('Saturation').getByRole('button', { name: 'Auto' }));
+      await attendre(async () => !(await classes(inf, A)).includes('BASSE'), 'carte normale', 40000);
+      await attendre(() => alertes(A, 'AND fin IS NULL') === 0, 'alerte fermée en base');
+      return 'fermée à l’écran et en base';
+    });
 
-  await etape('13. Appareil muet : la chambre passe « Hors ligne » après 5 s', async () => {
-    appareil.arreterEnvoi();
-    await attendre(async () => (await classesCarte('199')).includes('silencieuse'), 'carte 199 silencieuse', 10000);
-    await capture(page, 'appareil-silencieux');
-    return `KPI : ${await texte('#kpi-appareils')}${await texte('#kpi-appareils-total')} en ligne`;
-  });
+    await etape('12. Arrêt cardiaque : plusieurs alertes critiques, l’infirmier prend en charge', async () => {
+      montage.antenne(reg, `Scénario de la bibliothèque : arrêt cardiaque, chambre ${C.chambre}`);
+      await piloter(C, 'scenarios');
+      await scenario('Arrêt cardiaque (décès)');
+      await pause(1200);
+      montage.antenne(inf, 'La fréquence s’emballe, puis tombe à zéro');
+      await inf.evaluate(() => scrollTo({ top: 0 }));
+      await carte(inf, C).scrollIntoViewIfNeeded();
+      await attendre(() => alertes(C, "AND gravite='CRITIQUE' AND type='FREQUENCE_CARDIAQUE' AND niveau='BASSE' AND fin IS NULL") === 1, 'asystolie en base', 25000);
+      await attendre(() => alertes(C, "AND gravite='CRITIQUE' AND fin IS NULL") >= 3, 'FC, SpO2 et FR critiques', 20000);
+      await capture(inf, 'arret-cardiaque');
+      await cliquer(inf, carte(inf, C));
+      montage.antenne(inf, 'L’infirmier ouvre le patient et acquitte');
+      await pause(1000);
+      await cliquer(inf, '#detail-acquitter');
+      await attendre(() => alertes(C, "AND acquittee_par='infirmier'") >= 1, 'acquittement en base');
+      await pause(1500);
+      await inf.keyboard.press('Escape');
+      montage.coupe();
+      return `${alertes(C)} alertes en base, ${alertes(C, "AND acquittee_par='infirmier'")} acquittée(s) par « infirmier »`;
+    });
 
-  await etape('14. Arrêt du simulateur : toutes les chambres passent hors ligne', async () => {
-    await arreter(simu);
-    await attendre(async () => (await texte('#kpi-appareils')) === '0', 'KPI 0 en ligne', 12000);
-    return 'aucun appareil en ligne';
-  });
+    await etape('13. Attaques : trames corrompues et usurpation rejetées sans déranger les soignants', async () => {
+      const avant = await sante();
+      montage.antenne(reg, 'Attaque : un appareil se fait passer pour un autre');
+      await piloter(D, 'scenarios');
+      await scenario('se faire passer pour un autre appareil');
+      await scenario('Trames corrompues');
+      await pause(1500);
+      montage.coupe();
+      await attendre(async () => (await sante()).usurpationsRefusees >= avant.usurpationsRefusees + 2, 'usurpations refusées');
+      const apres = await attendre(async () => { const s = await sante(); return s.lignesRejetees >= avant.lignesRejetees + 5 && s; }, 'lignes rejetées');
+      verifier(alertes(D) === 0, 'une alerte a été levée');
+      return `${apres.usurpationsRefusees} usurpations et ${apres.lignesRejetees} lignes refusées, aucune alerte`;
+    });
 
-  await etape('15. Redémarrage du simulateur : reconnexion automatique', async () => {
-    simu = lancerJava('com.medmon.simulateur.Simulateur', [configSimu], 'simulateur.log');
-    await attendre(async () => (await texte('#kpi-appareils')) === '6', '6 appareils en ligne', 20000);
-    return '6 appareils de nouveau en ligne';
-  });
+    await etape('14. Coupure réseau d’un appareil : « signal perdu », puis reprise', async () => {
+      montage.antenne(reg, `Panne : le réseau de la chambre ${D.chambre} est coupé`);
+      await cliquer(reg, '[data-onglet="patient"]');
+      await cliquer(reg, '[data-script="reseau coupe"]');
+      await pause(800);
+      montage.coupe();
+      await attendre(() => alertes(D, "AND niveau='SIGNAL_PERDU' AND fin IS NULL") >= 1, 'SIGNAL_PERDU en base', 20000);
+      montage.antenne(inf, 'Le poste signale l’appareil muet : ne rien recevoir est aussi une alerte');
+      await carte(inf, D).scrollIntoViewIfNeeded();
+      await pause(4000);
+      await capture(inf, 'signal-perdu');
+      montage.coupe();
+      await cliquer(reg, '[data-script="reseau retabli"]');
+      await attendre(() => alertes(D, "AND niveau='SIGNAL_PERDU' AND type='FREQUENCE_CARDIAQUE' AND fin IS NULL") === 0, 'signal retrouvé', 25000);
+      return 'alerte technique ouverte puis fermée à la reconnexion';
+    });
 
-  await etape('16. Panne et redémarrage du serveur : la page se reconnecte seule', async () => {
-    await arreter(app);
-    await attendre(async () => !(await texte('#connexion')).includes('Temps réel'), 'perte de connexion signalée', 10000);
-    await capture(page, 'serveur-arrete');
-    const pendant = await texte('#connexion');
-    app = lancerJava('com.medmon.app.Application', [], 'application.log');
-    await attendre(async () => (await texte('#connexion')).includes('Temps réel'), 'reconnexion', 40000);
-    await attendre(async () => (await texte('#kpi-appareils')) === '6', 'appareils reconnectés', 20000);
-    return `pendant la panne : « ${pendant} », puis reconnecté`;
-  });
+    await etape('15. Administrateur : comptes, appareils et journal d’audit, mais aucun patient', async () => {
+      adm = await ecran(POSTE);
+      await connecter(adm, 'admin', mdp['comptes.admin']);
+      await attendre(async () => (await adm.locator('#audit tr').count()) > 3, 'journal d’audit');
+      montage.antenne(adm, 'L’administrateur gère les comptes et les appareils, sans voir les patients');
+      await pause(3000);
+      montage.antenne(adm, 'Journal d’audit : qui s’est connecté, qui a acquitté, qui a exporté');
+      await adm.locator('#t-audit').scrollIntoViewIfNeeded();
+      await adm.locator('#t-audit').evaluate((e) => e.scrollIntoView({ block: 'start' }));
+      await pause(4500);
+      await capture(adm, 'administration');
+      montage.coupe();
+      const statut = await adm.evaluate(() => fetch('/api/sejours').then((r) => r.status));
+      verifier(statut === 403, `/api/sejours : HTTP ${statut}`);
+      const actions = sql('SELECT string_agg(DISTINCT action, \',\') FROM journal_audit');
+      for (const a of ['CONNEXION', 'ACQUITTEMENT', 'ESCALADE', 'EXPORT_FHIR']) verifier(actions.includes(a), `${a} absent du journal`);
+      return `patients : 403 ; journal : ${actions}`;
+    });
 
-  await etape('17. Après redémarrage, l’alerte en cours est reprise par le serveur', async () => {
-    appareil.fermer();
-    await appareil.connecter();
-    appareil.maintenir(72);
-    await attendre(async () => sql("SELECT count(*) FROM alerte WHERE patient_id='PAT-099' AND fin IS NULL") === '0',
-        'alerte BASSE fermée par le serveur redémarré', 8000);
-    await attendre(async () => !(await classesCarte('199')).includes('BASSE'), 'carte 199 normale');
-    return 'alerte d’avant la panne fermée normalement';
-  });
+    await etape('16. Le poste tombe et redémarre : la page se reconnecte, rien n’est perdu', async () => {
+      const ouvertes = alertes(C, 'AND fin IS NULL');
+      await releverSons();
+      montage.antenne(inf, 'Panne du poste : on arrête le programme');
+      await inf.evaluate(() => scrollTo({ top: 0 }));
+      await arreter(poste);
+      await attendre(async () => !(await texte(inf, '#connexion')).includes('Temps réel'), 'perte de connexion signalée', 15000);
+      const pendant = await texte(inf, '#connexion');
+      await pause(1500);
+      await capture(inf, 'poste-arrete');
+      montage.antenne(inf, 'Redémarrage : les écrans et les appareils se reconnectent seuls');
+      poste = lancerJava('com.medmon.app.Application', [reglages], 'poste.log');
+      // Les sessions sont en mémoire : après un redémarrage, le soignant se reconnecte.
+      await attendre(async () => inf.url().includes('connexion') || (await texte(inf, '#connexion')).includes('Temps réel'), 'reconnexion', 40000);
+      if (inf.url().includes('connexion')) await connecter(inf, 'infirmier', mdp['comptes.infirmier']);
+      await attendre(async () => (await texte(inf, '#connexion')).includes('Temps réel'), 'temps réel');
+      await attendre(async () => (await classes(inf, C)).includes('BASSE'), 'alerte retrouvée sur la carte', 20000);
+      const acquittes = await inf.evaluate(() => fetch('/api/acquittements').then((r) => r.json()));
+      verifier(acquittes.some((x) => x.par === 'infirmier'), 'acquittement oublié');
+      await pause(3000);
+      montage.coupe();
+      verifier(alertes(C, 'AND fin IS NULL') >= Math.min(ouvertes, 1), 'alertes perdues');
+      return `pendant la panne : « ${pendant.trim()} » ; alertes et acquittement retrouvés`;
+    });
 
-  await etape('18. Affichage mobile', async () => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await pause(800);
-    await capture(page, 'mobile');
-    await page.setViewportSize({ width: 1440, height: 900 });
-    return '390 × 844';
-  });
+    await etape('17. Journal des alertes : cohérent avec la base', async () => {
+      montage.antenne(inf, 'Le journal des alertes des dernières 24 heures');
+      await cliquer(inf, '.menu a[data-vue="journal"]');
+      await inf.locator('#vue-journal').waitFor();
+      await attendre(async () => (await inf.locator('#journal-corps tr').count()) === Number(sql('SELECT count(*) FROM alerte')), 'autant de lignes qu’en base', 8000);
+      await pause(3000);
+      await capture(inf, 'journal');
+      const n = await inf.locator('#journal-corps tr').count();
+      montage.coupe();
+      await inf.locator('.menu a[data-vue="ensemble"]').click();
+      return `${n} alertes affichées = ${n} en base`;
+    });
 
-  await etape('19. Aucune erreur JavaScript pendant tout le parcours', async () => {
-    const vraies = erreursConsole.filter((e) => !/ERR_CONNECTION_REFUSED|Failed to load resource|EventSource/.test(e));
-    if (vraies.length) throw new Error(vraies.join(' | '));
-    return erreursConsole.length ? `${erreursConsole.length} erreur(s) réseau attendue(s) pendant la panne` : 'aucune';
-  });
+    await etape('18. Fausse alerte de l’étape 6 : toujours aucune alerte à la fin du scénario', async () => {
+      verifier(alertes(B) === 0, `${alertes(B)} alerte(s) pour la chambre ${B.chambre}`);
+      return '3 chutes de saturation, 0 alerte';
+    });
+
+    await etape('19. Affichage sur téléphone', async () => {
+      await inf.setViewportSize({ width: 390, height: 844 });
+      await pause(800);
+      const depasse = await inf.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      await inf.locator('.menu a[data-vue="ensemble"]').click();
+      await pause(500);
+      await capture(inf, 'telephone');
+      verifier(depasse <= 0, `la page dépasse de ${depasse} px`);
+      return '390 × 844, sans défilement horizontal';
+    });
+
+    await etape('20. Aucune erreur JavaScript pendant tout le parcours', async () => {
+      // Les refus 401 et 403 demandés par le test et la panne du poste écrivent aussi dans la console.
+      const vraies = erreursPage.filter((e) => !/Failed to load resource|ERR_CONNECTION_REFUSED|EventSource|ERR_INCOMPLETE/.test(e));
+      verifier(!vraies.length, vraies.join(' | '));
+      return `aucune (${erreursPage.length} erreurs réseau attendues)`;
+    });
+  } catch (e) {
+    console.error('Parcours interrompu :', e);
+    resultats.push({ nom: 'Parcours complet', ok: false, ms: 0, detail: e.message });
+  }
 
   // ------------------------------------------------------------------ fin
-  await capture(page, 'fin');
-  appareil.fermer();
-  const video = page.video();
-  await contexte.close();
-  await navigateur.close();
-  await arreter(simu);
-  await arreter(app);
-  let fichierVideo = '';
-  if (video) {
-    const brut = await video.path();
-    fichierVideo = 'parcours.webm';
-    fs.renameSync(brut, path.join(SORTIE, fichierVideo));
-  }
+  let video = '';
+  if (montage.actif) {
+    try {
+      await releverSons();
+      const joues = await montage.bandeSon(inf, [...sons.values()]);
+      await montage.terminer(navigateur, path.join(SORTIE, 'parcours.mp4'));
+      video = `Vidéo : parcours.mp4 (${Math.round(montage.duree)} s). Les attentes sont coupées au montage. L'enregistrement d'écran n'a pas de son : `
+        + `les ${joues} alarmes entendues sont rejouées par le synthétiseur de l'application, aux instants où la page les a déclenchées.`;
+    } catch (e) { video = `Vidéo non produite : ${e.message.split('\n')[0]}`; console.error(e); }
+  } else video = 'Pas de vidéo : ffmpeg absent.';
+  await nettoyer();
 
   const ok = resultats.filter((r) => r.ok).length;
   const lignes = resultats.map((r) => `| ${r.ok ? '✅' : '❌'} | ${r.nom} | ${(r.ms / 1000).toFixed(1)} s | ${r.detail.replace(/\|/g, '\\|')} |`);
-  const rapport = `# Parcours de test de A à Z\n\n${new Date().toLocaleString('fr-FR')} · ${ok}/${resultats.length} étapes réussies · ${((Date.now() - debutParcours) / 1000).toFixed(0)} s\n\n| | Étape | Durée | Détail |\n| --- | --- | --- | --- |\n${lignes.join('\n')}\n\nVidéo : ${fichierVideo}\n`;
-  fs.writeFileSync(path.join(SORTIE, 'rapport.md'), rapport);
+  fs.writeFileSync(path.join(SORTIE, 'rapport.md'), `# Parcours de test de A à Z
+
+${new Date().toLocaleString('fr-FR', { timeZone: 'Europe/Paris' })} · ${ok}/${resultats.length} étapes réussies · ${((Date.now() - debutParcours) / 1000).toFixed(0)} s
+
+Réglages : \`deploiement/demo.properties\` (escalade raccourcie), épisodes spontanés coupés pour un résultat reproductible.
+
+| | Étape | Durée | Détail |
+| --- | --- | --- | --- |
+${lignes.join('\n')}
+
+${video}
+`);
   console.log(`\n${ok}/${resultats.length} étapes réussies. Rapport : ${path.join(SORTIE, 'rapport.md')}`);
   process.exit(ok === resultats.length ? 0 : 1);
 })().catch((e) => { console.error(e); process.exit(2); });

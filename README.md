@@ -7,7 +7,17 @@ Ce programme lève les alertes, enregistre l'historique en base et sert le table
 
 Java 21, Maven, sans framework. Seule dépendance d'exécution : le pilote JDBC PostgreSQL.
 
-## Lancer le MVP
+## Démonstration en une commande
+
+```bash
+docker compose -f docker-compose.dev.yml up -d   # base PostgreSQL
+./scripts/demo.sh                                # poste + simulateur, 12 lits ; Ctrl+C arrête tout
+```
+
+Réglages dans `deploiement/demo.properties` : alertes spontanées 25 fois plus rares et escalade raccourcie ; les
+réglages par défaut ne changent pas.
+
+## Lancer séparément
 
 ```bash
 ./scripts/generer-certificat.sh          # autorité, certificat du serveur et des 6 appareils (certs/)
@@ -56,32 +66,34 @@ docker compose --profile domaine up -d                # + HTTPS public Let's Enc
 ```
 
 Guide complet (pare-feu, certificats, comptes, sauvegardes) : [docs/deploiement.md](docs/deploiement.md).
-Les mesures brutes sont gardées 24 h, puis résumées par minute pendant 30 jours (ADR 0014).
+Le détail des mesures est gardé pendant le séjour et 48 h après, dans un budget de place, puis résumé (ADR 0016 et 0018).
 
 ## Parcours de test de A à Z
 
-`e2e/parcours.js` lance l'application et le simulateur, pilote un vrai navigateur (Playwright)
-et vérifie en 19 étapes l'interface **et** la base : connexion des appareils, ligne invalide rejetée,
-alerte haute puis basse provoquées par un appareil de test, vue détail, acquittement, journal,
-rechargement de la page, appareil muet, arrêt du simulateur, panne et redémarrage du serveur, affichage mobile.
+`e2e/parcours.js` joue la démonstration de la soutenance et la vérifie en 20 étapes, à l'écran **et** en base :
+connexion et TLS mutuel, seuils adaptés à la pathologie, fausse alerte ignorée, urgence, alarme sonore, escalade
+jusqu'au médecin, acquittement partagé, export FHIR, arrêt cardiaque, usurpation, coupure réseau, administration,
+panne et redémarrage du poste. Tout est déclenché depuis la régie. Il crée sa propre base (`medmon_parcours`) et ses
+propres comptes, puis les supprime. Avec ffmpeg, il monte aussi une vidéo légendée : la vidéo de secours de la démo.
 
 ```bash
-mvn package && ./scripts/generer-certificat.sh   # PostgreSQL doit tourner
-npm install --no-save playwright                 # une fois
-node e2e/parcours.js target/parcours             # rapport.md, captures et vidéo dans target/parcours
+mvn package                        # PostgreSQL doit tourner ; ports 8443, 8444 et 9443 libres
+npm install --no-save playwright   # une fois
+node e2e/parcours.js target/parcours   # rapport.md, captures et parcours.mp4 ; environ 4 min
 ```
 
 ## Interface
 
-- **Vue d'ensemble** : indicateurs du service, bandeau des alertes en cours, une carte par chambre
+- **Vue d'ensemble** : indicateurs du service, bandeau des alertes en cours (les 8 plus urgentes), une carte par chambre
   (courbe de la dernière minute, valeur en grand, plage normale), filtres « En alerte » et « Silencieuses ».
-- **Détail patient** (clic sur une carte, une alerte ou une ligne du journal) : tendance sur 10 min à 6 h
+- **Détail patient** (clic sur une carte, une alerte ou une ligne du journal) : tendance sur 10 min à 7 jours
   avec plage normale et périodes en alerte, statistiques, alertes des 24 h, bouton « Acquitter ».
 - **Journal des alertes** : toutes les alertes des dernières 24 h.
 
+- **Alarme sonore et escalade** : une alerte non acquittée sonne, est rappelée, puis appelle le médecin
+  ([ADR 0023](docs/adr/0023-alarme-sonore-escalade.md)). L'acquittement est enregistré en base et partagé par tous les écrans.
+- **Exports** (médecin) : HL7 FHIR R4 et HL7 v2 ([docs/interoperabilite.md](docs/interoperabilite.md)).
 - **Administration** (compte `admin`) : comptes et rôles, révocation d'un appareil sans redémarrage, journal d'audit.
-
-L'acquittement est enregistré sur le serveur, avec son auteur, et partagé entre tous les écrans.
 
 ## Architecture
 
@@ -93,6 +105,7 @@ L'acquittement est enregistré sur le serveur, avec son auteur, et partagé entr
 | `reception` | Serveur `SSLServerSocket`, un thread virtuel par appareil |
 | `traitement` | Moteur d'alertes générique par paramètre, pipeline : diffusion d'abord, puis alertes, puis historique |
 | `persistance` | Interfaces des repositories + implémentation PostgreSQL en JDBC pur (changement de SGBD par `db.type`) |
+| `interop` | Export en lecture HL7 FHIR R4 et HL7 v2 |
 | `web` | `HttpsServer` du JDK, flux SSE `/events`, API JSON, page du tableau de bord |
 | `app` | `Application` : assemble le tout |
 
@@ -111,4 +124,6 @@ résultats bruts dans `docs/bancs/`. État du programme en marche : `https://loc
 - La clé des identités est sur la même machine que la base ; un vrai service la mettrait dans un coffre de clés, chez un
   hébergeur certifié HDS ([déploiement, section 11](docs/deploiement.md)).
 - Pas de double authentification, ni de traçage des consultations de dossiers.
+- L'escalade n'appelle que les écrans ouverts : ni téléphone, ni bip hors du poste ([ADR 0023](docs/adr/0023-alarme-sonore-escalade.md)).
+- Exports FHIR et HL7 en lecture seule, sans OAuth2 ni envoi automatique ([ADR 0024](docs/adr/0024-interoperabilite-fhir-hl7.md)).
 - Seuils réglés par la configuration et la pathologie, pas encore modifiables pour un patient depuis l'interface.

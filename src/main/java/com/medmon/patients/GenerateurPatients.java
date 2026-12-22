@@ -65,6 +65,11 @@ public final class GenerateurPatients {
      * même identité, nouveau séjour.
      */
     public Admission suivante(LocalDate aujourdhui) {
+        return suivante(aujourdhui, p -> true);
+    }
+
+    /** @param peutRevenir faux pour un patient déjà venu qui ne peut pas être réadmis : encore hospitalisé, ou décédé */
+    public Admission suivante(LocalDate aujourdhui, java.util.function.Predicate<Patient> peutRevenir) {
         int n = ++compteur;
         SplittableRandom r = tirage(n);
         Pathologie p = tirerPathologie(r);
@@ -72,7 +77,7 @@ public final class GenerateurPatients {
         if (!dejaVenus.isEmpty() && r.nextDouble() < 0.04) {
             Patient ancien = dejaVenus.get(r.nextInt(dejaVenus.size()));
             int age = ancien.age(aujourdhui);
-            if (age >= p.ageMin() && age <= p.ageMax()) patient = ancien;
+            if (age >= p.ageMin() && age <= p.ageMax() && peutRevenir.test(ancien)) patient = ancien;
         }
         if (patient == null) {
             patient = patient(n, p, aujourdhui, r);

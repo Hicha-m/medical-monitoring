@@ -37,7 +37,7 @@ Chaque exigence a un identifiant pour être citée dans les ADR, les tests et la
 | Id | Exigence | Source | État |
 | --- | --- | --- | --- |
 | F1 | Recevoir les mesures de plusieurs appareils en même temps | consigne, séance 11:53 | fait |
-| F2 | Traiter plusieurs paramètres vitaux de façon générique (FC, tension, SpO2...) | consigne | FC faite, les autres à ajouter |
+| F2 | Traiter plusieurs paramètres vitaux de façon générique (FC, tension, SpO2...) | consigne | fait (6 paramètres, [ADR 0013](adr/0013-parametres-vitaux.md)) |
 | F3 | Afficher chaque mesure en direct sur le tableau de bord | consigne | fait (SSE) |
 | F4 | Lever une alerte quand une mesure sort de sa plage de référence | séance 05:02 | fait |
 | F5 | Éviter les fausses alertes (pic passager, oscillation autour du seuil) | équipe, sécurité patient | fait ([ADR 0006](adr/0006-fausses-alertes.md)) |
@@ -45,8 +45,10 @@ Chaque exigence a un identifiant pour être citée dans les ADR, les tests et la
 | F7 | Signaler un appareil qui n'envoie plus rien (perte de signal) | équipe | fait |
 | F8 | Stocker chaque mesure par patient avec son horodatage | séance 03:32 | fait |
 | F9 | Consulter l'historique d'un patient | consigne | fait |
-| F10 | Simuler des appareils aux valeurs réalistes, avec épisodes anormaux | séance 09:20 | fait (FC) |
-| F11 | Acquitter une alerte (qui, quand) | équipe | à faire |
+| F10 | Simuler des appareils aux valeurs réalistes, avec épisodes anormaux | séance 09:20 | fait (6 paramètres, 15 pathologies, [ADR 0017](adr/0017-patients-sejours-sih.md)) |
+| F11 | Acquitter une alerte (qui, quand) | équipe | fait ([ADR 0012](adr/0012-durcissement.md)) |
+| F12 | Alarme sonore, et escalade si personne n'acquitte | équipe | fait ([ADR 0023](adr/0023-alarme-sonore-escalade.md)) |
+| F13 | Donner les mesures à un autre logiciel (HL7, FHIR) | équipe | fait, en lecture ([ADR 0024](adr/0024-interoperabilite-fhir-hl7.md)) |
 
 ### Non fonctionnelles
 
