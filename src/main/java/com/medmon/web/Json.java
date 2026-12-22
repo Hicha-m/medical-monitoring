@@ -129,6 +129,11 @@ public final class Json {
         return "{\"alerteId\":" + a.alerteId() + ",\"par\":" + texte(a.par()) + ",\"a\":" + instant(a.a()) + "}";
     }
 
+    /** Alerte restée sans réponse : l'alerte complète, le niveau atteint (1 rappel, 2 médecin) et depuis quand. */
+    public static String escalade(com.medmon.traitement.Escalade.Evenement e) {
+        return "{\"alerte\":" + alerte(e.alerte()) + ",\"niveau\":" + e.niveau() + ",\"a\":" + instant(e.a()) + "}";
+    }
+
     public static String audit(com.medmon.modele.EntreeAudit e) {
         return "{\"horodatage\":" + instant(e.horodatage()) + ",\"utilisateur\":" + texte(e.utilisateur())
                 + ",\"action\":" + texte(e.action()) + ",\"detail\":" + texte(e.detail())

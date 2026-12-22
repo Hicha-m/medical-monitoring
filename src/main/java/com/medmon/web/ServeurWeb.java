@@ -45,7 +45,10 @@ import java.util.regex.Pattern;
  *   <li>{@code GET /api/alertes/actives} : alertes en cours (JSON)</li>
  *   <li>{@code GET /api/historique?patient=PAT-001&type=FREQUENCE_CARDIAQUE&minutes=10} : mesures (JSON)</li>
  *   <li>{@code GET /api/tendance?patient=PAT-001&type=SATURATION_OXYGENE&heures=48} : résumés par minute
- *       (min, max, moyenne), disponibles après la purge des mesures brutes (ADR 0014)</li>
+ *       (min, max, moyenne), disponibles après la purge des mesures brutes (ADR 0014) ; {@code pas=15} les
+ *       regroupe par 15 minutes</li>
+ *   <li>{@code GET /api/escalades} : alertes restées sans réponse (ADR 0023)</li>
+ *   <li>{@code GET /fhir/...} et {@code GET /hl7/oru?patient=...} : export aux formats standard (ADR 0024)</li>
  * </ul>
  * Une requête = un thread virtuel : les connexions SSE, qui restent ouvertes, ne coûtent presque rien.
  */
@@ -145,6 +148,9 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/sejours/termines", protege(this::sejoursTermines));
         serveur.createContext("/api/sejours/bilan", protege(this::bilanSejour));
         serveur.createContext("/api/alertes/contexte", protege(this::contexteAlerte));
+        serveur.createContext("/api/escalades", protege(this::escalades));
+        serveur.createContext("/fhir", protege(Droit.EXPORTER, this::fhir));
+        serveur.createContext("/hl7/oru", protege(Droit.EXPORTER, this::hl7));
         serveur.createContext("/", protege(null, this::statique));   // pages et scripts : aucune donnée
     }
 
@@ -196,6 +202,27 @@ public final class ServeurWeb implements AutoCloseable {
         this.traces = Objects.requireNonNull(traces, "traces");
     }
 
+    private volatile java.util.function.Supplier<String> escalades = () -> "[]";
+    private volatile java.util.function.LongConsumer surAcquittement = id -> { };
+    private volatile com.medmon.interop.ServiceInterop interop;
+
+    /**
+     * Branche l'escalade des alertes sans réponse (ADR 0023).
+     *
+     * @param enCours         JSON des alertes escaladées, pour un écran qui se connecte
+     * @param surAcquittement prévenu de chaque acquittement accepté : l'alerte n'escalade plus
+     */
+    public void definirEscalade(java.util.function.Supplier<String> enCours,
+                                java.util.function.LongConsumer surAcquittement) {
+        this.escalades = Objects.requireNonNull(enCours, "enCours");
+        this.surAcquittement = Objects.requireNonNull(surAcquittement, "surAcquittement");
+    }
+
+    /** Branche l'export FHIR et HL7 v2 (ADR 0024). Sans appel, ces routes répondent 404. */
+    public void definirInterop(com.medmon.interop.ServiceInterop service) {
+        this.interop = Objects.requireNonNull(service, "service");
+    }
+
     private volatile java.util.function.Supplier<String> sejours = () -> "[]";
 
     /** Source du JSON des séjours en cours (identité, pathologie, seuils du patient), ex. {@code registre::json}. */
@@ -223,7 +250,7 @@ public final class ServeurWeb implements AutoCloseable {
     }
 
     /** Exécute une lecture en base dans la limite des lectures simultanées ; null si l'attente dépasse 5 s. */
-    private String lireEnBase(java.util.function.Supplier<String> lecture) {
+    private <T> T lireEnBase(java.util.function.Supplier<T> lecture) {
         java.util.concurrent.Semaphore s = lecturesBase;
         try {
             if (!s.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS)) return null;
@@ -479,9 +506,30 @@ public final class ServeurWeb implements AutoCloseable {
             repondreJson(ex, 400, Json.erreur("'heures' doit être entre 1 et " + 30 * 24));
             return;
         }
+        int pas;
+        try {
+            pas = Integer.parseInt(p.getOrDefault("pas", "1"));
+        } catch (NumberFormatException e) {
+            pas = 0;
+        }
+        if (pas < 1 || pas > 24 * 60) {
+            repondreJson(ex, 400, Json.erreur("'pas' : minutes par point, entre 1 et " + 24 * 60));
+            return;
+        }
+        Duration groupe = Duration.ofMinutes(pas);
         Instant maintenant = Instant.now();
-        String json = lireEnBase(() -> Json.agregats(
-                mesures.tendance(patient, type, maintenant.minus(Duration.ofHours(heures)), maintenant)));
+        Instant depuis = maintenant.minus(Duration.ofHours(heures));
+        String json = lireEnBase(() -> {
+            java.util.List<com.medmon.modele.AgregatMinute> l = new java.util.ArrayList<>(
+                    mesures.tendance(patient, type, depuis, maintenant));
+            if (groupe.toMinutes() >= 60) {
+                // Au-delà du budget de stockage, il ne reste que les résumés par heure (ADR 0016) : ils complètent le début.
+                Instant premiere = l.isEmpty() ? maintenant : l.getFirst().minute();
+                l.addAll(0, mesures.tendanceHoraire(patient, type, depuis, maintenant).stream()
+                        .filter(a -> !a.minute().plus(Duration.ofHours(1)).isAfter(premiere)).toList());
+            }
+            return Json.agregats(com.medmon.modele.AgregatMinute.regrouper(l, groupe));
+        });
         if (json == null) repondreJson(ex, 503, Json.erreur("base occupée, réessayer"));
         else repondreJson(ex, 200, json);
     }
@@ -562,6 +610,7 @@ public final class ServeurWeb implements AutoCloseable {
             return;
         }
         var acquittement = new com.medmon.modele.Acquittement(id, qui, maintenant);
+        surAcquittement.accept(id);
         noterAudit(ex, qui, "ACQUITTEMENT", "alerte " + id);
         diffuseur.publierAcquittement(acquittement);
         repondreJson(ex, 200, Json.acquittement(acquittement));
@@ -630,6 +679,63 @@ public final class ServeurWeb implements AutoCloseable {
     private void sejours(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
         repondreJson(ex, 200, sejours.get());
+    }
+
+    /** GET /api/escalades : alertes escaladées et toujours sans acquittement. */
+    private void escalades(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        repondreJson(ex, 200, escalades.get());
+    }
+
+    /** GET /fhir/... : ressources HL7 FHIR R4 en lecture seule (Patient, Encounter, Observation). */
+    private void fhir(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        var service = interop;
+        if (service == null) {
+            repondreJson(ex, 404, Json.erreur("interopérabilité désactivée (interop.active)"));
+            return;
+        }
+        String requete = ex.getRequestURI().getRawQuery();
+        Map<String, String> p = parametres(requete);
+        // « date » peut être répété (ge puis le) : parametres() ne garde que le premier.
+        if (requete != null) {
+            for (String paire : requete.split("&")) {
+                if (paire.startsWith("date=")) {
+                    com.medmon.interop.ServiceInterop.ajouterBorne(p, parametres(paire).getOrDefault("date", ""));
+                }
+            }
+        }
+        String hote = ex.getRequestHeaders().getFirst("Host");
+        String base = "https://" + (hote == null ? "localhost:" + port() : hote) + "/fhir";
+        String chemin = ex.getRequestURI().getPath().substring("/fhir".length());
+        repondreInterop(ex, lireEnBase(() -> service.fhir(base, chemin, p)), "EXPORT_FHIR", chemin);
+    }
+
+    /** GET /hl7/oru?patient=IPP : dernières constantes en message HL7 v2.6 ORU^R01. */
+    private void hl7(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        var service = interop;
+        if (service == null) {
+            repondreJson(ex, 404, Json.erreur("interopérabilité désactivée (interop.active)"));
+            return;
+        }
+        repondreInterop(ex, service.oru(parametres(ex.getRequestURI().getRawQuery())), "EXPORT_HL7", "/oru");
+    }
+
+    /** Des données de patient sortent du poste : chaque export est noté au journal d'audit (qui, quoi, quel patient). */
+    private void repondreInterop(HttpExchange ex, com.medmon.interop.ServiceInterop.Reponse r, String action, String chemin)
+            throws IOException {
+        if (r == null) {
+            repondreJson(ex, 503, Json.erreur("base occupée, réessayer"));
+            return;
+        }
+        if (r.patient() != null) {
+            noterAudit(ex, utilisateur(ex), action,
+                    com.medmon.securite.PourJournal.nettoyer(chemin) + ", patient " + com.medmon.securite.PourJournal.nettoyer(r.patient()));
+        }
+        ex.getResponseHeaders().set("Content-Type", r.type());
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        envoyer(ex, r.statut(), compresserSiUtile(ex, r.corps().getBytes(StandardCharsets.UTF_8)));
     }
 
     /**
