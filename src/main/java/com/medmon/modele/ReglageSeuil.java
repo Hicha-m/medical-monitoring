@@ -6,11 +6,15 @@ import java.util.Objects;
 
 /**
  * Seuils d'un paramètre réglés à la main pour un séjour (ADR 0025). Ils remplacent ceux de la pathologie jusqu'à la
- * sortie du patient ou jusqu'au retour aux seuils d'origine.
+ * sortie du patient ou jusqu'au retour aux seuils d'origine. Avec {@link #SERVICE} à la place du séjour, le réglage
+ * vaut pour tout le service et remplace la valeur de la configuration (ADR 0027).
  *
  * @param par soignant qui a fait le réglage
  */
 public record ReglageSeuil(String sejourId, Seuil seuil, String par, Instant le) {
+    /** « Séjour » des seuils du service. Un identifiant envoyé par le SIH ne peut pas contenir ce caractère. */
+    public static final String SERVICE = "*";
+
     public ReglageSeuil {
         if (sejourId == null || sejourId.isBlank()) throw new IllegalArgumentException("séjour manquant");
         Objects.requireNonNull(seuil, "seuil");
@@ -25,7 +29,7 @@ public record ReglageSeuil(String sejourId, Seuil seuil, String par, Instant le)
      * doivent rester dans ce que le capteur sait mesurer, et une limite critique qui existe à l'origine peut être
      * déplacée mais pas supprimée : un réglage ne doit pas pouvoir rendre muette une urgence.
      *
-     * @param origine seuils de la pathologie pour ce paramètre
+     * @param origine seuils que ce réglage remplace (pathologie ou configuration)
      * @throws IllegalArgumentException avec un message à montrer au soignant
      */
     public static void verifier(Seuil s, Seuil origine) {

@@ -1,6 +1,7 @@
 package com.medmon.admissions;
 
 import com.medmon.modele.EntreeAudit;
+import com.medmon.modele.Mesure;
 import com.medmon.modele.ReglageSeuil;
 import com.medmon.modele.Seuil;
 import com.medmon.modele.TypeParametre;
@@ -22,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -66,6 +68,10 @@ public final class RegistreSejours implements ConsommateurAdmissions {
     private final Map<String, Sejour> parPatient = new ConcurrentHashMap<>();
     /** Seuils réglés à la main, par séjour en cours (absent : pas encore lus en base). */
     private final Map<String, Map<TypeParametre, ReglageSeuil>> reglages = new ConcurrentHashMap<>();
+    /** Seuils de la configuration, auxquels le service peut revenir. */
+    private final Map<TypeParametre, Seuil> seuilsConfiguration;
+    /** Seuils réglés pour tout le service (ADR 0027) ; null : pas encore lus en base. */
+    private volatile Map<TypeParametre, ReglageSeuil> reglagesService;
     /** Patients sortis récemment, et quand. */
     private final Map<String, Instant> sortis = new ConcurrentHashMap<>();
     /** Recensements commencés, par unité : séjours vus depuis le début. */
@@ -78,6 +84,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
         this.depot = Objects.requireNonNull(depot, "depot");
         this.depotReglages = Objects.requireNonNull(depotReglages, "depotReglages");
         this.moteur = Objects.requireNonNull(moteur, "moteur");
+        this.seuilsConfiguration = moteur.seuils();
         this.pipeline = Objects.requireNonNull(pipeline, "pipeline");
         this.attaches = attaches;
         this.traces = traces;
@@ -90,6 +97,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
     public int charger() {
         verrou.lock();
         try {
+            chargerReglagesService();
             List<Sejour> enCours = depot.enCours();
             for (Sejour s : enCours) indexer(s);
             return enCours.size();
@@ -113,6 +121,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
         try {
             Set<String> vus = recensements.get(s.unite());
             if (vus != null) vus.add(s.id());
+            if (chargerReglagesService()) appliquerSeuilsService();   // base revenue après une panne au démarrage
             Sejour avant = parId.get(s.id());
             // Le lit est déjà occupé par un autre séjour : sa sortie s'est perdue.
             for (Sejour autre : List.copyOf(parId.values())) {
@@ -162,7 +171,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
         else attaches.liberer(appareil, ipp);
     }
 
-    /** Seuils du patient : ceux de la configuration, ajustés à sa pathologie, puis réglés à la main par un médecin. */
+    /** Seuils du patient : ceux du service, ajustés à sa pathologie, puis réglés à la main par un médecin. */
     public Map<TypeParametre, Seuil> seuilsDe(Sejour s) {
         Map<TypeParametre, Seuil> r = new EnumMap<>(TypeParametre.class);
         r.putAll(seuilsPathologie(s));
@@ -239,6 +248,128 @@ public final class RegistreSejours implements ConsommateurAdmissions {
         } finally {
             verrou.unlock();
         }
+    }
+
+    // ------------------------------------------------------------------ seuils du service (ADR 0027)
+
+    /**
+     * Lit une fois en base les seuils du service et les donne au moteur. Base en panne : ceux de la configuration
+     * restent en place et on relira à la prochaine admission.
+     *
+     * @return true si des réglages viennent d'être lus
+     */
+    private boolean chargerReglagesService() {
+        if (reglagesService != null) return false;
+        try {
+            Map<TypeParametre, ReglageSeuil> lus = new EnumMap<>(TypeParametre.class);
+            for (ReglageSeuil r : depotReglages.duSejour(ReglageSeuil.SERVICE)) lus.put(r.type(), r);
+            reglagesService = lus;
+        } catch (RuntimeException e) {
+            JOURNAL.log(System.Logger.Level.ERROR, "seuils du service illisibles en base : ceux de la configuration s'appliquent", e);
+            return false;
+        }
+        if (reglagesService.isEmpty()) return false;
+        moteur.remplacerSeuils(seuilsService(reglagesService));
+        return true;
+    }
+
+    private Map<TypeParametre, Seuil> seuilsService(Map<TypeParametre, ReglageSeuil> regles) {
+        Map<TypeParametre, Seuil> r = new EnumMap<>(TypeParametre.class);
+        r.putAll(seuilsConfiguration);
+        regles.values().forEach(g -> r.computeIfPresent(g.type(), (t, origine) -> g.seuil()));
+        return r;
+    }
+
+    /**
+     * Règle un seuil pour tout le service. Les seuils propres à une pathologie et les réglages faits pour un patient
+     * restent prioritaires. Revenir à la valeur de la configuration efface le réglage. Écrit en base d'abord, comme
+     * {@link #reglerSeuil}.
+     *
+     * @throws IllegalArgumentException paramètre non surveillé ou seuils refusés
+     */
+    public void reglerSeuilService(Seuil seuil, String par) {
+        verrou.lock();
+        try {
+            Seuil origine = verifierService(seuil);
+            chargerReglagesService();
+            if (reglagesService == null) throw new com.medmon.persistance.PersistanceException("seuils du service illisibles", null);
+            Map<TypeParametre, ReglageSeuil> suite = new EnumMap<>(TypeParametre.class);
+            suite.putAll(reglagesService);
+            if (seuil.equals(origine)) {
+                depotReglages.retirer(ReglageSeuil.SERVICE, seuil.type());
+                suite.remove(seuil.type());
+            } else {
+                ReglageSeuil r = new ReglageSeuil(ReglageSeuil.SERVICE, seuil, par, horloge.instant());
+                depotReglages.enregistrer(r);
+                suite.put(r.type(), r);
+            }
+            reglagesService = suite;
+            moteur.remplacerSeuils(seuilsService(suite));
+            appliquerSeuilsService();
+        } finally {
+            verrou.unlock();
+        }
+    }
+
+    private Seuil verifierService(Seuil seuil) {
+        Seuil origine = seuilsConfiguration.get(seuil.type());
+        if (origine == null) throw new IllegalArgumentException("paramètre non surveillé");
+        ReglageSeuil.verifier(seuil, origine);
+        return origine;
+    }
+
+    /** Un seul événement pour tout le service : à 1 000 patients, un par séjour ferait plusieurs Mo par écran. */
+    private void appliquerSeuilsService() {
+        for (Sejour s : parId.values()) moteur.definirSeuilsPatient(s.patient().ipp(), seuilsDe(s));
+        publier("seuils", jsonSeuilsService());
+    }
+
+    /** Seuils du service, valeurs de la configuration et auteurs des réglages, pour /api/seuils/service. */
+    public String jsonSeuilsService() {
+        var regles = reglagesService;
+        return com.medmon.web.Json.seuilsService(moteur.seuils(), seuilsConfiguration, regles == null ? List.of() : regles.values());
+    }
+
+    /**
+     * Ce que changerait un seuil du service, sans rien enregistrer.
+     *
+     * @param patients       patients surveillés, admis ou non identifiés
+     * @param touches        patients dont le seuil change
+     * @param parMaladie     patients qui gardent le seuil de leur pathologie
+     * @param parReglage     patients qui gardent un seuil réglé pour eux
+     * @param horsPlageAvant patients dont la dernière valeur est hors plage aujourd'hui
+     * @param horsPlageApres patients dont la dernière valeur serait hors plage
+     */
+    public record EffetService(int patients, int touches, int parMaladie, int parReglage, int horsPlageAvant, int horsPlageApres) {}
+
+    /** @throws IllegalArgumentException paramètre non surveillé ou seuils refusés */
+    public EffetService effetSeuilService(Seuil seuil) {
+        verifierService(seuil);
+        TypeParametre type = seuil.type();
+        Map<String, Double> valeurs = new HashMap<>();
+        Set<String> patients = new java.util.HashSet<>(parPatient.keySet());
+        for (Mesure m : pipeline.dernieresMesures()) {
+            // Sans séjour mais avec des mesures : patient non identifié, surveillé avec les seuils du service.
+            if (signalAttendu(m.patientId())) patients.add(m.patientId());
+            if (m.type() == type) valeurs.put(m.patientId(), m.valeur());
+        }
+        Map<TypeParametre, Seuil> essai = new EnumMap<>(TypeParametre.class);
+        essai.putAll(moteur.seuils());
+        essai.put(type, seuil);
+        int touches = 0, parMaladie = 0, parReglage = 0, avant = 0, apres = 0;
+        for (String ipp : patients) {
+            Sejour s = parPatient.get(ipp);
+            Seuil actuel = moteur.seuilsPour(ipp).get(type);
+            boolean regle = s != null && reglagesDe(s).stream().anyMatch(r -> r.type() == type);
+            Seuil futur = regle ? actuel : s == null ? seuil : s.pathologieConnue().seuils(essai).get(type);
+            if (!futur.equals(actuel)) touches++;
+            else if (regle) parReglage++;
+            else if (!futur.equals(seuil)) parMaladie++;
+            Double v = valeurs.get(ipp);
+            if (v != null && actuel.estHorsPlage(v)) avant++;
+            if (v != null && futur.estHorsPlage(v)) apres++;
+        }
+        return new EffetService(patients.size(), touches, parMaladie, parReglage, avant, apres);
     }
 
     private Sejour sejourReglable(String ipp) {

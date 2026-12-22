@@ -230,6 +230,77 @@ class RegistreSejoursTest {
     }
 
     @Test
+    void lesSeuilsDuServiceTouchentTousLesPatientsSaufLesPlusPrecis() {
+        Sejour autre = sejour("S-1", "101", "APP-101", Pathologie.AUTRE);
+        Sejour fa = sejour("S-2", "102", "APP-102", Pathologie.FIBRILLATION_ATRIALE);   // FC jusqu'à 120
+        Sejour regle = sejour("S-3", "103", "APP-103", Pathologie.AUTRE);
+        for (Sejour s : List.of(autre, fa, regle)) registre.admettre(s);
+        registre.reglerSeuil(regle.patient().ipp(), new Seuil(FC, 50, 130, 40, 160), "medecin");
+        mesures(autre, 105, 1);
+        pipeline.consommer(new Mesure("APP-104", "INCONNU", "104", FC, 80, horloge.instant()));
+        publies.clear();
+
+        Seuil service = new Seuil(FC, 60, 110, 40, 150);
+        assertEquals(new RegistreSejours.EffetService(4, 2, 1, 1, 1, 0), registre.effetSeuilService(service));
+        assertEquals(100, moteur.seuils().get(FC).max(), "l'essai n'enregistre rien");
+
+        registre.reglerSeuilService(service, "medecin");
+        assertEquals(110, moteur.seuilsPour(autre.patient().ipp()).get(FC).max());
+        assertEquals(110, moteur.seuilsPour("INCONNU").get(FC).max(), "patient non identifié : seuils du service");
+        assertEquals(120, moteur.seuilsPour(fa.patient().ipp()).get(FC).max(), "la maladie passe avant le service");
+        assertEquals(130, moteur.seuilsPour(regle.patient().ipp()).get(FC).max(), "le réglage personnel passe avant tout");
+        assertEquals(List.of("seuils"), publies, "un seul événement, quel que soit le nombre de patients");
+
+        Sejour nouveau = sejour("S-5", "105", "APP-105", Pathologie.AUTRE);
+        registre.admettre(nouveau);
+        assertEquals(110, moteur.seuilsPour(nouveau.patient().ipp()).get(FC).max(), "vaut pour les admissions suivantes");
+    }
+
+    @Test
+    void lesSeuilsDuServiceSurviventEtReviennentALaConfiguration() {
+        Sejour s = sejour("S-1", "101", "APP-101", Pathologie.AUTRE);
+        String ipp = s.patient().ipp();
+        registre.admettre(s);
+        var configuration = moteur.seuils();
+        registre.reglerSeuilService(new Seuil(FC, 60, 110, 40, 150), "medecin");
+        assertTrue(registre.jsonSeuilsService().contains("\"FREQUENCE_CARDIAQUE\":{\"par\":\"medecin\""));
+
+        MoteurAlertes neuf = new MoteurAlertes(configuration, moteur.regles());
+        RegistreSejours apres = new RegistreSejours(base.sejours(), base.reglagesSeuils(), neuf, pipeline, attaches, base.traces(), horloge);
+        apres.charger();
+        assertEquals(110, neuf.seuilsPour(ipp).get(FC).max(), "gardé après un redémarrage");
+        apres.reglerSeuilService(configuration.get(FC), "medecin");
+        assertEquals(100, neuf.seuilsPour(ipp).get(FC).max());
+        assertTrue(base.reglagesSeuils().duSejour(com.medmon.modele.ReglageSeuil.SERVICE).isEmpty(), "valeur d'origine : plus de réglage");
+    }
+
+    @Test
+    void unSeuilDeServiceDangereuxOuNonEnregistrableEstRefuse() {
+        for (Seuil refuse : new Seuil[]{new Seuil(FC, 50, 400, 40, 400), new Seuil(FC, 50, 130)}) {
+            assertThrows(IllegalArgumentException.class, () -> registre.reglerSeuilService(refuse, "medecin"));
+            assertThrows(IllegalArgumentException.class, () -> registre.effetSeuilService(refuse));
+        }
+        boolean[] panne = {true};
+        var capricieux = new com.medmon.persistance.ReglageSeuilRepository() {
+            private void verifier() { if (panne[0]) throw new com.medmon.persistance.PersistanceException("base en panne"); }
+            @Override public List<com.medmon.modele.ReglageSeuil> duSejour(String id) { verifier(); return base.reglagesSeuils().duSejour(id); }
+            @Override public void enregistrer(com.medmon.modele.ReglageSeuil r) { verifier(); }
+            @Override public boolean retirer(String id, TypeParametre t) { verifier(); return true; }
+        };
+        base.reglagesSeuils().enregistrer(new com.medmon.modele.ReglageSeuil(com.medmon.modele.ReglageSeuil.SERVICE,
+                new Seuil(FC, 60, 110, 40, 150), "medecin", T0));
+        RegistreSejours fragile = new RegistreSejours(base.sejours(), capricieux, moteur, pipeline, attaches, null, horloge);
+        fragile.charger();
+        assertThrows(com.medmon.persistance.PersistanceException.class,
+                () -> fragile.reglerSeuilService(new Seuil(FC, 60, 120, 40, 150), "medecin"));
+        assertEquals(100, moteur.seuils().get(FC).max(), "base en panne : la configuration reste en place");
+        panne[0] = false;
+        Sejour s = sejour("S-1", "101", "APP-101", Pathologie.AUTRE);
+        fragile.admettre(s);
+        assertEquals(110, moteur.seuilsPour(s.patient().ipp()).get(FC).max(), "relu dès que la base répond");
+    }
+
+    @Test
     void baseEnPanneLePatientEstSurveilleQuandMeme() {
         RegistreSejours fragile = new RegistreSejours(new com.medmon.persistance.SejourRepository() {
             @Override public boolean enregistrer(Sejour s) { throw new IllegalStateException("base en panne"); }

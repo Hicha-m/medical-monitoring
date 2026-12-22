@@ -144,6 +144,7 @@ Plus d'index B-tree sur `mesure` : il pesait 67 octets par ligne, plus que la li
   de l'appareil ([ADR 0020](adr/0020-revocation.md)).
 - `reglage_seuil (sejour_id, type, minimum, maximum, critique_min, critique_max, regle_par, regle_le)` : seuils réglés à
   la main par un médecin ; sans ligne, ceux de la pathologie ([ADR 0025](adr/0025-seuils-reglables.md)).
+  `sejour_id = '*'` : seuil de tout le service ([ADR 0027](adr/0027-seuils-du-service.md)).
 
 ## Volumétrie
 

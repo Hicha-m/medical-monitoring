@@ -5,7 +5,10 @@ import com.medmon.modele.TypeParametre;
 
 import java.util.List;
 
-/** Seuils réglés à la main, par séjour et par paramètre (ADR 0025), gardés en base pour survivre à un redémarrage. */
+/**
+ * Seuils réglés à la main, par séjour et par paramètre (ADR 0025), gardés en base pour survivre à un redémarrage.
+ * Ceux du service (ADR 0027) sont rangés sous {@link ReglageSeuil#SERVICE}.
+ */
 public interface ReglageSeuilRepository {
     List<ReglageSeuil> duSejour(String sejourId);
 

@@ -131,6 +131,20 @@ public final class Json {
                 .collect(java.util.stream.Collectors.joining(",", "{", "}"));
     }
 
+    /** Seuils du service (ADR 0027) : en vigueur, valeurs de la configuration, et qui a réglé quoi. */
+    public static String seuilsService(java.util.Map<com.medmon.modele.TypeParametre, com.medmon.modele.Seuil> enVigueur,
+                                       java.util.Map<com.medmon.modele.TypeParametre, com.medmon.modele.Seuil> origine,
+                                       java.util.Collection<com.medmon.modele.ReglageSeuil> reglages) {
+        return "{\"seuils\":" + seuils(enVigueur) + ",\"origine\":" + seuils(origine) + ",\"reglages\":" + reglages(reglages) + "}";
+    }
+
+    /** Ce que changerait un seuil du service, en nombre de patients. */
+    public static String effetService(com.medmon.admissions.RegistreSejours.EffetService e) {
+        return "{\"patients\":" + e.patients() + ",\"touches\":" + e.touches() + ",\"parMaladie\":" + e.parMaladie()
+                + ",\"parReglage\":" + e.parReglage() + ",\"horsPlageAvant\":" + e.horsPlageAvant()
+                + ",\"horsPlageApres\":" + e.horsPlageApres() + "}";
+    }
+
     public static String acquittement(com.medmon.modele.Acquittement a) {
         return "{\"alerteId\":" + a.alerteId() + ",\"par\":" + texte(a.par()) + ",\"a\":" + instant(a.a()) + "}";
     }

@@ -29,7 +29,7 @@ class RolesTest {
     private static final char[] MDP = "secret-test".toCharArray();
     private static final String[] CLINIQUE = {"/api/alertes/actives", "/api/alertes/recentes", "/api/sejours", "/api/dernieres",
             "/api/recentes", "/api/historique?patient=PAT-001", "/api/tendance?patient=PAT-001", "/api/sejours/termines",
-            "/api/sejours/bilan?sejour=X", "/api/alertes/contexte?id=1", "/api/acquittements", "/api/seuils", "/events"};
+            "/api/sejours/bilan?sejour=X", "/api/alertes/contexte?id=1", "/api/acquittements", "/api/seuils", "/api/seuils/service", "/events"};
 
     @TempDir
     Path dossier;
@@ -176,6 +176,23 @@ class RolesTest {
         }
         assertEquals(200, poster(route, medecin, fc + "&retablir=1").statusCode());
         assertEquals(100, moteur.seuilsPour("800000001").get(com.medmon.modele.TypeParametre.FREQUENCE_CARDIAQUE).max());
+
+        // Tout le service (ADR 0027) : même droit, essai sans effet, puis réglage tracé.
+        String service = "/api/seuils/service", essai = "type=FREQUENCE_CARDIAQUE&min=60&max=110&critiqueMin=40&critiqueMax=150";
+        for (Role r : new Role[]{Role.INFIRMIER, Role.ADMIN}) {
+            assertEquals(403, get(service + "/effet?" + essai, connecter(r)).statusCode(), r.name());
+            assertEquals(403, poster(service + "/regler", connecter(r), essai).statusCode(), r.name());
+        }
+        assertEquals("{\"patients\":1,\"touches\":1,\"parMaladie\":0,\"parReglage\":0,\"horsPlageAvant\":0,\"horsPlageApres\":0}",
+                get(service + "/effet?" + essai, medecin).body());
+        assertEquals(400, get(service + "/effet?type=FREQUENCE_CARDIAQUE&min=60&max=110", medecin).statusCode());
+        assertEquals(400, poster(service + "/regler", medecin, "type=POULS&min=1&max=2").statusCode());
+        assertEquals(405, get(service + "/regler", medecin).statusCode());
+        assertEquals(200, poster(service + "/regler", medecin, essai).statusCode());
+        assertEquals(110, moteur.seuilsPour("800000001").get(com.medmon.modele.TypeParametre.FREQUENCE_CARDIAQUE).max());
+        assertEquals("tout le service, Fréquence cardiaque 60 à 110 bpm, critique sous 40 et au-dessus de 150", traces.audit(1).get(0).detail());
+        assertTrue(get(service, connecter(Role.INFIRMIER)).body().contains("\"par\":\"medecin\""));
+
         var sansEntete = client.send(requete(route, medecin).POST(HttpRequest.BodyPublishers.ofString(valable)).build(),
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(403, sansEntete.statusCode(), "protection CSRF");

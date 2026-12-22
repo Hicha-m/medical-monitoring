@@ -91,6 +91,8 @@ node e2e/parcours.js target/parcours   # rapport.md, captures et parcours.mp4 ; 
   avec plage normale et périodes en alerte, statistiques, alertes des 24 h, bouton « Acquitter ».
 - **Seuils d'alerte** (dans le détail) : visibles par tous, réglables par le médecin pour ce patient, avec retour aux seuils
   de la pathologie ([ADR 0025](docs/adr/0025-seuils-reglables.md)).
+- **Seuils** (menu) : seuils de tout le service, réglables par le médecin. L'écran dit combien de patients changent avant
+  d'enregistrer ; les seuils d'une maladie ou d'un patient restent prioritaires ([ADR 0027](docs/adr/0027-seuils-du-service.md)).
 - **Alertes** : toutes les alertes des dernières 24 h, filtres « En cours » et « Critiques », « Revoir ».
 - **Sortis** : patients sortis et bilan de leur séjour, avec recherche.
 - **Alarme sonore et escalade** : une alerte non acquittée sonne, est rappelée, puis appelle le médecin
