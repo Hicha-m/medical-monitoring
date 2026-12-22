@@ -70,7 +70,7 @@ Le détail des mesures est gardé pendant le séjour et 48 h après, dans un bud
 
 ## Parcours de test de A à Z
 
-`e2e/parcours.js` joue la démonstration de la soutenance et la vérifie en 20 étapes, à l'écran **et** en base :
+`e2e/parcours.js` joue la démonstration de la soutenance et la vérifie en 22 étapes, à l'écran **et** en base :
 connexion et TLS mutuel, seuils adaptés à la pathologie, fausse alerte ignorée, urgence, alarme sonore, escalade
 jusqu'au médecin, acquittement partagé, export FHIR, arrêt cardiaque, usurpation, coupure réseau, administration,
 panne et redémarrage du poste. Tout est déclenché depuis la régie. Il crée sa propre base (`medmon_parcours`) et ses
@@ -131,4 +131,3 @@ résultats bruts dans `docs/bancs/`. État du programme en marche : `https://loc
 - Pas de double authentification, ni de traçage des consultations de dossiers.
 - L'escalade n'appelle que les écrans ouverts : ni téléphone, ni bip hors du poste ([ADR 0023](docs/adr/0023-alarme-sonore-escalade.md)).
 - Exports FHIR et HL7 en lecture seule, sans OAuth2 ni envoi automatique ([ADR 0024](docs/adr/0024-interoperabilite-fhir-hl7.md)).
-- Seuils réglés par la configuration et la pathologie, pas encore modifiables pour un patient depuis l'interface.
