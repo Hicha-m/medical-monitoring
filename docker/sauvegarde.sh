@@ -100,7 +100,8 @@ restaurer_dans() {   # restaurer_dans <dossier> <base neuve> : restaure et compa
   dechiffrer "$d/base.dump.gpg" | pg_restore --no-owner --exit-on-error -d "$cible" || return 1
   requete=$(sql -d "$cible" -c "$COMPTER") || return 1
   sql -d "$cible" -c "$requete" > "$GNUPGHOME/lignes" || return 1
-  diff "$d/lignes.txt" "$GNUPGHOME/lignes" >&2 || { dire "nombre de lignes différent après restauration" >&2; return 1; }
+  # Triés : sur une grosse base, PostgreSQL compte les tables en parallèle et les rend dans un ordre variable.
+  diff <(sort "$d/lignes.txt") <(sort "$GNUPGHOME/lignes") >&2 || { dire "nombre de lignes différent après restauration" >&2; return 1; }
 }
 
 verifier() {
