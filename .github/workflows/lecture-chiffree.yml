@@ -1,0 +1,36 @@
+name: Lecture chiffrée
+on:
+  push:
+    branches: [claude/project-thread-7qw4cm]
+    paths: [.github/workflows/lecture-chiffree.yml]
+jobs:
+  lire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HOTE: ${{ secrets.VPS_HOTE }}
+      UTIL: ${{ secrets.VPS_UTILISATEUR }}
+      PORT: ${{ secrets.VPS_PORT_SSH || '22' }}
+    steps:
+      - run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.VPS_CLE_SSH }}" > ~/.ssh/id_vps && chmod 600 ~/.ssh/id_vps
+          ssh-keyscan -p "$PORT" -H "$HOTE" >> ~/.ssh/known_hosts 2>/dev/null
+          cat > cle.pub <<'CLE'
+          -----BEGIN PUBLIC KEY-----
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAqBZ1ywANEKVLumsmZm+A
+          ZSyfLtiWffx2yTNv14AE54AzGoPoxyiNIlIHQ+btgG/LQsxoAQBRJ0lw8rbFp7o+
+          I1+wz0462hCGjDdPMmVu/0SwNGI65Z0JyzTFt+qc2qr0pV5nEHtprSpR68SoEnK3
+          EQ8VFVZWPyxRSPTRA5VqV1xgZ0zNkT8Eu6P1MKYg0dZ5TB377imJYjsbaLfmF45Z
+          mATiV5iNLrraKNsOJ/jAqAF+lrekr/BCA1/nt2ZUl8AxO4PrNElMudK9SuMajUCj
+          tpNgI9+h0XXwND1lvupwJFNhTxg6RZW0bFdd9y67NPLOsxkBVpShuyqCFE8sTV0z
+          F3zKSZ0YXJBSvFe5xNYaizzfcSd0Fzi0KLIVgTpLvvcZFtx/A1IRo5ZODtDl8hGg
+          nIWRMDVZdYRf4HyQpGn0uSaf6A07ZzKhF+oWCjrPLWuOdpLtJrkcRsYhsg2v34wF
+          43Z4gwyTm5kvzKksU/HFHaE5wOx5kxjBaLYwHXCTPChtAgMBAAE=
+          -----END PUBLIC KEY-----
+          CLE
+          ssh -i ~/.ssh/id_vps -p "$PORT" -o BatchMode=yes "$UTIL@$HOTE" 'cd ~/medical-monitoring && K=$(mktemp) && cat > $K &&
+            { docker compose logs --no-log-prefix poste | grep -A2 "Compte administrateur" | head -3; grep "^MEDMON_SAUVEGARDE_MOTDEPASSE=" .env; } |
+            openssl pkeyutl -encrypt -pubin -inkey $K -pkeyopt rsa_padding_mode:oaep | base64 -w0 | sed "s/^/CHIFFRE:/;s/$/:FIN/"; rm -f $K' < cle.pub
+      - if: always()
+        run: rm -f ~/.ssh/id_vps
