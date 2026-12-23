@@ -13,6 +13,9 @@ public interface AlerteRepository {
 
     List<Alerte> actives();
 
+    /** Le patient a changé de lit : ses alertes actives prennent la nouvelle chambre (l'ancienne est dans ses mouvements). */
+    default void deplacer(String patientId, String chambre) { }
+
     /**
      * Alertes ouvertes depuis l'instant donné, plus celles encore actives, les plus récentes d'abord.
      * Sert au journal des alertes du tableau de bord.

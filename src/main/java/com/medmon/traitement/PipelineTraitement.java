@@ -45,8 +45,47 @@ public final class PipelineTraitement implements ConsommateurMesures {
     // tous bloqués et le débit tombait à ~25 mesures/s (mesure D-02, docs/decisions.md).
     private final ConcurrentHashMap<String, ReentrantLock> verrous = new ConcurrentHashMap<>();
 
-    /** Dernière mesure reçue par (patient, type), avec l'heure de réception du serveur. */
+    /** Mesure la plus récente par (patient, type), avec l'heure de réception du serveur. */
     private record DernierSignal(Mesure mesure, Instant recueA) {}
+
+    /**
+     * Ordre d'arrivée d'une série (patient, type), protégé par le verrou de la série (ADR 0028). Garde les derniers
+     * horodatages pour reconnaître une mesure renvoyée, et depuis quand la série n'a reçu que des mesures tardives.
+     */
+    private static final class Ordre {
+        final long[] vus = new long[HORODATAGES_GARDES];
+        int position;
+        long tardivesDepuisNanos;
+        boolean tardives;
+
+        boolean dejaVu(long t) {
+            for (long v : vus) if (v == t) return true;
+            return false;
+        }
+
+        void noter(long t) {
+            vus[position] = t;
+            position = (position + 1) % vus.length;
+        }
+    }
+
+    /** Le poste refuse une mesure de plus de 30 s : à 1 Hz, 40 horodatages couvrent toute cette fenêtre. */
+    static final int HORODATAGES_GARDES = 40;
+    /**
+     * Des mesures « tardives » pendant plus longtemps que cela ne sont pas du retard : l'horloge du moniteur a été
+     * reculée. On repart alors de la nouvelle heure, pour ne pas laisser le patient sans surveillance.
+     */
+    static final Duration RECALAGE_HORLOGE = Duration.ofSeconds(5);
+
+    private final ConcurrentHashMap<String, Ordre> ordres = new ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicLong doublons = new java.util.concurrent.atomic.AtomicLong();
+    private final java.util.concurrent.atomic.AtomicLong tardives = new java.util.concurrent.atomic.AtomicLong();
+
+    /** Mesures reçues deux fois (même patient, même paramètre, même horodatage) et ignorées. */
+    public long doublons() { return doublons.get(); }
+
+    /** Mesures arrivées après une plus récente : gardées dans l'historique, sans effet sur la valeur actuelle. */
+    public long mesuresTardives() { return tardives.get(); }
 
     private final ConcurrentHashMap<String, DernierSignal> derniersSignaux = new ConcurrentHashMap<>();
 
@@ -79,19 +118,34 @@ public final class PipelineTraitement implements ConsommateurMesures {
 
     @Override
     public void consommer(Mesure mesure) {
-        // 1) Le tableau de bord d'abord.
-        try {
-            diffuseur.publierMesure(mesure);
-        } catch (RuntimeException e) {
-            LOG.log(Level.WARNING, "diffusion de la mesure impossible : " + mesure, e);
-        }
-
-        // 2) Alertes.
         String cle = cle(mesure);
-        derniersSignaux.put(cle, new DernierSignal(mesure, Instant.now()));
         ReentrantLock verrou = verrou(cle);
         verrou.lock();
         try {
+            // 0) Doublon : ignoré. Tardive : pour la courbe et l'historique seulement.
+            long t = mesure.horodatage().toEpochMilli();
+            Ordre ordre = ordres.computeIfAbsent(cle, k -> new Ordre());
+            if (ordre.dejaVu(t)) {
+                doublons.incrementAndGet();
+                return;
+            }
+            ordre.noter(t);
+            boolean tardive = estTardive(ordre, derniersSignaux.get(cle), mesure);
+
+            // 1) Le tableau de bord d'abord (il range lui-même une mesure tardive à sa place dans la courbe).
+            try {
+                diffuseur.publierMesure(mesure);
+            } catch (RuntimeException e) {
+                LOG.log(Level.WARNING, "diffusion de la mesure impossible : " + mesure, e);
+            }
+            if (tardive) {
+                tardives.incrementAndGet();
+                enregistrer(mesure);
+                return;
+            }
+
+            // 2) Alertes.
+            derniersSignaux.put(cle, new DernierSignal(mesure, Instant.now()));
             moteur.signalRetabli(mesure.patientId(), mesure.type(), mesure.horodatage())
                     .ifPresent(this::traiterFermeture);
             ResultatEvaluation resultat = moteur.evaluer(mesure);
@@ -102,6 +156,26 @@ public final class PipelineTraitement implements ConsommateurMesures {
         }
 
         // 3) Historique.
+        enregistrer(mesure);
+    }
+
+    private static boolean estTardive(Ordre ordre, DernierSignal dernier, Mesure mesure) {
+        if (dernier == null || !mesure.horodatage().isBefore(dernier.mesure().horodatage())) {
+            ordre.tardives = false;
+            return false;
+        }
+        long maintenant = System.nanoTime();
+        if (!ordre.tardives) {
+            ordre.tardives = true;
+            ordre.tardivesDepuisNanos = maintenant;
+        }
+        if (maintenant - ordre.tardivesDepuisNanos < RECALAGE_HORLOGE.toNanos()) return true;
+        ordre.tardives = false;
+        LOG.warning(() -> "horloge reculée sur " + mesure.appareilId() + " : la surveillance repart de sa nouvelle heure");
+        return false;
+    }
+
+    private void enregistrer(Mesure mesure) {
         try {
             mesureRepository.enregistrer(mesure);
         } catch (RuntimeException e) {
@@ -241,6 +315,7 @@ public final class PipelineTraitement implements ConsommateurMesures {
             verrou.lock();
             try {
                 derniersSignaux.remove(cle);
+                ordres.remove(cle);
             } finally {
                 verrou.unlock();
             }
@@ -260,6 +335,30 @@ public final class PipelineTraitement implements ConsommateurMesures {
             verrous.forEach(ReentrantLock::unlock);
         }
         return fermees;
+    }
+
+    /**
+     * Le patient a changé de lit (transfert) : ses alertes en cours et ses dernières valeurs le suivent, sur les écrans
+     * et en base. Une alerte pas encore enregistrée (base en panne) garde sa chambre d'origine.
+     */
+    public void deplacerPatient(String patientId, String chambre, String appareilId) {
+        java.util.List<ReentrantLock> verrous = new java.util.ArrayList<>();
+        for (var t : com.medmon.modele.TypeParametre.values()) verrous.add(verrou(patientId + "|" + t.name()));
+        verrous.forEach(ReentrantLock::lock);
+        try {
+            for (var t : com.medmon.modele.TypeParametre.values()) {
+                derniersSignaux.computeIfPresent(patientId + "|" + t.name(), (k, d) -> new DernierSignal(
+                        new Mesure(appareilId == null ? d.mesure().appareilId() : appareilId, patientId, chambre, t,
+                                d.mesure().valeur(), d.mesure().horodatage()), d.recueA()));
+            }
+            diffuseur.deplacerPatient(patientId, chambre, appareilId);
+            for (Alerte a : moteur.deplacerPatient(patientId, chambre)) publierAlerte(a);
+            alerteRepository.deplacer(patientId, chambre);
+        } catch (RuntimeException e) {
+            LOG.log(Level.SEVERE, "chambre des alertes en cours non mise à jour en base : " + patientId, e);
+        } finally {
+            verrous.forEach(ReentrantLock::unlock);
+        }
     }
 
     /** Écritures d'alertes en attente parce que la base ne répondait pas. */

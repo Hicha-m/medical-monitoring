@@ -25,6 +25,17 @@ public interface SejourRepository {
 
     Optional<Sejour> parId(String sejourId);
 
+    /**
+     * Note la place actuelle du patient si elle diffère de la dernière connue. Le premier mouvement d'un séjour
+     * commence à son admission. Rejouer le même message n'ajoute rien.
+     *
+     * @return true si un mouvement a été ajouté
+     */
+    boolean noterMouvement(Sejour sejour, Instant quand);
+
+    /** Parcours du séjour (services, chambres, appareils), dans l'ordre. */
+    List<com.medmon.patients.Mouvement> mouvements(String sejourId);
+
     /** Séjours terminés, les plus récentes sorties d'abord. */
     default List<Sejour> termines(int max) { return List.of(); }
 }

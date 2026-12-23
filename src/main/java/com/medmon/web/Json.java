@@ -170,6 +170,11 @@ public final class Json {
         return sejour(s, seuils, java.util.Map.of(), List.of(), maintenant);
     }
 
+    public static String mouvement(com.medmon.patients.Mouvement m) {
+        return "{\"debut\":" + instant(m.debut()) + ",\"unite\":" + texte(m.unite()) + ",\"chambre\":" + texte(m.chambre())
+                + ",\"lit\":" + texte(m.lit()) + ",\"appareilId\":" + texte(m.appareilId()) + "}";
+    }
+
     /**
      * Séjour en cours, avec en plus les seuils réglés à la main : par qui, quand, et les seuils de la pathologie
      * auxquels on peut revenir (ADR 0025).
