@@ -40,6 +40,12 @@ public record Sejour(String id, Patient patient, String unite, String chambre, S
                 admission, sortiePrevue, sortie, motifSortie);
     }
 
+    /** Même séjour, à une autre place (transfert). */
+    public Sejour vers(String autreUnite, String autreChambre, String autreLit, String autreAppareil) {
+        return new Sejour(id, patient, autreUnite, autreChambre, autreLit, autreAppareil, pathologie, motif, medecin,
+                modeEntree, admission, sortiePrevue, sortie, motifSortie);
+    }
+
     /** Jour d'hospitalisation : J0 le jour de l'admission. */
     public long jour(Instant maintenant) { return Duration.between(admission, maintenant).toDays(); }
 

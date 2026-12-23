@@ -1,6 +1,7 @@
 package com.medmon.persistance.jdbc;
 
 import com.medmon.patients.MotifSortie;
+import com.medmon.patients.Mouvement;
 import com.medmon.patients.Patient;
 import com.medmon.patients.Sejour;
 import com.medmon.persistance.PersistanceException;
@@ -178,6 +179,45 @@ final class JdbcSejourRepository implements SejourRepository {
             return null;
         });
         return enClair.size();
+    }
+
+    @Override
+    public boolean noterMouvement(Sejour s, Instant quand) {
+        return pool.avecConnexion("noter un mouvement", c -> {
+            List<Mouvement> connus = mouvements(c, s.id());
+            Mouvement m = Mouvement.de(s, connus.isEmpty() ? s.admission() : quand);
+            if (!connus.isEmpty() && connus.getLast().memePlace(m)) return false;
+            try (PreparedStatement ps = c.prepareStatement("INSERT INTO mouvement (sejour_id, debut, unite, chambre, lit, "
+                    + "appareil_id) VALUES (?, ?, ?, ?, ?, ?)")) {
+                ps.setString(1, m.sejourId());
+                dialecte.ecrireInstant(ps, 2, m.debut());
+                ps.setString(3, m.unite());
+                ps.setString(4, m.chambre());
+                ps.setString(5, m.lit());
+                ps.setString(6, m.appareilId());
+                return ps.executeUpdate() == 1;
+            }
+        });
+    }
+
+    @Override
+    public List<Mouvement> mouvements(String sejourId) {
+        return pool.avecConnexion("lire les mouvements d'un séjour", c -> mouvements(c, sejourId));
+    }
+
+    private List<Mouvement> mouvements(Connection c, String sejourId) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("SELECT debut, unite, chambre, lit, appareil_id FROM mouvement "
+                + "WHERE sejour_id = ? ORDER BY numero")) {
+            ps.setString(1, sejourId);
+            List<Mouvement> r = new ArrayList<>();
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    r.add(new Mouvement(sejourId, dialecte.lireInstant(rs, "debut"), rs.getString("unite"),
+                            rs.getString("chambre"), rs.getString("lit"), rs.getString("appareil_id")));
+                }
+            }
+            return r;
+        }
     }
 
     @Override

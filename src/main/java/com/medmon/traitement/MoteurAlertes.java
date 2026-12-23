@@ -129,6 +129,28 @@ public final class MoteurAlertes {
         return fermees;
     }
 
+    /**
+     * Le patient a changé de lit : ses alertes actives déjà enregistrées (avec un id) prennent la nouvelle chambre.
+     *
+     * @return les alertes modifiées, à diffuser par l'appelant
+     */
+    public List<Alerte> deplacerPatient(String patientId, String chambre) {
+        List<Alerte> deplacees = new ArrayList<>();
+        for (TypeParametre t : TypeParametre.values()) {
+            suivis.computeIfPresent(new Cle(patientId, t, false), (c, s) -> {
+                if (s.active != null && s.active.id() != null) deplacees.add(s.active = s.active.dansChambre(chambre));
+                return s;
+            });
+            techniques.computeIfPresent(new Cle(patientId, t, true), (c, a) -> {
+                if (a.id() == null) return a;
+                Alerte b = a.dansChambre(chambre);
+                deplacees.add(b);
+                return b;
+            });
+        }
+        return deplacees;
+    }
+
     public ReglesAlerte regles() {
         return regles;
     }

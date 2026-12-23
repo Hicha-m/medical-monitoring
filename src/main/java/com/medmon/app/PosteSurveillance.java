@@ -255,6 +255,8 @@ public final class PosteSurveillance implements AutoCloseable {
         champ(sb, "mesuresInvraisemblables", reception.mesuresInvraisemblables());
         champ(sb, "mesuresLimitees", reception.mesuresLimitees());
         champ(sb, "incoherencesPatient", reception.incoherencesPatient());
+        champ(sb, "mesuresTardives", pipeline.mesuresTardives());
+        champ(sb, "doublonsIgnores", pipeline.doublons());
         champ(sb, "appareilsRevoquesRefuses", reception.appareilsRevoquesRefuses());
         champ(sb, "deconnexionsInactivite", reception.deconnexionsInactivite());
         champ(sb, "alertesEnAttenteBase", pipeline.alertesEnAttenteBase());

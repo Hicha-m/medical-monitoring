@@ -1517,6 +1517,7 @@
   /** Admission (ou mise à jour) : la carte du lit prend l'identité et les seuils du patient. */
   function recevoirSejour(s) {
     sejours.set(s.patientId, s);
+    for (const c of [...chambres.values()]) if (c.patientId === s.patientId && c.chambre !== s.chambre) deplacerCarte(c, s);
     for (const c of chambres.values()) {
       if (c.patientId === s.patientId || (c.chambre === s.chambre && !sejours.has(c.patientId))) {
         if (c.chambre === s.chambre) carte(c.chambre, s.patientId, s.appareilId);
@@ -1528,16 +1529,37 @@
     if (detail.chambre === s.chambre) { majDossier(); majPlagesDetail(); majSeuils(); planifierRedessin('detail'); }
   }
 
+  /** Transfert : la carte quitte l'ancienne chambre, ses courbes suivent le patient dans la nouvelle. */
+  function deplacerCarte(c, s) {
+    const ouverte = detail.chambre === c.chambre;
+    if (ouverte) fermerDetail();
+    retirerCarte(c);
+    const n = carte(s.chambre, s.patientId, s.appareilId);
+    for (const p of c.parametres.values()) {
+      if (p.points.length) parametre(n, p.type, p.libelle, p.unite).points = p.points;
+    }
+    n.derniere = c.derniere;
+    n.derniereHorodatage = c.derniereHorodatage;
+    n.historiqueCharge = c.historiqueCharge;
+    annoncer('annonce-info', `Transfert : chambre ${c.chambre} vers chambre ${s.chambre}.`);
+    cartesSales.add(n);
+    if (ouverte) ouvrirDetail(s.chambre);
+  }
+
+  function retirerCarte(c) {
+    observateur?.unobserve(c.el);
+    c.el.remove();
+    chambres.delete(c.chambre);
+    cartesSales.delete(c);
+  }
+
   /** Sortie : la carte disparaît (le lit est vide), ses alertes ont été closes par le serveur. */
   function recevoirSortie(o) {
     sejours.delete(o.patientId);
     const c = chambres.get(o.chambre);
     if (c && c.patientId === o.patientId) {
       if (detail.chambre === c.chambre) fermerDetail();
-      observateur?.unobserve(c.el);
-      c.el.remove();
-      chambres.delete(c.chambre);
-      cartesSales.delete(c);
+      retirerCarte(c);
       $('vide').hidden = chambres.size > 0;
       annoncer('annonce-info', `Chambre ${o.chambre} : sortie du patient (${o.motifLibelle}).`);
       majAlertesGlobales();
@@ -1575,6 +1597,7 @@
       ['Adresse', `${s.adresse} · ${s.telephone}`],
       ['Sécurité sociale', s.nir ? s.nir.replace(/^(\d)(\d{2})(\d{2})(\d{2})(\d{3})(\d{3})(\d{2})$/, '$1 $2 $3 $4 $5 $6 $7') : '—'],
     ];
+    chargerParcours(s);
     $('detail-identite').replaceChildren(...lignes.map(([dt, dd, note]) => {
       const div = document.createElement('div');
       const t = document.createElement('dt'); t.textContent = dt;
@@ -1584,6 +1607,21 @@
       div.append(t, d);
       return div;
     }));
+  }
+
+  /** Services et chambres successifs, ajoutés au dossier seulement si le patient a changé de place. */
+  async function chargerParcours(s) {
+    const liste = await lireJson(`/api/sejours/mouvements?sejour=${encodeURIComponent(s.sejour)}`);
+    const c = chambres.get(detail.chambre);
+    if (!liste || liste.length < 2 || !c || c.patientId !== s.patientId) return;
+    $('detail-identite').querySelector('.parcours')?.remove();
+    const div = document.createElement('div');
+    div.className = 'parcours';
+    const t = document.createElement('dt'); t.textContent = 'Parcours';
+    const d = document.createElement('dd');
+    d.textContent = liste.map((m) => `${m.unite} ch. ${m.chambre} (${fmtDateHeure.format(m.debut)})`).join(' → ');
+    div.append(t, d);
+    $('detail-identite').append(div);
   }
 
   async function chargerAcquittements() {

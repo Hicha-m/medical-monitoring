@@ -29,6 +29,15 @@ public final class ContratSejours {
         assertEquals(s.patient(), lu.patient(), "identité complète conservée");
         assertTrue(depot.enCours().stream().anyMatch(x -> x.id().equals(id)));
 
+        assertTrue(depot.noterMouvement(s, t.plusSeconds(9)));
+        assertFalse(depot.noterMouvement(s, t.plusSeconds(60)), "message rejoué : pas de nouveau mouvement");
+        assertTrue(depot.noterMouvement(s.vers("REA", "201", "B", "APP-201"), t.plusSeconds(1800)));
+        assertTrue(depot.noterMouvement(s, t.plusSeconds(2400)), "retour au premier lit");
+        var parcours = depot.mouvements(id);
+        assertEquals(java.util.List.of("104", "201", "104"), parcours.stream().map(m -> m.chambre()).toList());
+        assertEquals(t, parcours.get(0).debut(), "le premier mouvement commence à l'admission");
+        assertEquals(t.plusSeconds(1800), parcours.get(1).debut());
+
         assertTrue(depot.cloturer(id, t.plusSeconds(3600), MotifSortie.TRANSFERT_SSR));
         assertFalse(depot.cloturer(id, t.plusSeconds(7200), MotifSortie.DECES), "la première sortie fait foi");
         assertFalse(depot.enregistrer(s), "un séjour clos n'est jamais rouvert");

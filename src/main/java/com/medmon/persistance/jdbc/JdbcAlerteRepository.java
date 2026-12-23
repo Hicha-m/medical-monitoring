@@ -124,6 +124,17 @@ final class JdbcAlerteRepository implements AlerteRepository {
         });
     }
 
+    @Override
+    public void deplacer(String patientId, String chambre) {
+        pool.avecConnexion("déplacer les alertes d'un patient", c -> {
+            try (PreparedStatement ps = c.prepareStatement("UPDATE alerte SET chambre = ? WHERE patient_id = ? AND fin IS NULL")) {
+                ps.setString(1, chambre);
+                ps.setString(2, patientId);
+                return ps.executeUpdate();
+            }
+        });
+    }
+
     private Alerte lire(ResultSet rs) throws java.sql.SQLException {
         return new Alerte(
                 rs.getLong("id"),

@@ -155,6 +155,7 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/sejours", protege(this::sejours));
         serveur.createContext("/api/sejours/termines", protege(this::sejoursTermines));
         serveur.createContext("/api/sejours/bilan", protege(this::bilanSejour));
+        serveur.createContext("/api/sejours/mouvements", protege(this::mouvementsSejour));
         serveur.createContext("/api/alertes/contexte", protege(this::contexteAlerte));
         serveur.createContext("/api/escalades", protege(this::escalades));
         serveur.createContext("/fhir", protege(Droit.EXPORTER, this::fhir));
@@ -471,6 +472,17 @@ public final class ServeurWeb implements AutoCloseable {
                         registre == null ? s.pathologieConnue().seuils(seuils.get()) : registre.seuilsDe(s), Instant.now())
                 + ",\"parametres\":" + Json.tableau(mesures.bilan(s.id()), Json::bilan)
                 + ",\"alertes\":" + Json.alertes(alertes.duPatient(s.patient().ipp(), s.admission(), fin)) + "}");
+    }
+
+    /** GET /api/sejours/mouvements?sejour=ID : parcours du patient (services, chambres, moniteurs), dans l'ordre. */
+    private void mouvementsSejour(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        String id = parametres(ex.getRequestURI().getRawQuery()).get("sejour");
+        if (id == null || depotSejours == null) {
+            repondreJson(ex, 404, Json.erreur("séjour inconnu"));
+            return;
+        }
+        repondreJson(ex, 200, Json.tableau(depotSejours.mouvements(id), Json::mouvement));
     }
 
     /** GET /api/alertes/contexte?id=N : l'alerte et les mesures de tous les paramètres 5 min avant et après. */
