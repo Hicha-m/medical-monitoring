@@ -26,9 +26,27 @@
 
 ## Qui interroge
 
-- **GitHub Actions** (`supervision.yml`), toutes les 30 min : ouvre un ticket, le ferme au retour à la normale. Il faut
-  l'adresse du poste dans la variable ou le secret `MEDMON_DOMAINE`. GitHub peut retarder ces exécutions, et les
-  suspend après 60 jours sans activité sur le dépôt.
-- **N'importe quelle autre machine** : `scripts/superviser.sh https://adresse` (code 0, 1 ou 2), par exemple avec `cron`.
+- **Une autre machine, toutes les 5 min** : `scripts/superviser-ticket.sh`, lancé par un minuteur systemd (installation
+  ci-dessous). C'est la surveillance principale. Coût : 288 petites requêtes par jour.
+- **GitHub Actions** (`supervision.yml`), en secours si cette machine tombe. Prévu toutes les 30 min, mais GitHub retarde
+  ou saute ces exécutions (2 en 15 h, mesuré le 23/12/2026) et les suspend après 60 jours sans activité sur le dépôt. Il
+  faut l'adresse du poste dans la variable ou le secret `MEDMON_DOMAINE`.
+
+  Les deux partagent le même ticket : ouvert quand un problème dure plus d'une minute, fermé au retour à la normale.
 - **Un service de surveillance** (UptimeRobot, Better Stack...) pour un contrôle chaque minute : surveiller l'adresse
   `/api/sante`, alerter si le code n'est pas 200 ou si la réponse contient `DEGRADE`.
+
+## Installer la surveillance sur une autre machine
+
+Il faut `gh` connecté (`gh auth status`) et systemd. Depuis un clone du dépôt :
+
+```bash
+mkdir -p ~/medmon-supervision ~/.config/systemd/user
+cp scripts/superviser.sh scripts/superviser-ticket.sh ~/medmon-supervision/
+cp deploiement/supervision/medmon-supervision.* ~/.config/systemd/user/
+printf 'ADRESSE=https://adresse-du-poste\nGH_REPO=propriétaire/dépôt\n' > ~/medmon-supervision/reglages
+systemctl --user daemon-reload && systemctl --user enable --now medmon-supervision.timer
+sudo loginctl enable-linger "$USER"   # tourne aussi sans session ouverte
+```
+
+Journal : `journalctl --user -u medmon-supervision`. Arrêter : `systemctl --user disable --now medmon-supervision.timer`.
