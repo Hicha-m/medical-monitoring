@@ -1,0 +1,52 @@
+# Vérifications de chaque pull request (docs/recette.md) : compilation, tous les tests (dont PostgreSQL et la recette
+# DEV-01 à DEV-10), syntaxe du JavaScript, recherche de secrets. Aucun secret du dépôt n'est utilisé ici.
+# Une seule machine et pas de second passage sur main : les minutes gratuites sont comptées (voir supervision.yml).
+name: Tests
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions: { contents: read }
+concurrency: { group: "tests-${{ github.ref }}", cancel-in-progress: true }
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16.16
+        env: { POSTGRES_DB: medmon, POSTGRES_USER: medmon, POSTGRES_PASSWORD: medmon }   # base jetable
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U medmon" --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }              # tout l'historique, pour les secrets
+      - name: Recherche de secrets dans tout l'historique
+        env:
+          VERSION: 8.30.1
+          EMPREINTE: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gitleaks.tar.gz" "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$EMPREINTE  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner .
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880   # v6.3.0
+        with: { distribution: temurin, java-version: 21, cache: maven }
+      - name: Syntaxe du JavaScript
+        run: for f in src/main/resources/web/*.js src/main/resources/regie/*.js e2e/*.js; do node --check "$f"; done
+      - name: Compilation et tests
+        run: mvn -B -ntp package
+      - name: Bilan, et aucun test sauté
+        if: always()
+        run: |
+          cat target/surefire-reports/TEST-*.xml | grep '<testsuite ' | awk '
+            { if (match($0, / tests="[0-9]+/)) t += substr($0, RSTART+8, RLENGTH-8)
+              if (match($0, / errors="[0-9]+/)) e += substr($0, RSTART+9, RLENGTH-9)
+              if (match($0, / failures="[0-9]+/)) f += substr($0, RSTART+11, RLENGTH-11)
+              if (match($0, / skipped="[0-9]+/)) s += substr($0, RSTART+10, RLENGTH-10) }
+            END { printf "%d tests, %d échecs, %d erreurs, %d sautés\n", t, f, e, s; exit (t == 0 || s > 0) }' | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        if: failure()
+        with: { name: rapports-de-tests, path: target/surefire-reports/, retention-days: 7 }

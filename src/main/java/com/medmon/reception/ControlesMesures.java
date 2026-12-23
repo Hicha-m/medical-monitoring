@@ -64,9 +64,13 @@ public record ControlesMesures(long avanceMaxMs, long retardMaxMs, int mesuresMa
     /** Attaches appareil → patient, partagées par toutes les connexions (survivent à une reconnexion). */
     public static final class Attaches {
         private final Map<String, String> patientParAppareil = new ConcurrentHashMap<>();
+        /** Appareil désigné par le SIH pour chaque patient admis : aucun autre ne peut parler pour lui (ADR 0028). */
+        private final Map<String, String> appareilDesigne = new ConcurrentHashMap<>();
 
         /** Vrai si la mesure est cohérente avec l'attache de son appareil (créée à la première mesure). */
         public boolean coherente(Mesure m) {
+            String designe = appareilDesigne.get(m.patientId());
+            if (designe != null && !designe.equals(m.appareilId())) return false;
             String attendu = m.patientId() + "|" + m.chambre();
             return patientParAppareil.computeIfAbsent(m.appareilId(), k -> attendu).equals(attendu);
         }
@@ -79,11 +83,13 @@ public record ControlesMesures(long avanceMaxMs, long retardMaxMs, int mesuresMa
          */
         public void attacher(String appareilId, String patientId, String chambre) {
             patientParAppareil.put(appareilId, patientId + "|" + chambre);
+            appareilDesigne.put(patientId, appareilId);
         }
 
         /** Fin de séjour : l'appareil est libéré s'il était encore attaché à ce patient (sinon rien ne change). */
         public void liberer(String appareilId, String patientId) {
             patientParAppareil.computeIfPresent(appareilId, (k, v) -> v.startsWith(patientId + "|") ? null : v);
+            appareilDesigne.remove(patientId, appareilId);
         }
     }
 

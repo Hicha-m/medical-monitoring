@@ -72,6 +72,11 @@ public final class MemoireFabrique implements FabriqueRepositories {
         }
 
         @Override
+        public void deplacer(String patientId, String chambre) {
+            alertes.replaceAll((id, a) -> a.patientId().equals(patientId) && a.fin() == null ? a.dansChambre(chambre) : a);
+        }
+
+        @Override
         public List<Alerte> actives() {
             return alertes.values().stream().filter(a -> a.fin() == null)
                     .sorted(Comparator.comparing(Alerte::debut)).toList();
@@ -90,6 +95,18 @@ public final class MemoireFabrique implements FabriqueRepositories {
             sejoursParId.put(s.id(), s);
             return true;
         }
+
+        private final Map<String, List<com.medmon.patients.Mouvement>> parcours = new ConcurrentHashMap<>();
+
+        @Override
+        public synchronized boolean noterMouvement(com.medmon.patients.Sejour s, Instant quand) {
+            var connus = parcours.computeIfAbsent(s.id(), k -> new java.util.concurrent.CopyOnWriteArrayList<>());
+            var m = com.medmon.patients.Mouvement.de(s, connus.isEmpty() ? s.admission() : quand);
+            return (connus.isEmpty() || !connus.getLast().memePlace(m)) && connus.add(m);
+        }
+
+        @Override
+        public List<com.medmon.patients.Mouvement> mouvements(String id) { return List.copyOf(parcours.getOrDefault(id, List.of())); }
 
         @Override
         public synchronized boolean cloturer(String id, Instant sortie, com.medmon.patients.MotifSortie motif) {

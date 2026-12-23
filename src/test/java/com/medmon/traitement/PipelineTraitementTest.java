@@ -49,8 +49,10 @@ class PipelineTraitementTest {
         return new Mesure("APP-" + patient, patient, "101", FC, valeur, Instant.ofEpochMilli(t));
     }
 
+    /** Horodatage de la prochaine mesure : toujours croissant, une mesure de même heure serait un doublon. */
+    private long t = 1;
+
     private void envoyer(String patient, double... valeurs) {
-        long t = 1;
         for (double v : valeurs) pipeline.consommer(mesure(patient, v, t++));
     }
 
@@ -242,5 +244,37 @@ class PipelineTraitementTest {
 
         p.consommer(mesure("P1", 73, 2));
         assertTrue(alertes.actives().isEmpty(), "le signal revient : alerte fermée");
+    }
+
+    @Test
+    void uneMesureTardiveNeFermePasLAlerteEtNeChangePasLaValeurActuelle() {
+        pipeline.consommer(mesure("P1", 120, 10_000));
+        pipeline.consommer(mesure("P1", 70, 4_000));   // normale, mais plus ancienne
+        assertEquals(1, moteur.alertesActives().size());
+        assertTrue(alertes.fermees.isEmpty());
+        assertEquals(120, pipeline.dernieresMesures().get(0).valeur());
+        assertEquals(2, mesures.mesures.size(), "gardée dans l'historique");
+        assertEquals(1, pipeline.mesuresTardives());
+    }
+
+    @Test
+    void uneMesureRenvoyeeNEstCompteeQuUneFois() {
+        for (int i = 0; i < 3; i++) pipeline.consommer(mesure("P1", 70, 10_000));
+        assertEquals(1, mesures.mesures.size());
+        assertEquals(1, diffuseur.mesures.size());
+        assertEquals(2, pipeline.doublons());
+    }
+
+    /** Horloge du moniteur reculée : après quelques secondes, le patient est de nouveau surveillé. */
+    @Test
+    void uneHorlogeReculeeNeLaissePasLePatientSansSurveillance() throws Exception {
+        pipeline.consommer(mesure("P1", 70, 30_000));
+        pipeline.consommer(mesure("P1", 150, 10_000));
+        assertTrue(moteur.alertesActives().isEmpty());
+        Thread.sleep(PipelineTraitement.RECALAGE_HORLOGE.toMillis() + 50);
+        pipeline.consommer(mesure("P1", 150, 15_000));
+        assertEquals(1, moteur.alertesActives().size());
+        pipeline.consommer(mesure("P1", 151, 16_000));
+        assertEquals(151, pipeline.dernieresMesures().get(0).valeur());
     }
 }

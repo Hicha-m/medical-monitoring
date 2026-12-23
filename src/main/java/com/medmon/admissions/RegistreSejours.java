@@ -99,7 +99,10 @@ public final class RegistreSejours implements ConsommateurAdmissions {
         try {
             chargerReglagesService();
             List<Sejour> enCours = depot.enCours();
-            for (Sejour s : enCours) indexer(s);
+            for (Sejour s : enCours) {
+                indexer(s);
+                depot.noterMouvement(s, horloge.instant());   // séjours d'avant la table des mouvements
+            }
             return enCours.size();
         } finally {
             verrou.unlock();
@@ -135,6 +138,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
                     JOURNAL.log(System.Logger.Level.INFO, "Admission ignorée : séjour " + s.id() + " déjà clos");
                     return false;
                 }
+                depot.noterMouvement(s, horloge.instant());
             } catch (RuntimeException e) {
                 // Base en panne : le patient est surveillé avec ses seuils quand même ; le prochain recensement
                 // du SIH réécrira le séjour.
@@ -148,12 +152,18 @@ public final class RegistreSejours implements ConsommateurAdmissions {
             else if (!Objects.equals(avant.appareilId(), s.appareilId())) {
                 noter("CHANGEMENT_APPAREIL", "séjour " + s.id() + " : " + avant.appareilId() + " → " + s.appareilId());
             }
-            publier("sejour", json(s, horloge.instant()));
+            boolean transfere = avant != null && !(avant.unite().equals(s.unite()) && avant.chambre().equals(s.chambre())
+                    && Objects.equals(avant.lit(), s.lit()));
+            if (transfere) noter("TRANSFERT", "séjour " + s.id() + " : " + place(avant) + " → " + place(s));
+            publier("sejour", json(s, horloge.instant()));   // l'écran déplace la carte avant de recevoir ses alertes
+            if (transfere) pipeline.deplacerPatient(s.patient().ipp(), s.chambre(), s.appareilId());
             return true;
         } finally {
             verrou.unlock();
         }
     }
+
+    private static String place(Sejour s) { return s.unite() + " chambre " + s.chambre() + " lit " + s.lit(); }
 
     private void indexer(Sejour s) {
         parId.put(s.id(), s);

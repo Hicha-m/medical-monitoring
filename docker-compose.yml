@@ -7,7 +7,8 @@
 #   docker compose run --rm poste compte <identifiant> [infirmier|medecin|admin]   crée un compte
 #   docker compose exec sauvegarde /sauvegarde.sh sauver                           sauvegarde tout de suite
 #
-# Tous les secrets viennent du fichier .env (jamais versionné). La base n'est exposée sur aucun port.
+# Tous les secrets viennent du fichier .env (jamais versionné). La base n'est exposée sur aucun port,
+# et seuls le poste et la sauvegarde partagent son réseau.
 
 x-image: &image
   image: medical-monitoring:${MEDMON_VERSION:-local}
@@ -31,7 +32,7 @@ services:
     restart: "no"
 
   postgres:
-    image: postgres:16
+    image: postgres:16.16
     environment:
       POSTGRES_DB: medmon
       POSTGRES_USER: medmon
@@ -44,7 +45,7 @@ services:
       timeout: 3s
       retries: 20
     restart: unless-stopped
-    networks: [interne]
+    networks: [donnees]
 
   poste:
     <<: *image
@@ -75,11 +76,11 @@ services:
       - comptes:/app/donnees
       - sauvegardes:/sauvegardes:ro
     restart: unless-stopped
-    networks: [interne]
+    networks: [interne, donnees]
 
   # Une sauvegarde chiffrée par jour, restaurée aussitôt dans une base temporaire pour vérification (ADR 0022).
   sauvegarde:
-    image: postgres:16
+    image: postgres:16.16
     entrypoint: ["/sauvegarde.sh"]
     command: ["boucle"]
     init: true
@@ -99,7 +100,7 @@ services:
       - comptes:/donnees:ro
       - certs:/certs:ro
     restart: unless-stopped
-    networks: [interne]
+    networks: [donnees]
 
   simulateur:
     <<: *image
@@ -130,7 +131,7 @@ services:
   # HTTPS public avec un vrai certificat (Let's Encrypt, renouvelé tout seul). Exige un nom de domaine
   # (MEDMON_NOM_PUBLIC) qui pointe vers le VPS et les ports 80 et 443 ouverts.
   caddy:
-    image: caddy:2
+    image: caddy:2.11.9
     profiles: [domaine]
     depends_on:
       poste: { condition: service_healthy }
@@ -152,7 +153,7 @@ services:
   # Le tunnel et son nom public (service https://127.0.0.1:8443, No TLS Verify) se créent dans le tableau de bord
   # Cloudflare Zero Trust ; son jeton va dans MEDMON_TUNNEL_TOKEN. Voir docs/deploiement.md, section 9.
   tunnel:
-    image: cloudflare/cloudflared:latest
+    image: cloudflare/cloudflared:2026.12.2
     profiles: [tunnel]
     command: ["tunnel", "--no-autoupdate", "run"]
     depends_on:
@@ -163,11 +164,14 @@ services:
     # Réseau de l'hôte : le connecteur joint le poste sur https://127.0.0.1:8443 (port publié seulement en local).
     network_mode: host
 
+# Deux réseaux (matrice de connectivité : docs/deploiement.md, section 12 ; vérifiée par scripts/verifier-reseau.sh).
 networks:
-  interne:
+  interne:        # poste, appareils simulés, Caddy
     ipam:
       config:
         - subnet: 172.28.0.0/24
+  donnees:        # base, poste et sauvegarde seulement ; aucune sortie vers Internet
+    internal: true
 
 volumes:
   autorite:

@@ -9,4 +9,7 @@ public interface DiffuseurEvenements {
 
     /** Appelé à l'ouverture et à la fermeture d'une alerte. */
     void publierAlerte(Alerte alerte);
+
+    /** Le patient a changé de lit : les données gardées pour les écrans le suivent. */
+    default void deplacerPatient(String patientId, String chambre, String appareilId) { }
 }

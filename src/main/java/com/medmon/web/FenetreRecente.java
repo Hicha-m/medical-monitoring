@@ -79,6 +79,20 @@ public final class FenetreRecente {
         }
     }
 
+    /** Le patient a changé de lit : ses courbes récentes sont servies à sa nouvelle chambre. */
+    public void deplacerPatient(String patientId, String chambre, String appareilId) {
+        series.forEach((cle, s) -> {
+            if (!cle.patientId().equals(patientId)) return;
+            s.verrou.lock();
+            try {
+                s.chambre = chambre;
+                if (appareilId != null) s.appareilId = appareilId;
+            } finally {
+                s.verrou.unlock();
+            }
+        });
+    }
+
     /** Oublie les séries des patients absents de {@code gardes} (sortis) : appelé à chaque lecture. */
     private void garderSeulement(Set<String> gardes) {
         series.keySet().removeIf(k -> !gardes.contains(k.patientId()));

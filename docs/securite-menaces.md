@@ -20,7 +20,7 @@
 | A1 | Faux appareil sur le réseau | TLS mutuel : sans certificat signé par l'autorité, la négociation échoue | `TlsMutuelTest.clientSansCertificatEstRefuse` | — |
 | A2 | Appareil qui envoie au nom d'un autre | CN du certificat = `appareilId` de chaque ligne | `TlsMutuelTest.appareilQuiSeFaitPasserPourUnAutreEstRejete` | — |
 | A3 | Appareil volé ou perdu | révoqué depuis la page d'administration : connexion coupée tout de suite, puis refus, même avec un certificat valide et même si la base est en panne | `TlsMutuelTest.revocationEnMarcheCoupeLaConnexionPuisRefuseLAppareil` | Registre propre à ce poste, pas de CRL/OCSP (ADR 0020) |
-| A4 | Appareil compromis qui écrit dans le dossier d'un **autre patient** | un appareil reste attaché au premier patient et à la chambre qu'il annonce | `ControlesMesuresTest.appareilResteAttacheAuPremierPatient` | Changer un appareil de patient demande un redémarrage (pas d'écran d'admission) |
+| A4 | Appareil compromis qui écrit dans le dossier d'un **autre patient** | pour un patient admis, seul l'appareil désigné par le SIH est accepté (ADR 0028) ; sinon l'appareil reste attaché au premier patient qu'il annonce | `RecetteDevTest` DEV-02 et DEV-06, `ControlesMesuresTest.appareilResteAttacheAuPremierPatient` | Moniteur changé sans prévenir le SIH : refusé, signal perdu |
 | A5 | Horodatage falsifié pour **fermer ou retarder une alerte** (le moteur suit l'horodatage des mesures) | refus au-delà de 5 s d'avance ou 30 s de retard sur l'horloge du serveur | `ControlesMesuresTest.horodatageDuFuturOuTropAncienRefuse` | Les horloges doivent être synchronisées (NTP) |
 | A6 | Valeur impossible (capteur en panne, injection) qui déclenche une fausse alerte | plage physiologique par paramètre (FC 0–350 bpm) | `ControlesMesuresTest.valeurImpossibleRefusee` | — |
 | A7 | Inondation par un appareil fou (déni de service sur le pipeline et la base) | seau à jetons de 20 mesures/s par connexion, ligne bornée à 1024 caractères, 10 000 connexions au plus, appareil muet déconnecté après 10 s | `ControlesMesuresTest.debitLimiteParConnexion`, `ServeurReceptionTest` | Pas de limite par adresse IP sur les poignées de main TLS |
@@ -63,6 +63,7 @@
 | B1 | Copie de la base ou accès SQL en lecture | identités chiffrées en AES-256-GCM par le programme (ADR 0021) | `ContratChiffrement` | Pathologies et mesures en clair, reliées à un IPP sans nom ; la clé est sur la même machine |
 | B2 | Vol d'une sauvegarde | chiffrée avant d'être écrite, mot de passe à garder ailleurs (ADR 0022) | `scripts/essai-exploitation.sh` | Un mot de passe faible se devine hors ligne |
 | B3 | Vol du disque ou instantané chez l'hébergeur | LUKS en option (`scripts/chiffrer-disque.sh`) | `scripts/essai-exploitation.sh` | Rien contre un administrateur de la machine en marche |
+| B5 | Conteneur compromis (simulateur, proxy) qui attaque la base | base sur un réseau à part, sans route depuis eux ni vers Internet (ADR 0029) | `scripts/verifier-reseau.sh` | Un poste compromis garde l'accès |
 | B4 | Valeur modifiée ou recopiée d'un dossier à l'autre | étiquette d'authentification liée à l'IPP et à la colonne | `ChiffreurDonneesTest.valeurModifieeOuDeplaceeRefusee` | Une valeur remise en clair n'est pas détectée |
 
 ## Disponibilité et intégrité des alertes

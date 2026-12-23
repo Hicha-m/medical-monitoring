@@ -26,6 +26,10 @@ public record Alerte(Long id, String patientId, String chambre, TypeParametre ty
         return new Alerte(nouvelId, patientId, chambre, type, niveau, gravite, valeurDeclenchement, debut, fin);
     }
 
+    public Alerte dansChambre(String nouvelle) {
+        return new Alerte(id, patientId, nouvelle, type, niveau, gravite, valeurDeclenchement, debut, fin);
+    }
+
     public Alerte fermee(Instant instantFin) {
         return new Alerte(id, patientId, chambre, type, niveau, gravite, valeurDeclenchement, debut, instantFin);
     }
