@@ -18,6 +18,7 @@ erDiagram
     MESURE_BLOC ||..o| MESURE_MINUTE : "résumées"
     ALERTE ||--o{ ALERTE_CONTEXTE : "mesures autour"
     SEJOUR ||--o| BILAN_SEJOUR : "bilan à la sortie"
+    SEJOUR ||--o{ MOUVEMENT : "places successives"
     MESURE_MINUTE ||..o| MESURE_HEURE : "résumées chaque heure"
     PATIENT {
         text ipp PK "416196626"
@@ -49,6 +50,15 @@ erDiagram
         timestamptz sortie_prevue
         timestamptz sortie "null tant qu'en cours"
         text motif_sortie "RETOUR_DOMICILE, DECES..."
+    }
+    MOUVEMENT {
+        bigint numero PK
+        text sejour_id "séjour"
+        timestamptz debut
+        text unite
+        text chambre
+        text lit
+        text appareil_id
     }
     MESURE {
         timestamptz horodatage "en attente 2-3 min"

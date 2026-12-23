@@ -34,7 +34,8 @@ simulation n'a pas de compte sur le poste.
 
 - **Patients simulés** (gauche) : valeurs réellement envoyées, en violet si pilotées, en ambre pendant un épisode
   aléatoire, barrées si le capteur est débranché ; badges réseau coupé, figé, horloge décalée, scénario en cours.
-  Cocher pour cibler plusieurs patients, cliquer pour piloter un patient.
+  Cocher pour cibler plusieurs patients, cliquer pour piloter un patient. `Transférer` envoie le patient dans le premier lit
+  libre (faire d'abord sortir quelqu'un si tout est plein) : même séjour, autre chambre, autre moniteur.
 - **En-tête, « Alertes spontanées »** : fréquence des épisodes au hasard pour toute l'unité, patients présents et à venir :
   habituelles (0,005, le défaut), rares (0,0002, pour une démonstration) ou aucune.
 - **Contrôle direct** : pour chaque constante, sa plage normale et ses seuils critiques **pour ce patient** (« seuils

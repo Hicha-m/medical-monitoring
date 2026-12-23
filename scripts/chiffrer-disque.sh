@@ -63,7 +63,7 @@ case "${1:-}" in
     for v in pgdata comptes certs autorite appareils regie sauvegardes; do
       mkdir -p "$MONTAGE/$v"
       if docker volume inspect "${projet}_$v" >/dev/null 2>&1; then
-        docker run --rm -v "${projet}_$v:/de:ro" -v "$MONTAGE/$v:/vers" postgres:16 bash -c \
+        docker run --rm -v "${projet}_$v:/de:ro" -v "$MONTAGE/$v:/vers" postgres:16.16 bash -c \
           'cp -a /de/. /vers/ && diff <(cd /de && find . -type f | sort) <(cd /vers && find . -type f | sort)' \
           || echouer "copie de $v incomplète : l'ancien volume est intact, relancer docker compose up -d"
       fi
