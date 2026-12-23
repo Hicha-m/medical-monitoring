@@ -1,0 +1,13 @@
+# Une vérification du poste (docs/supervision.md). À installer sur une AUTRE machine que le poste.
+[Unit]
+Description=Supervision de medical-monitoring
+
+[Service]
+Type=oneshot
+# ADRESSE=https://... et GH_REPO=propriétaire/dépôt
+EnvironmentFile=%h/medmon-supervision/reglages
+ExecStart=%h/medmon-supervision/superviser-ticket.sh ${ADRESSE}
+# 1 (dégradé) et 2 (panne) : la vérification a bien eu lieu, le ticket en rend compte.
+SuccessExitStatus=1 2
+TimeoutStartSec=280
+Nice=10
