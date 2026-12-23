@@ -304,6 +304,8 @@ class RegistreSejoursTest {
     void baseEnPanneLePatientEstSurveilleQuandMeme() {
         RegistreSejours fragile = new RegistreSejours(new com.medmon.persistance.SejourRepository() {
             @Override public boolean enregistrer(Sejour s) { throw new IllegalStateException("base en panne"); }
+            @Override public boolean noterMouvement(Sejour s, Instant t) { throw new com.medmon.persistance.PersistanceException("panne"); }
+            @Override public List<com.medmon.patients.Mouvement> mouvements(String id) { return List.of(); }
             @Override public boolean cloturer(String id, Instant q, MotifSortie m) { throw new IllegalStateException("base en panne"); }
             @Override public List<Sejour> enCours() { return List.of(); }
             @Override public java.util.Optional<Sejour> parId(String id) { return java.util.Optional.empty(); }

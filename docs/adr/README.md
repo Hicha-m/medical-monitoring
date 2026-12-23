@@ -33,5 +33,7 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0025](0025-seuils-reglables.md) | Seuils d'alerte réglables patient par patient, par le médecin | Acceptée |
 | [0026](0026-interface-lisible.md) | Interface : gravité par le cadre, paramètre par la couleur, téléphone | Acceptée |
 | [0027](0027-seuils-du-service.md) | Seuils d'alerte de tout le service, réglables à l'écran | Acceptée |
+| [0028](0028-ordre-des-mesures-et-transferts.md) | Doublons, mesures en retard, un appareil par patient, transferts | Acceptée |
+| [0029](0029-reseaux-docker.md) | Deux réseaux Docker, images à version fixe | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).

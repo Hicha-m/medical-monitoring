@@ -19,6 +19,8 @@ MESURE|v1|<appareilId>|<patientId>|<chambre>|<TYPE>|<valeur>|<horodatageEpochMil
 | horodatage | `1766080000000` | millisecondes depuis 1970 (UTC), heure de l'appareil |
 
 Le serveur ne répond pas. Une ligne invalide est journalisée et ignorée, la connexion reste ouverte.
+Deux lignes de même patient, type et horodatage sont un doublon : la seconde est ignorée. Une ligne plus ancienne que la
+dernière reçue est gardée dans l'historique sans changer la valeur actuelle ([ADR 0028](adr/0028-ordre-des-mesures-et-transferts.md)).
 Encodage et décodage : `com.medmon.protocole.CodecMessage`.
 
 ## Pourquoi ce format plutôt que JSON ou HTTP
@@ -40,6 +42,6 @@ SORTIE|v1|sejour=SB2K9Q1-17;motif=RETOUR_DOMICILE;date=1766510040000
 RECENSEMENT|v1|etape=debut;unite=USC      (puis une ADMISSION par séjour en cours, puis etape=fin)
 ```
 
-Une admission d'un séjour déjà connu le met à jour (changement d'appareil, de chambre) ; un séjour clos n'est
+Une admission d'un séjour déjà connu le met à jour (changement d'appareil ; transfert, noté dans la table `mouvement`) ; un séjour clos n'est
 jamais rouvert. À chaque connexion, le SIH renvoie les sorties récentes puis un recensement : les séjours en
 cours absents du recensement sont clos (« sortie non transmise »).

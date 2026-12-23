@@ -186,3 +186,17 @@ CREATE TABLE IF NOT EXISTS reglage_seuil (
     regle_le     INTEGER NOT NULL,
     PRIMARY KEY (sejour_id, type)
 );
+
+-- Parcours de chaque séjour (ADR 0028) : une ligne par place occupée (service, chambre, lit, moniteur). Un transfert
+-- ajoute une ligne ; la table sejour ne garde que la place actuelle.
+CREATE TABLE IF NOT EXISTS mouvement (
+    numero      INTEGER PRIMARY KEY,
+    sejour_id   TEXT NOT NULL,
+    debut       INTEGER NOT NULL,
+    unite       TEXT NOT NULL,
+    chambre     TEXT NOT NULL,
+    lit         TEXT NOT NULL,
+    appareil_id TEXT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mouvement_sejour ON mouvement (sejour_id);

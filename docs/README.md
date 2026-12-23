@@ -9,12 +9,14 @@ Le fil suit la demande du professeur : **analyse, puis conception, puis choix ju
 | [base-de-donnees.md](base-de-donnees.md) | Schéma de la base, index, volumétrie, évolutions prévues |
 | [protocole.md](protocole.md) | Format des messages appareil → serveur |
 | [interoperabilite.md](interoperabilite.md) | Export HL7 FHIR R4 et HL7 v2 : requêtes, codes, vérification de la conformité |
+| [recette.md](recette.md) | Recette DEV-01 à DEV-10 : scénario, résultat avant et après correction, comment la rejouer |
 | [adr/](adr/README.md) | Décisions d'architecture (ADR) : contexte, options, choix, conséquences |
 | [decisions.md](decisions.md) | Tableau de décision chiffré (bancs de performance), référencé par les ADR |
 | [securite-menaces.md](securite-menaces.md) | Fiche des menaces (STRIDE) : chaque attaque, sa parade, le test qui la prouve, ce qui reste ouvert |
 | [deploiement.md](deploiement.md) | Mise en ligne sur un VPS avec Docker : installation, HTTPS public, comptes, sauvegardes, exploitation |
 | [supervision.md](supervision.md) | Que veut dire l'état du poste, qui le vérifie de l'extérieur, que faire à chaque problème |
 | [performances.md](performances.md) | Ce qui ralentit l'affichage des patients : chaque élément mesuré, corrigé ou non, et les outils (JUnit, Chromium, JFR, VPS) |
+| [bancs/campagnes.md](bancs/campagnes.md) | Campagnes MET-01 à MET-12 : charge, alarmes simultanées, pannes et reprise, limites |
 | [bancs/](bancs/) | Protocole et résultats de chaque test de performance, itération par itération |
 
 Les schémas sont écrits en [Mermaid](https://mermaid.js.org/) : GitHub les affiche directement.

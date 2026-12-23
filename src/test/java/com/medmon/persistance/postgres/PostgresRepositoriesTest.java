@@ -81,7 +81,7 @@ class PostgresRepositoriesTest {
     @BeforeEach
     void vider() throws SQLException {
         try (Connection c = connexionDirecte(); Statement st = c.createStatement()) {
-            st.execute("TRUNCATE mesure, mesure_bloc, mesure_minute, mesure_heure, alerte, alerte_contexte, bilan_sejour, sejour, patient RESTART IDENTITY");
+            st.execute("TRUNCATE mesure, mesure_bloc, mesure_minute, mesure_heure, alerte, alerte_contexte, bilan_sejour, mouvement, sejour, patient RESTART IDENTITY");
         }
     }
 

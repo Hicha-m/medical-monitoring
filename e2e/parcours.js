@@ -526,6 +526,38 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
       return 'alerte technique ouverte puis fermée à la reconnexion';
     });
 
+    await etape('14 bis. Transfert pendant une alerte : le patient, ses alertes et son dossier changent de chambre', async () => {
+      const ancienne = C.chambre;
+      const ancienAppareil = C.appareil;
+      const ouvertes = alertes(C, "AND fin IS NULL AND niveau='BASSE'");
+      verifier(ouvertes >= 1, 'aucune alerte ouverte avant le transfert');
+      const e = await etatRegie();
+      const partant = e.patients.filter((x) => ![A, B, C, D].some((y) => y.appareil === x.appareil)).pop();
+      montage.antenne(reg, `Transfert : la chambre ${partant.chambre} se libère, le patient de la chambre ${ancienne} y va`);
+      const tuile = (x) => reg.locator('.carte-patient', { hasText: x.appareil });
+      await cliquer(reg, tuile(partant).getByRole('button', { name: 'Faire sortir' }));
+      await attendre(async () => (await inf.locator(`.carte[data-chambre="${partant.chambre}"]`).count()) === 0, 'lit libéré à l’écran');
+      await attendre(() => tuile(C).getByRole('button', { name: 'Transférer' }).isVisible(), 'bouton de transfert');
+      await cliquer(reg, tuile(C).getByRole('button', { name: 'Transférer' }));
+      await attendre(async () => (await carte(inf, partant).count()) === 1, 'carte dans la nouvelle chambre');
+      await attendre(async () => (await carte(inf, { chambre: ancienne }).count()) === 0, 'ancienne carte retirée');
+      C = { ...C, chambre: partant.chambre, appareil: partant.appareil };
+      await attendre(async () => (await classes(inf, C)).includes('BASSE'), 'alerte visible sur la nouvelle carte', 10000);
+      montage.antenne(inf, 'La carte et ses alertes ont suivi le patient ; le dossier garde son parcours');
+      await cliquer(inf, carte(inf, C));
+      const parcours = await attendre(() => texte(inf, '#detail-identite .parcours'), 'parcours dans le dossier');
+      verifier(parcours.includes(ancienne) && parcours.includes(C.chambre), `parcours : ${parcours}`);
+      await inf.locator('#detail-identite .parcours').scrollIntoViewIfNeeded();
+      await pause(2500);
+      await capture(inf, 'transfert');
+      await inf.keyboard.press('Escape');
+      montage.coupe();
+      const place = sql(`SELECT chambre || ' ' || appareil_id FROM sejour WHERE ipp='${C.patient}' AND sortie IS NULL`);
+      verifier(place === `${C.chambre} ${C.appareil}`, `base : ${place}`);
+      verifier(alertes(C, `AND fin IS NULL AND niveau='BASSE' AND chambre='${ancienne}'`) === 0, 'alerte restée dans l’ancienne chambre');
+      return `chambre ${ancienne} (${ancienAppareil}) vers ${C.chambre} (${C.appareil}), ${ouvertes} alerte(s) ouverte(s) déplacée(s)`;
+    });
+
     await etape('15. Administrateur : comptes, appareils et journal d’audit, mais aucun patient', async () => {
       adm = await ecran(POSTE);
       await connecter(adm, 'admin', mdp['comptes.admin']);

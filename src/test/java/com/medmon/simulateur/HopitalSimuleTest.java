@@ -3,6 +3,7 @@ package com.medmon.simulateur;
 import com.medmon.modele.TypeParametre;
 import com.medmon.patients.CodecAdmission;
 import com.medmon.patients.MotifSortie;
+import com.medmon.patients.Sejour;
 import com.medmon.patients.Pathologie;
 import org.junit.jupiter.api.Test;
 
@@ -173,5 +174,23 @@ class HopitalSimuleTest {
         assertEquals(List.of(TypeParametre.PRESSION_DIASTOLIQUE, TypeParametre.FREQUENCE_CARDIAQUE,
                 TypeParametre.PRESSION_SYSTOLIQUE), voies.stream().map(v -> v.generateur().type()).toList());
         for (int i = 0; i < 5; i++) for (var v : voies) assertTrue(v.generateur().suivante() > 0);
+    }
+
+    @Test
+    void transfertVersUnLitVide() throws Exception {
+        HopitalSimule h = hopital(1, 1);
+        h.remplir();
+        Sejour avant = h.sejourDe("APP-101").orElseThrow();
+        assertFalse(h.transferer("APP-101", "APP-102"), "lit d'arrivée occupé");
+        h.faireSortir("APP-102", MotifSortie.RETOUR_DOMICILE);
+
+        assertTrue(h.transferer("APP-101", "APP-102"));
+        Sejour apres = h.sejourDe("APP-102").orElseThrow();
+        assertEquals(avant.id(), apres.id(), "même séjour");
+        assertEquals("102", apres.chambre());
+        assertTrue(h.sejourDe("APP-101").isEmpty());
+        assertTrue(appareils.get(0).enVeille(), "l'ancien moniteur se tait");
+        assertEquals(avant.patient().ipp(), appareils.get(1).patientId());
+        assertEquals(new CodecAdmission.Admission(apres), CodecAdmission.decoder(sih.get(sih.size() - 1)));
     }
 }

@@ -347,6 +347,40 @@ public final class HopitalSimule implements AutoCloseable {
         }
     }
 
+    /**
+     * Transfert vers un lit vide (régie) : le SIH annonce la nouvelle place, puis le moniteur du nouveau lit prend le
+     * relais avec la même physiologie. Le séjour, son historique et ses alertes en cours suivent le patient.
+     */
+    public boolean transferer(String deAppareil, String versAppareil) {
+        verrou.lock();
+        try {
+            Lit de = null, vers = null;
+            for (Lit l : lits) {
+                if (l.appareil.appareilId().equals(deAppareil)) de = l;
+                if (l.appareil.appareilId().equals(versAppareil)) vers = l;
+            }
+            if (de == null || vers == null || de.sejour == null || vers.sejour != null) return false;
+            Sejour s = de.sejour.vers(reglages.unite(), vers.appareil.chambre(), "A", versAppareil);
+            de.appareil.mettreEnVeille();
+            vers.sejour = s;
+            vers.admission = de.admission;
+            vers.physiologie = de.physiologie;
+            vers.prochain = de.prochain;
+            vers.debutDegradation = de.debutDegradation;
+            vers.phaseDegradation = de.phaseDegradation;
+            de.sejour = null;
+            de.admission = null;
+            de.debutDegradation = null;
+            de.prochain = horloge.instant().plus(echelle(menage()));
+            sih.accept(CodecAdmission.admission(s));
+            vers.appareil.brancher(s.patient().ipp(), vers.physiologie.voies());
+            JOURNAL.info(() -> "Transfert de " + s.patient().nomAffiche() + " : " + deAppareil + " → " + versAppareil);
+            return true;
+        } finally {
+            verrou.unlock();
+        }
+    }
+
     /** Admission immédiate dans un lit vide (régie). */
     public boolean admettreMaintenant(String appareilId) {
         verrou.lock();

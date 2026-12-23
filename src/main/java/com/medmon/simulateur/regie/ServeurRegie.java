@@ -125,6 +125,7 @@ public final class ServeurRegie implements AutoCloseable {
         this.hopital = h;
         serveur.createContext("/api/sortie", gerer(this::faireSortir, true));
         serveur.createContext("/api/admettre", gerer(this::admettre, true));
+        serveur.createContext("/api/transferer", gerer(this::transferer, true));
         serveur.createContext("/api/anomalies", gerer(this::reglerAnomalies, true));
     }
 
@@ -177,6 +178,17 @@ public final class ServeurRegie implements AutoCloseable {
         boolean ok = h != null && h.admettreMaintenant(appareil);
         if (ok) journal.noter(utilisateur(ex), appareil, "admission demandée");
         repondreJson(ex, ok ? 200 : 404, ok ? "{\"ok\":true}" : Json.erreur("lit inconnu ou déjà occupé"));
+    }
+
+    /** POST /api/transferer : appareil=APP-101, vers=APP-104 (lit vide) : le patient change de lit et de moniteur. */
+    private void transferer(HttpExchange ex) throws IOException {
+        Map<String, String> f = formulaireCommande(ex);
+        if (f == null) return;
+        var h = hopital;
+        String de = f.getOrDefault("appareil", ""), vers = f.getOrDefault("vers", "");
+        boolean ok = h != null && h.transferer(de, vers);
+        if (ok) journal.noter(utilisateur(ex), de, "transfert vers " + vers);
+        repondreJson(ex, ok ? 200 : 404, ok ? "{\"ok\":true}" : Json.erreur("il faut un patient et un lit d'arrivée vide"));
     }
 
     // ------------------------------------------------------------------ lecture

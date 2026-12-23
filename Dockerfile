@@ -3,7 +3,7 @@
 # Déployer   : voir docs/deploiement.md (docker compose).
 
 # ---- 1. Compilation (Maven) : les tests tournent à part, sur la machine du développeur ----
-FROM maven:3.9-eclipse-temurin-21 AS compilation
+FROM maven:3.9.16-eclipse-temurin-21 AS compilation
 WORKDIR /src
 COPY pom.xml .
 RUN mvn -B -q dependency:go-offline
@@ -11,7 +11,7 @@ COPY src ./src
 RUN mvn -B -q -DskipTests package
 
 # ---- 2. Exécution : JRE seul, utilisateur sans privilège ----
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:21.0.13.1_2-jre
 # openssl, keytool et curl sont déjà dans l'image de base.
 RUN useradd --system --uid 10001 --home-dir /app medmon \
  && mkdir -p /app/donnees /certs /appareils /autorite && chown medmon /app/donnees /certs /appareils /autorite
