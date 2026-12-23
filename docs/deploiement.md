@@ -208,3 +208,37 @@ parce que tous nos patients sont inventés. Pour de vrais patients :
 | Clé de chiffrement | fichier sur la machine | coffre de clés (KMS ou HSM) séparé |
 | Passage par Cloudflare | oui, Cloudflare voit le trafic en clair | non : accès par le réseau de l'hôpital ou un VPN |
 | Analyse d'impact (AIPD) | non faite | obligatoire en pratique, avec le délégué à la protection des données |
+
+## 12. Réseaux et configuration de référence
+
+Deux réseaux ([ADR 0029](adr/0029-reseaux-docker.md)) : `donnees` (base, poste, sauvegarde ; sans sortie vers Internet) et `interne`
+(poste, simulateur, Caddy). Matrice relevée le 2026-12-23 par `scripts/verifier-reseau.sh`, qui essaie chaque accès depuis le conteneur
+concerné, par adresse IP, pendant que la base répond au poste :
+
+| Depuis | Destination | Attendu | Avant | Après |
+| --- | --- | --- | --- | --- |
+| Hôte | Poste, tableau de bord (8443) | autorisé | autorisé | autorisé |
+| Hôte | Poste, réception (9443) | autorisé | autorisé | autorisé |
+| Hôte | Base (5432), port publié | refusé | refusé | refusé |
+| Poste | Base | autorisé | autorisé | autorisé |
+| Sauvegarde | Base | autorisé | autorisé | autorisé |
+| Simulateur | Poste, réception (9443) | autorisé | autorisé | autorisé |
+| Simulateur | Base | refusé | **autorisé** | refusé |
+| Caddy (proxy) | Poste, tableau de bord (8443) | autorisé | autorisé | autorisé |
+| Caddy (proxy) | Base | refusé | **autorisé** | refusé |
+| Base | Internet | refusé | **autorisé** | refusé |
+
+L'administrateur de la machine hôte peut toujours joindre un conteneur par son adresse : « refusé » veut dire « aucun port publié ».
+
+Configuration de référence des mesures : Docker 29.10.1, Compose 5.8.1, PostgreSQL 16.16, Caddy 2.11.9, Temurin 21.0.13.1, cloudflared
+2026.12.2, 6 lits simulés. Démarrage complet jusqu'à « healthy » : 11,8 s.
+
+| Au repos, 6 lits | CPU | Mémoire |
+| --- | ---: | ---: |
+| Poste | 1,3 % | 111 Mo |
+| Simulateur | 0,9 % | 112 Mo |
+| Base (72 Mo sur disque) | 0,2 % | 26 Mo |
+| Sauvegarde | 0 % | 2 Mo |
+
+`docker compose down` puis `up -d` : mêmes séjours retrouvés. **`docker compose down -v` efface la base, les comptes, les clés et les
+sauvegardes** : seulement pour repartir de zéro.

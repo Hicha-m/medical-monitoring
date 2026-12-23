@@ -95,6 +95,9 @@ Depuis la régie (port 8444) : « Faire sortir » (avec le motif choisi) et « A
 | Message rejoué (admission ou sortie déjà traitée) | ignoré : un séjour clos n'est jamais rouvert, la première sortie fait foi | `ContratSejours`, `RegistreSejoursTest` |
 | Appareil changé en cours de séjour | nouvelle admission du même séjour avec l'autre appareil : l'ancien est libéré, audit `CHANGEMENT_APPAREIL` | `ContratSejours` |
 | Mesures d'un appareil pour un autre patient que celui admis | refusées (`incoherencesPatient` dans `/api/sante`) | `RegistreSejoursTest.lAppareilNeParlePlusQue…` |
+| Mesures d'un appareil affecté à personne, ou de l'ancien moniteur après un transfert | refusées : seul l'appareil du séjour parle pour le patient ([ADR 0028](adr/0028-ordre-des-mesures-et-transferts.md)) | `RecetteDevTest` DEV-02, DEV-06 |
+| Transfert dans une autre chambre ou un autre service | même séjour : alertes, valeurs et courbes suivent, les places successives sont gardées, audit `TRANSFERT` | `RecetteDevTest` DEV-06, `e2e/parcours.js` 14 bis |
+| Mesure reçue deux fois, ou après une plus récente | doublon ignoré ; mesure en retard gardée dans la courbe, sans effet sur la valeur actuelle ni les alertes | `RecetteDevTest` DEV-03, `PipelineTraitementTest` |
 | Mesures d'un patient sans admission | surveillé avec les seuils par défaut, carte « non identifié » | `RegistreSejours.signalAttendu` |
 | Un moniteur envoie `SORTIE` ou `ADMISSION` | refusé : seul le certificat `CN=SIH` le peut (`messagesSihRefuses`) | `TlsMutuelTest.seulLeCertificatDuSih…` |
 | Texte piégé dans un nom (balise, caractère de contrôle, `;`, `|`) | ligne refusée en entier | `CodecAdmissionTest` |

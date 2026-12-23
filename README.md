@@ -70,7 +70,7 @@ Le détail des mesures est gardé pendant le séjour et 48 h après, dans un bud
 
 ## Parcours de test de A à Z
 
-`e2e/parcours.js` joue la démonstration de la soutenance et la vérifie en 22 étapes, à l'écran **et** en base :
+`e2e/parcours.js` joue la démonstration de la soutenance et la vérifie en 23 étapes, à l'écran **et** en base :
 connexion et TLS mutuel, seuils adaptés à la pathologie, fausse alerte ignorée, urgence, alarme sonore, escalade
 jusqu'au médecin, acquittement partagé, export FHIR, arrêt cardiaque, usurpation, coupure réseau, administration,
 panne et redémarrage du poste. Tout est déclenché depuis la régie. Il crée sa propre base (`medmon_parcours`) et ses
