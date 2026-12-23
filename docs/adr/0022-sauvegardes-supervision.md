@@ -22,12 +22,13 @@ repartir après un sinistre, et savoir qu'il est tombé sans attendre qu'un soig
   compté **dans la même photo** de la base. Il ne devient visible qu'après ce contrôle ; les 14 dernières sont gardées.
 - Restaurer renomme la base en place au lieu de la supprimer.
 - `/api/sante` donne `statut` (OK, DEGRADE, PANNE), les `problemes` et l'âge de la sauvegarde ; HTTP 503 en cas de panne.
-- `.github/workflows/supervision.yml` l'interroge toutes les 30 min et ouvre un ticket.
+- `.github/workflows/supervision.yml` l'interroge toutes les 30 min et ouvre un ticket. Depuis le 23/12/2026, une autre machine le fait toutes
+  les 5 min avec le même script (GitHub saute des exécutions, voir [supervision.md](../supervision.md)).
 
 ## Conséquences
 - Perte maximale : 24 h de données (RPO). Remise en service : quelques minutes, à la main (RTO).
 - **Les sauvegardes restent sur le serveur tant qu'on ne les copie pas ailleurs** (docs/deploiement.md, section 6).
-- 30 min de délai de détection : pour descendre à une minute, brancher un service dédié sur la même adresse.
+- 5 min de délai de détection (30 min ou plus par GitHub seul) : pour descendre à une minute, brancher un service dédié sur la même adresse.
 - Poste unique : s'il tombe, il ne reste que les alarmes des moniteurs de chevet d'un vrai service. Un poste de secours demanderait
   une réplique PostgreSQL et des appareils qui connaissent deux adresses.
 
