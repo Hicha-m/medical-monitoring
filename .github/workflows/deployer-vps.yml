@@ -115,6 +115,8 @@ jobs:
           [ "${{ inputs.simulateur }}" = "true" ] && P="$P --profile simulateur"
           [ "${{ inputs.domaine }}" = "true" ] && P="$P --profile domaine"
           $SSH "cd ~/medical-monitoring && docker compose $P up -d --build --remove-orphans"
+          # sauvegarde.sh est monté dans le conteneur, pas copié dans l'image : sans recréation, l'ancien script continue.
+          $SSH "cd ~/medical-monitoring && docker compose up -d --no-deps --force-recreate sauvegarde"
 
       - name: Attendre que le poste soit prêt
         run: |
