@@ -1,0 +1,48 @@
+# Sauvegardes du poste en ligne : journal du service et liste, puis, si demandé, une sauvegarde tout de suite.
+# Lancer : onglet Actions > « Sauvegardes du VPS » > Run workflow. Le journal du poste n'est jamais affiché ici : il
+# contient les mots de passe des comptes créés au premier démarrage.
+name: Sauvegardes du VPS
+
+on:
+  workflow_dispatch:
+    inputs:
+      sauver:
+        description: "Faire une sauvegarde vérifiée maintenant"
+        type: boolean
+        default: false
+  push:
+    branches: [claude/project-thread-7qw4cm]
+    paths: [.github/workflows/sauvegarde-vps.yml]
+
+concurrency: { group: deploiement-vps, cancel-in-progress: false }
+
+jobs:
+  sauvegardes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HOTE: ${{ secrets.VPS_HOTE }}
+      UTIL: ${{ secrets.VPS_UTILISATEUR }}
+      PORT: ${{ secrets.VPS_PORT_SSH || '22' }}
+    steps:
+      - name: Préparer SSH
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.VPS_CLE_SSH }}" > ~/.ssh/id_vps && chmod 600 ~/.ssh/id_vps
+          ssh-keyscan -p "$PORT" -H "$HOTE" >> ~/.ssh/known_hosts 2>/dev/null
+          echo "SSH=ssh -i $HOME/.ssh/id_vps -p $PORT -o BatchMode=yes $UTIL@$HOTE" >> "$GITHUB_ENV"
+
+      - name: Sauvegarder maintenant
+        if: ${{ inputs.sauver }}
+        run: $SSH 'cd ~/medical-monitoring && docker compose exec -T sauvegarde /sauvegarde.sh sauver'
+
+      - name: Journal et liste
+        if: always()
+        run: |
+          $SSH 'cd ~/medical-monitoring && docker compose logs --no-log-prefix --tail 60 sauvegarde
+                echo "--- sauvegardes"; docker compose exec -T sauvegarde /sauvegarde.sh liste || echo "aucune"
+                echo "--- disque"; df -h / | tail -1'
+
+      - name: Nettoyer
+        if: always()
+        run: rm -f ~/.ssh/id_vps
