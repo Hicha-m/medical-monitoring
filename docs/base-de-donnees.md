@@ -140,7 +140,7 @@ erDiagram
 | `mesure_bloc USING BRIN (debut)` | historique ≤ 10 min (≈ 9 ms à 1000 patients), purge par date (≈ 0 octet par ligne) |
 | `alerte_contexte (alerte_id)` | « Revoir » une alerte |
 | `mesure_minute`, `mesure_heure` : clé (patient_id, type, minute/heure) + BRIN | tendance d'un patient (`/api/tendance`), purge |
-| `sejour (unite, chambre) WHERE sortie IS NULL` (partiel) | séjours en cours au démarrage et sur `/api/sejours` |
+| `sejour (unite) WHERE sortie IS NULL` (partiel) | séjours en cours au démarrage et sur `/api/sejours` |
 | `alerte (debut) WHERE fin IS NULL` (partiel) | alertes actives au démarrage et sur `/api/alertes/actives` |
 
 Plus d'index B-tree sur `mesure` : il pesait 67 octets par ligne, plus que la ligne elle-même (D-23).
@@ -167,54 +167,12 @@ Plus d'index B-tree sur `mesure` : il pesait 67 octets par ligne, plus que la li
 | Résumé par minute / par heure | 122 / 111 octets ; ≈ 1 Go / 16 Mo par jour |
 | Place totale | bornée par `conservation.limiteTotale` (2 Go par défaut, 20 Go conseillés sur un VPS à 1000 patients) |
 
-## Évolutions prévues
+## Ce que le premier schéma prévoyait, et ce qui a été fait
 
-```mermaid
-erDiagram
-    PATIENT ||--o{ ADMISSION : "séjourne"
-    APPAREIL ||--o{ ADMISSION : "affecté à"
-    PATIENT ||--o{ MESURE : "a"
-    PATIENT ||--o{ ALERTE : "déclenche"
-    PATIENT ||--o{ SEUIL_PATIENT : "seuils propres"
-    ALERTE ||--o{ ACQUITTEMENT : "acquittée par"
-    SOIGNANT ||--o{ ACQUITTEMENT : "acquitte"
-
-    PATIENT {
-        text id PK
-        text nom
-        date naissance
-    }
-    APPAREIL {
-        text id PK
-        text certificat_cn
-    }
-    ADMISSION {
-        bigint id PK
-        text patient_id FK
-        text appareil_id FK
-        text chambre
-        timestamptz debut
-        timestamptz fin
-    }
-    SEUIL_PATIENT {
-        text patient_id FK
-        text type
-        double min
-        double max
-    }
-    ACQUITTEMENT {
-        bigint id PK
-        bigint alerte_id FK
-        text soignant
-        timestamptz instant
-    }
-    SOIGNANT {
-        text identifiant PK
-        text empreinte
-    }
-```
-
-- **Admission** : c'est le serveur, et non l'appareil, qui sait quel patient est relié à quel appareil.
-  Un appareil mal configuré ne peut plus attribuer ses mesures au mauvais patient.
-- **Seuils par patient** : un enfant, un sportif ou un insuffisant cardiaque n'ont pas les mêmes plages.
-- **Acquittement** : traçabilité de qui a pris en charge une alerte, et quand.
+| Prévu au départ | Aujourd'hui |
+| --- | --- |
+| Table `admission` : le serveur sait quel appareil est relié à quel patient | Tables `sejour` et `mouvement`, remplies par les messages du SIH (ADR 0017, ADR 0028) |
+| Table `seuil_patient` | Seuils de la pathologie, puis `reglage_seuil` quand un médecin les change (ADR 0025, ADR 0027) |
+| Table `acquittement` | Colonnes `acquittee_par` et `acquittee_a` de `alerte`, et une ligne au `journal_audit` (ADR 0012) |
+| Table `soignant` | Comptes et rôles dans un fichier hors de la base, mots de passe hachés (`web.comptes`, ADR 0019) |
+| Table `appareil` | Pas de table : l'identité d'un appareil est son certificat ; seuls les certificats refusés sont en base (`revocation`, ADR 0020) |

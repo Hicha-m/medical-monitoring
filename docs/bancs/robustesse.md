@@ -15,4 +15,6 @@ Relevés sur `/api/sante` :
 toutes les mesures pendant la panne, et les 11 lots en échec ont été réessayés (attente croissante, au plus 5 s).
 Le pool a remplacé seul les connexions cassées.
 
-Limite observée : les alertes ouvertes pendant la panne sont affichées mais pas enregistrées en base (voir decisions.md §5).
+Limite observée ce jour-là : les alertes ouvertes pendant la panne étaient affichées mais pas enregistrées en base.
+**Corrigé depuis** ([ADR 0012](../adr/0012-durcissement.md)) : elles sont gardées en mémoire et réécrites dès que la base répond
+(voir [decisions.md](../decisions.md), §5).

@@ -1,6 +1,6 @@
 # 0012. Durcissement : ne pas faire confiance à un appareil authentifié
 
-- Statut : acceptée
+- Statut : acceptée ; liste de révocation remplacée par l'[ADR 0020](0020-revocation.md), attache à la première mesure remplacée par l'admission du SIH pour un patient admis ([ADR 0028](0028-ordre-des-mesures-et-transferts.md))
 - Date : 2026-12-18
 - Exigences : consigne « données sensibles, sécurité importante » ; fiche des menaces A3 à A8, W2 à W8, D1
 
@@ -28,5 +28,5 @@ Chaque refus est compté sur `/api/sante` (`mesuresInvraisemblables`, `mesuresLi
 ## Conséquences
 - Coût mesuré : aucune différence visible au banc de charge à 5000 appareils (p99 27 ms avant, 29 à 35 ms après sur la
   même machine, dans le bruit de la mesure).
-- Un appareil réaffecté à un autre patient exige un redémarrage du poste.
+- Un appareil réaffecté à un autre patient exigeait un redémarrage du poste ; depuis l'ADR 0017, une admission suffit. Cela reste vrai pour un patient sans admission.
 - Les horloges des appareils doivent être synchronisées (NTP) à quelques secondes près.

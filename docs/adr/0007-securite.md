@@ -1,6 +1,6 @@
 # 0007. TLS mutuel et connexion des soignants
 
-- Statut : acceptée
+- Statut : acceptée ; complétée par les ADR [0012](0012-durcissement.md) (audit), [0019](0019-roles.md) (rôles) et [0020](0020-revocation.md) (révocation)
 - Date : 2026-12-18
 - Exigences : N3, N4, N5 ; consigne : « les données étant sensibles, la sécurité est importante »
 
@@ -28,4 +28,4 @@ envoyer de fausses mesures pour n'importe quel patient. Et le tableau de bord é
 - Chaque nouvel appareil doit recevoir un certificat. Pour les bancs à 1000 appareils, un certificat commun avec
   `reception.verifierIdentiteAppareil=false`.
 - Les sessions sont en mémoire : un redémarrage du poste oblige à se reconnecter.
-- Pas encore de rôles (infirmier, médecin, administrateur). Journal d'audit et durcissement : ADR 0012.
+- Au moment de cette décision, pas de rôles : ils sont arrivés avec l'ADR 0019. Journal d'audit et durcissement : ADR 0012.
