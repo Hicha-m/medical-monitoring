@@ -28,22 +28,25 @@ taches=()
 for image in "${images[@]}"; do ( set -e; analyser "$image" ) & taches+=($!); done
 for t in "${taches[@]}"; do wait "$t"; done   # une analyse impossible arrête tout ici
 
+# Une faille compte une fois par image, même si elle touche plusieurs composants du même logiciel.
+FAILLES='[.matches | group_by(.vulnerability.id)[] | {id: .[0].vulnerability.id, gravite: .[0].vulnerability.severity,
+    corrigee: any(.[]; .vulnerability.fix.state == "fixed"), composants: ([.[].artifact.name] | unique | join(", ")),
+    version: .[0].artifact.version, correctif: ([.[].vulnerability.fix.versions[]] | unique | join(", "))}
+  | .grave = (.gravite == "Critical" or .gravite == "High")] as $f | '
 echo "## Failles connues, au $(date +%F)"
 echo "| Image | Critiques | Élevées | Moyennes | Autres | Critiques ou élevées avec correctif |"
 echo "| --- | --- | --- | --- | --- | --- |"
 for image in "${images[@]}"; do
-  jq -r --arg image "$image" '
-    [.matches[] | {g: .vulnerability.severity, corrige: (.vulnerability.fix.state == "fixed")}] as $m
-    | def n(g): [$m[] | select(.g == g)] | length;
-    "| `\($image)` | \(n("Critical")) | \(n("High")) | \(n("Medium")) | \(($m | length) - n("Critical") - n("High") - n("Medium")) | \([$m[] | select(.corrige and (.g == "Critical" or .g == "High"))] | length) |"' "$(rapport "$image").json"
+  jq -r --arg image "$image" "$FAILLES"'
+    def n(g): [$f[] | select(.gravite == g)] | length;
+    "| `\($image)` | \(n("Critical")) | \(n("High")) | \(n("Medium")) | \(($f | length) - n("Critical") - n("High") - n("Medium")) | \([$f[] | select(.grave and .corrigee)] | length) |"' "$(rapport "$image").json"
 done
 
 echo; echo "### À corriger : critiques ou élevées, avec un correctif publié"
-echo "| Image | Faille | Gravité | Composant | Version | Corrigée en |"
+echo "| Image | Faille | Gravité | Composants | Version | Corrigée en |"
 echo "| --- | --- | --- | --- | --- | --- |"
 for image in "${images[@]}"; do
-  jq -r --arg image "$image" '
-    [.matches[] | select(.vulnerability.fix.state == "fixed" and (.vulnerability.severity == "Critical" or .vulnerability.severity == "High"))
-     | "| `\($image)` | \(.vulnerability.id) | \(if .vulnerability.severity == "Critical" then "critique" else "élevée" end) | \(.artifact.name) | \(.artifact.version) | \(.vulnerability.fix.versions | join(", ")) |"]
-    | unique[]' "$(rapport "$image").json"
+  jq -r --arg image "$image" "$FAILLES"'
+    $f[] | select(.grave and .corrigee)
+    | "| `\($image)` | \(.id) | \(if .gravite == "Critical" then "critique" else "élevée" end) | \(.composants) | \(.version) | \(.correctif) |"' "$(rapport "$image").json"
 done
