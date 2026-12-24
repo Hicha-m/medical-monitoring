@@ -37,11 +37,15 @@ public final class SuiviSequences {
         private Instant derniereMesure = Instant.MIN;
     }
 
+    /** Sans TLS mutuel, n'importe quel identifiant peut être annoncé : au-delà, les nouveaux ne sont plus suivis. */
+    private static final int MAX_MONITEURS = 20_000;
+
     private final Map<String, Etat> etats = new ConcurrentHashMap<>();
     private final AtomicLong total = new AtomicLong();
 
     /** Note le numéro d'un message arrivé, qu'il soit ensuite accepté ou refusé ; renvoie le nombre de messages manquants. */
     long arrivee(String appareilId, NumeroMessage n, Instant maintenant) {
+        if (etats.size() >= MAX_MONITEURS && !etats.containsKey(appareilId)) return 0;
         Etat e = etats.computeIfAbsent(appareilId, k -> new Etat());
         long manquants;
         synchronized (e) {

@@ -313,6 +313,7 @@ class RecetteDevTest {
         assertEquals(List.of(75.0, 76.0), historique(a));
         String liaison = lire("/api/liaison?patient=" + a.patient().ipp(), session("infirmier")).body();
         assertTrue(liaison.contains("\"recues\":2,\"perdues\":7"), "numéros 42 à 48 perdus pendant la coupure : " + liaison);
+        assertTrue(lire("/api/moniteurs", session("infirmier")).body().contains("\"perdues\":7"));
         assertTrue(lire("/api/admin/appareils", session("admin")).body().contains("\"appareil\":\"APP-101\",\"perdues\":7"));
         assertTrue(poste.repositories().alertes().recentes(Instant.now().minusSeconds(60)).stream()
                 .anyMatch(x -> x.niveau() == NiveauAlerte.SIGNAL_PERDU && x.fin() != null), "la coupure reste dans l'historique");
@@ -367,5 +368,58 @@ class RecetteDevTest {
         }
         assertFalse(passages.get(0).isEmpty(), "le scénario doit lever au moins une alerte");
         assertEquals(passages.get(0), passages.get(1));
+    }
+
+    /** F-02 et F-04, de bout en bout : états d'un moniteur, lit occupé, libération par un soignant (ADR 0030, ADR 0031). */
+    @Test
+    void litOccupeEtEtatsDesMoniteurs() throws Exception {
+        SSLSocket sih = connecter("SIH");
+        Sejour a = sejour("SEJ-A", "USC", "101", "APP-101");
+        admettre(sih, a);
+        String infirmier = session("infirmier"), admin = session("admin");
+        attendreMoniteur(infirmier, "APP-101", "ASSOCIE");
+        SSLSocket m = connecter("APP-101");
+        envoyer(m, mesure(a, 72, Instant.now()));
+        attendreMoniteur(infirmier, "APP-101", "CONNECTE");
+        attendreMoniteur(infirmier, "APP-101", "EN_PANNE");       // relié, plus de mesure depuis 2 s
+        m.close();
+        attendreMoniteur(infirmier, "APP-101", "DECONNECTE");
+
+        Sejour b = sejour("SEJ-B", "USC", "101", "APP-101");
+        envoyer(sih, CodecAdmission.admission(b));
+        attendre("admission refusée", () -> poste.registre().enAttenteDeLit().size() == 1);
+        assertTrue(poste.registre().sejourDe(a.patient().ipp()).isPresent());
+        SSLSocket suivant = connecter("APP-101");
+        envoyer(suivant, mesure(b, 80, Instant.now()));
+        attendreMoniteur(infirmier, "APP-101", "CONNECTE");       // il marche, mais pour le patient en attente
+        suivant.close();
+        assertTrue(lire("/api/lits/refus", infirmier).body().contains("SEJ-B"));
+        assertEquals(403, lire("/api/lits/refus", admin).statusCode());
+        assertEquals(403, lire("/api/moniteurs", admin).statusCode());
+        assertEquals(403, action(admin, "/api/lits/liberer", "sejour=SEJ-A").statusCode());
+        assertEquals(409, action(infirmier, "/api/lits/liberer", "sejour=SEJ-B").statusCode());
+
+        assertEquals(200, action(infirmier, "/api/lits/liberer", "sejour=SEJ-A").statusCode());
+        assertEquals("[]", lire("/api/lits/refus", infirmier).body());
+        assertTrue(poste.registre().sejourDe(b.patient().ipp()).isPresent());
+        assertTrue(lire("/api/audit", admin).body().contains("LIT_LIBERE"));
+        envoyer(sih, CodecAdmission.sortie("SEJ-B", com.medmon.patients.MotifSortie.RETOUR_DOMICILE, Instant.now()));
+        attendreMoniteur(infirmier, "APP-101", "DISPONIBLE");
+        assertFalse(lire("/api/moniteurs", infirmier).body().contains("\"SIH\""), "le SIH n'est pas un moniteur");
+    }
+
+    private HttpResponse<String> action(String cookie, String chemin, String champs) throws Exception {
+        return client.send(HttpRequest.newBuilder(uri(chemin)).header("Cookie", cookie).header("X-Medmon-Action", "1")
+                .POST(HttpRequest.BodyPublishers.ofString(champs)).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void attendreMoniteur(String cookie, String appareil, String etat) throws Exception {
+        attendre(appareil + " " + etat, () -> {
+            try {
+                return lire("/api/moniteurs", cookie).body().contains("\"appareil\":\"" + appareil + "\",\"etat\":\"" + etat + "\"");
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
     }
 }

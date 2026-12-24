@@ -127,13 +127,144 @@ class RegistreSejoursTest {
         assertTrue(attaches.coherente(new Mesure("APP-101", "SUIVANT", "101", FC, 70, T0)), "appareil libéré à la sortie");
     }
 
+    // ------------------------------------------------------------------ lit déjà occupé (ADR 0030)
+
+    private List<String> idsEnCours() { return registre.enCours().stream().map(Sejour::id).toList(); }
+
+    private List<String> idsEnAttente() { return registre.enAttenteDeLit().stream().map(Sejour::id).toList(); }
+
+    private boolean accepte(String appareil, Sejour s, String chambre) {
+        return attaches.coherente(new Mesure(appareil, s.patient().ipp(), chambre, FC, 70, T0));
+    }
+
+    private long audits(String action) { return base.traces().audit(100).stream().filter(e -> e.action().equals(action)).count(); }
+
     @Test
-    void unNouveauPatientDansUnLitOccupeClotLAncienSejour() {
-        Sejour ancien = sejour("S-1", "101", "APP-101", Pathologie.AUTRE);
-        Sejour nouveau = sejour("S-2", "101", "APP-101", Pathologie.BPCO);
-        registre.admettre(ancien);
-        registre.admettre(nouveau);
-        assertEquals(List.of("S-2"), registre.enCours().stream().map(Sejour::id).toList());
+    void unDeuxiemePatientEstRefuseSurUnLitOccupe() {
+        Sejour present = sejour("S-1", "101", "APP-101", Pathologie.AUTRE);
+        Sejour second = sejour("S-2", "101", "APP-101", Pathologie.BPCO);
+        assertTrue(registre.admettre(present));
+        assertFalse(registre.admettre(second));
+
+        assertEquals(List.of("S-1"), idsEnCours(), "l'occupant n'est pas touché");
+        assertTrue(base.sejours().parId("S-1").orElseThrow().enCours());
+        assertTrue(base.sejours().parId("S-2").isEmpty(), "rien n'est écrit en base");
+        assertEquals(List.of("S-2"), idsEnAttente());
+        assertTrue(registre.jsonRefusees().contains("\"occupant\":{\"sejour\":\"S-1\""));
+        assertEquals("lits", publies.getLast(), "les écrans sont prévenus");
+        assertTrue(accepte("APP-101", present, "101"), "le moniteur parle toujours pour l'occupant");
+        assertTrue(accepte("APP-101", second, "101"), "le patient refusé est surveillé quand même");
+
+        registre.admettre(second);
+        assertEquals(1, audits("ADMISSION_REFUSEE"), "message rejoué : noté une seule fois");
+    }
+
+    @Test
+    void lAdmissionRefuseeEstAppliqueeDesQueLeLitSeLibere() {
+        Sejour present = sejour("S-1", "101", "APP-101", Pathologie.AUTRE);
+        Sejour second = sejour("S-2", "101", "APP-101", Pathologie.FIBRILLATION_ATRIALE);
+        registre.admettre(present);
+        registre.admettre(second);
+        registre.sortir("S-1", MotifSortie.RETOUR_DOMICILE, T0);
+        assertEquals(List.of("S-2"), idsEnCours());
+        assertTrue(idsEnAttente().isEmpty());
+        assertEquals("[]", registre.jsonRefusees());
+        assertEquals(120, moteur.seuilsPour(second.patient().ipp()).get(FC).max(), "ses propres seuils");
+        assertEquals(MotifSortie.RETOUR_DOMICILE, base.sejours().parId("S-1").orElseThrow().motifSortie());
+        assertFalse(accepte("APP-101", present, "101"));
+    }
+
+    @Test
+    void unSoignantLibereLeLitQuandLaSortieSEstPerdue() {
+        Sejour parti = sejour("S-1", "101", "APP-101", Pathologie.AUTRE);
+        registre.admettre(parti);
+        assertThrows(IllegalArgumentException.class, () -> registre.libererLit("S-1"), "personne n'attend ce lit");
+        assertThrows(IllegalArgumentException.class, () -> registre.libererLit(null));
+        mesures(parti, 150, 30);
+        registre.admettre(sejour("S-2", "101", "APP-101", Pathologie.BPCO));
+
+        registre.libererLit("S-1");
+        assertEquals(List.of("S-2"), idsEnCours());
+        assertEquals(0, alertesDe(parti));
+        assertEquals(MotifSortie.SORTIE_NON_TRANSMISE, base.sejours().parId("S-1").orElseThrow().motifSortie());
+        assertThrows(IllegalArgumentException.class, () -> registre.libererLit("S-1"), "deuxième clic");
+    }
+
+    @Test
+    void lePatientRefuseQuiRepartNEstPlusAttendu() {
+        registre.admettre(sejour("S-1", "101", "APP-101", Pathologie.AUTRE));
+        Sejour second = sejour("S-2", "101", "APP-101", Pathologie.AUTRE);
+        registre.admettre(second);
+        mesures(second, 150, 30);
+        assertEquals(1, alertesDe(second), "surveillé malgré le refus");
+        registre.sortir("S-2", MotifSortie.TRANSFERT_SERVICE, T0.plusSeconds(60));
+        assertTrue(idsEnAttente().isEmpty());
+        assertEquals(0, alertesDe(second));
+        assertFalse(registre.signalAttendu(second.patient().ipp()));
+        assertEquals(List.of("S-1"), idsEnCours());
+    }
+
+    @Test
+    void leRecensementDebloqueUnLitSansRienAfficher() {
+        registre.admettre(sejour("S-1", "101", "APP-101", Pathologie.AUTRE));
+        publies.clear();
+        registre.recevoir(new com.medmon.patients.CodecAdmission.Recensement(true, "USC"));
+        registre.admettre(sejour("S-2", "101", "APP-101", Pathologie.AUTRE));
+        assertFalse(publies.contains("lits"), "l'occupant peut encore se révéler parti");
+        registre.recevoir(new com.medmon.patients.CodecAdmission.Recensement(false, "USC"));
+        assertEquals(List.of("S-2"), idsEnCours());
+        assertEquals(0, audits("ADMISSION_REFUSEE"));
+    }
+
+    @Test
+    void leRecensementQuiConfirmeLesDeuxPatientsAnnonceLeConflit() {
+        Sejour a = sejour("S-1", "101", "APP-101", Pathologie.AUTRE), b = sejour("S-2", "101", "APP-101", Pathologie.AUTRE);
+        for (int fois = 0; fois < 2; fois++) {
+            registre.recevoir(new com.medmon.patients.CodecAdmission.Recensement(true, "USC"));
+            registre.admettre(a);
+            registre.admettre(b);
+            registre.recevoir(new com.medmon.patients.CodecAdmission.Recensement(false, "USC"));
+        }
+        assertEquals(List.of("S-1"), idsEnCours());
+        assertEquals(List.of("S-2"), idsEnAttente());
+        assertEquals("lits", publies.getLast());
+        assertEquals(1, audits("ADMISSION_REFUSEE"));
+    }
+
+    @Test
+    void unTransfertVersUnLitOccupeAttendEtLePatientGardeSaPlace() {
+        Sejour a = sejour("S-1", "101", "APP-101", Pathologie.AUTRE), b = sejour("S-2", "102", "APP-102", Pathologie.AUTRE);
+        registre.admettre(a);
+        registre.admettre(b);
+        assertFalse(registre.admettre(a.vers("USC", "102", "A", "APP-102")));
+        assertEquals("101", registre.sejourDe(a.patient().ipp()).orElseThrow().chambre());
+        assertTrue(accepte("APP-101", a, "101") && accepte("APP-102", a, "102") && accepte("APP-102", b, "102"));
+        registre.sortir("S-2", MotifSortie.RETOUR_DOMICILE, T0);
+        assertEquals("102", registre.sejourDe(a.patient().ipp()).orElseThrow().chambre());
+        assertFalse(accepte("APP-101", a, "101"), "l'ancien moniteur ne parle plus pour lui");
+    }
+
+    @Test
+    void deuxPatientsPeuventEchangerLeursLits() {
+        Sejour a = sejour("S-1", "101", "APP-101", Pathologie.AUTRE), b = sejour("S-2", "102", "APP-102", Pathologie.AUTRE);
+        registre.admettre(a);
+        registre.admettre(b);
+        registre.admettre(a.vers("USC", "102", "A", "APP-102"));
+        registre.admettre(b.vers("USC", "101", "A", "APP-101"));
+        assertEquals("102", registre.sejourDe(a.patient().ipp()).orElseThrow().chambre());
+        assertEquals("101", registre.sejourDe(b.patient().ipp()).orElseThrow().chambre());
+        assertTrue(idsEnAttente().isEmpty());
+        assertTrue(accepte("APP-102", a, "102") && accepte("APP-101", b, "101"));
+        assertFalse(accepte("APP-101", a, "101"));
+    }
+
+    @Test
+    void leMemePatientAvecUnNouveauSejourNEstPasUnDeuxiemePatient() {
+        Sejour s = sejour("S-1", "101", "APP-101", Pathologie.AUTRE);
+        registre.admettre(s);
+        assertTrue(registre.admettre(new Sejour("S-2", s.patient(), "USC", "101", "A", "APP-101", s.pathologie(), s.motif(), s.medecin(),
+                s.modeEntree(), T0, s.sortiePrevue(), null, null)));
+        assertEquals(List.of("S-2"), idsEnCours());
         assertEquals(MotifSortie.SORTIE_NON_TRANSMISE, base.sejours().parId("S-1").orElseThrow().motifSortie());
     }
 
