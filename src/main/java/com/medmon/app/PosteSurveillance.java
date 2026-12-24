@@ -35,6 +35,7 @@ public final class PosteSurveillance implements AutoCloseable {
     private final ServeurWeb web;
     private final DiffuseurSse diffuseur;
     private final ServeurReception reception;
+    private final com.medmon.web.FluxOndes ondes;
     private final PipelineTraitement pipeline;
     private final com.medmon.admissions.RegistreSejours registre;
     /** Relance puis appel du médecin quand personne n'acquitte (ADR 0023). */
@@ -137,6 +138,9 @@ public final class PosteSurveillance implements AutoCloseable {
                     s -> moteur.seuilsPour(s.patient().ipp()), repositories.mesures(), pipeline::dernieresMesures,
                     java.time.Clock.systemUTC()));
         }
+        ondes = new com.medmon.web.FluxOndes(config.entier("sse.pingSecondes", 1, 3600), config.entier("sse.clientsMax", 1, 10_000));
+        reception.definirOndes(ondes::recevoir);
+        web.definirOndes(ondes);
         web.definirDernieres(pipeline::dernieresMesures);
         int pool = config.entier("db.pool.taille", 8, 1, 1000);
         web.definirLecturesBaseMax(Math.max(1, Math.min(config.entier("web.lecturesBaseMax", 4, 1, 1000), pool - 2)));
@@ -264,6 +268,9 @@ public final class PosteSurveillance implements AutoCloseable {
         champ(sb, "sejoursEnCours", registre.enCours().size());
         champ(sb, "messagesSih", reception.messagesSih());
         champ(sb, "messagesSihRefuses", reception.messagesSihRefuses());
+        champ(sb, "ondesRecues", ondes.recues());
+        champ(sb, "ondesRefusees", reception.ondesRefusees());
+        champ(sb, "ecransOndes", ondes.ecrans());
         champ(sb, "navigateursConnectes", diffuseur.nombreClients());
         champ(sb, "navigateursTropLents", diffuseur.clientsTropLents());
         if (ecritureMesures instanceof EcrivainParLots e) {
