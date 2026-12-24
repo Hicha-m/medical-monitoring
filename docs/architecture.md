@@ -37,8 +37,8 @@ flowchart LR
     W --> DB
 ```
 
-Règle centrale : **l'écran d'abord**. Une mesure part vers les navigateurs avant toute écriture en base, et une
-alerte n'attend jamais la file d'écriture des mesures.
+Règle centrale : **l'écran d'abord**. Une mesure ou une alerte part vers les navigateurs avant toute écriture en
+base, et les alertes ont leur propre file d'écriture ([ADR 0033](adr/0033-alerte-affichee-avant-la-base.md)).
 
 ## 2. Paquets Java
 
@@ -97,9 +97,11 @@ sequenceDiagram
     P->>M: evaluer(mesure), sous verrou (patient, type)
     alt alerte ouverte ou fermée
         M-->>P: ResultatEvaluation
-        P->>BA: ouvrir / fermer (immédiat)
-        P->>S: publierAlerte
+        P->>S: publierAlerte (sans numéro)
         S-->>N: event: alerte
+        P-)BA: file des alertes, thread ecrivain-alertes
+        BA-->>S: numéro de l'alerte
+        S-->>N: event: alerte (avec son numéro)
     end
     P->>E: enregistrer (file bornée)
     E->>E: paquet de 500 mesures ou 200 ms
