@@ -5,6 +5,7 @@
  *   - /events (SSE)            : événements « mesure », « mesures » (lot) et « alerte » en temps réel ;
  *   - /api/seuils/service      : seuils de tout le service, réglables par un médecin (« /regler », « /effet ») ;
  *   - /api/alertes/recentes    : alertes des dernières 24 h (journal, resynchronisation) ;
+ *   - /api/liaison             : mesures reçues et perdues par le moniteur d'un patient (vue détail) ;
  *   - /api/historique          : mesures d'un patient (courbes, vue détail) ;
  *   - /api/sejours             : patients hospitalisés (identité, motif, seuils adaptés à leur pathologie),
  *                                tenus à jour par les événements « sejour » (admission) et « sortie » ;
@@ -998,7 +999,26 @@
     if (reglage?.cible === CIBLE_PATIENT) reglage = null;
     majSeuils();
     majDetailAlertes();
+    $('detail-liaison').hidden = true;
+    chargerLiaison();
     chargerSeriesDetail();
+  }
+
+  /** Mesures perdues entre le moniteur et le poste (trous dans les numéros de séquence), relues tant que le détail est ouvert. */
+  async function chargerLiaison() {
+    const c = chambres.get(detail.chambre);
+    if (!c) return;
+    const l = await lireJson(`/api/liaison?patient=${encodeURIComponent(c.patientId)}`);
+    if (chambres.get(detail.chambre) !== c) return;
+    const zone = $('detail-liaison');
+    zone.hidden = !l;
+    if (!l) return;
+    const pourcent = 100 * l.perdues / (l.perdues + l.recues);
+    const part = pourcent < 0.1 ? 'moins de 0,1' : nombre(pourcent, 1);
+    zone.classList.toggle('pertes', l.perdues > 0);
+    zone.textContent = l.perdues
+      ? `${l.perdues.toLocaleString('fr-FR')} mesure${l.perdues > 1 ? 's' : ''} perdue${l.perdues > 1 ? 's' : ''} (${part} %), dernière perte à ${fmtHeure.format(l.dernierePerte)}`
+      : 'Aucune mesure perdue';
   }
 
   function fermerDetail() {
@@ -2037,6 +2057,7 @@
   changerVue(location.hash.slice(1));
   tic();
   setInterval(tic, 1000);
+  setInterval(() => { if (detail.chambre && !document.hidden) chargerLiaison(); }, 5000);
   requestAnimationFrame(boucleRendu);
   chargerSession();
   // Flux temps réel et photo de l'état en parallèle, sans s'attendre.

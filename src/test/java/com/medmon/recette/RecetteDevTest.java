@@ -302,14 +302,18 @@ class RecetteDevTest {
         Sejour a = sejour("S-A", "REA", "101", "APP-101");
         admettre(sih, a);
         SSLSocket ma = connecter("APP-101");
-        envoyer(ma, mesure(a, 75, Instant.now()));
+        var numero = new com.medmon.protocole.NumeroMessage(Instant.now().toEpochMilli(), 41);
+        envoyer(ma, CodecMessage.encoder(mesure(a, 75, Instant.now()), numero));
         attendreEcrites(a, 1);
         ma.close();
         attendre("flux marqué indisponible", () -> !alertes(a, true).isEmpty());
-        envoyer(connecter("APP-101"), mesure(a, 76, Instant.now()));
+        envoyer(connecter("APP-101"), CodecMessage.encoder(mesure(a, 76, Instant.now()), numero.plus(8)));
         attendre("reprise", () -> alertes(a, true).isEmpty());
         attendreEcrites(a, 2);
         assertEquals(List.of(75.0, 76.0), historique(a));
+        String liaison = lire("/api/liaison?patient=" + a.patient().ipp(), session("infirmier")).body();
+        assertTrue(liaison.contains("\"recues\":2,\"perdues\":7"), "numéros 42 à 48 perdus pendant la coupure : " + liaison);
+        assertTrue(lire("/api/admin/appareils", session("admin")).body().contains("\"appareil\":\"APP-101\",\"perdues\":7"));
         assertTrue(poste.repositories().alertes().recentes(Instant.now().minusSeconds(60)).stream()
                 .anyMatch(x -> x.niveau() == NiveauAlerte.SIGNAL_PERDU && x.fin() != null), "la coupure reste dans l'historique");
     }
