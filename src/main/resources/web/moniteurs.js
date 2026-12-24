@@ -142,12 +142,12 @@
     let tr = lignes.get(m.appareil);
     if (!tr) {
       tr = element('tr');
-      tr.append(element('th'), element('td'), element('td'), element('td'), element('td'), element('td', 'heure'));
+      tr.append(element('th'), element('td'), element('td'), element('td'), element('td'), element('td', 'heure'), element('td', 'heure'));
       tr.cells[0].scope = 'row';
       tr.cells[1].append(element('span'));
       lignes.set(m.appareil, tr);
     }
-    const [appareil, etat, chambre, patient, detail, mesure] = tr.cells;
+    const [appareil, etat, chambre, patient, detail, mesure, perdues] = tr.cells;
     ecrire(appareil, m.appareil);
     const pastille = etat.firstChild;
     if (pastille.dataset.etat !== m.etat) { pastille.className = 'etat-moniteur ' + m.etat; pastille.dataset.etat = m.etat; }
@@ -157,6 +157,7 @@
     const depuis = !m.relie && m.relieDepuis && m.etat === 'DECONNECTE' ? ` depuis ${heure(m.relieDepuis)}` : '';
     ecrire(detail, m.detail ? m.detail + depuis : m.etat === 'DISPONIBLE' ? (m.relie ? 'Allumé, sans patient' : 'En veille, sans patient') : '—');
     ecrire(mesure, m.derniereMesure ? heure(m.derniereMesure) : '—');
+    ecrire(perdues, m.perdues == null ? '—' : m.perdues.toLocaleString('fr-FR'));
     return tr;
   }
 

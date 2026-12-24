@@ -59,6 +59,7 @@ pour le serveur. CPU : part des 4 cœurs utilisée par le programme du poste de 
 | D-40 | Réseau des conteneurs | un seul / **base à part, sans sortie** / un par paire | Matrice de 10 accès essayés depuis chaque conteneur : 3 écarts avant, 0 après | **Deux réseaux** | Testé, ADR 0029, `scripts/verifier-reseau.sh` |
 | D-41 | Deuxième patient sur un lit occupé | clore l'ancien séjour / refuser et oublier / **refuser, garder en attente, un soignant tranche** / délai | 9 cas de `RegistreSejoursTest` et un parcours sur le vrai poste : aucun des deux patients ne cesse d'être surveillé | **Refus avec attente** | Testé, ADR 0030 |
 | D-42 | État des moniteurs | table / **déduit à chaque demande** | Les cinq états obtenus à la suite sur de vraies connexions TLS | **Déduit** | Testé, ADR 0031 |
+| D-43 | Compter les mesures perdues | heure de mesure seule / **numéro par moniteur** (jusqu'à 2 147 483 647, puis 1) avec l'heure d'allumage | 1000 patients : 0 perte en 30 s de charge normale ; coupure de 20 s : **43 764 mesures comptées**, soit 18,8 s de débit normal, sans doublon | **Protocole v2**, v1 toujours lue | Mesuré, ADR 0032, `SuiviSequencesTest` |
 | D-44 | Ordre entre l'affichage d'une alerte et son écriture | écrire puis afficher / **afficher, puis écrire dans un autre thread** | Table des alertes bloquée 3 s : alerte à l'écran en **3 009 ms** contre **6 ms** au pire. 500 alertes au même instant : max 96 contre 23 ms | **Afficher d'abord** | Mesuré, ADR 0033, `scripts/banc-alertes.sh` |
 
 ## 2. Base de données (D-01, D-04, D-05, D-06)

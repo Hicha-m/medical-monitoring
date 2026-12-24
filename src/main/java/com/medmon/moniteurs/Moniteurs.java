@@ -82,7 +82,9 @@ public final class Moniteurs {
                     s != null ? s.chambre() : place == null ? null : place.chambre(),
                     s != null ? s.lit() : place == null ? null : place.lit(),
                     ipp, s == null ? null : s.patient().nomAffiche(), liaison != null && liaison.connecte(),
-                    liaison == null ? null : liaison.depuis(), liaison == null ? null : liaison.derniereMesure()));
+                    liaison == null ? null : liaison.depuis(), liaison == null ? null : liaison.derniereMesure(),
+                    reception.sequences().deLAppareil(id).filter(l -> l.patientId() != null && l.patientId().equals(ipp))
+                            .map(l -> l.perdues()).orElse(null)));
         }
         r.sort(Comparator.comparing(Moniteur::chambre, Comparator.nullsLast(Comparator.naturalOrder()))
                 .thenComparing(Moniteur::appareilId));
