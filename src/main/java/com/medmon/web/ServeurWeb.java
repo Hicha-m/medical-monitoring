@@ -42,6 +42,7 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>{@code GET /} et fichiers statiques du classpath {@code /web/}</li>
  *   <li>{@code GET /events} : flux SSE (mesures et alertes)</li>
+ *   <li>{@code GET /api/ondes?patient=...} : courbes ECG et pouls d'un patient en direct (SSE, ADR 0030)</li>
  *   <li>{@code GET /api/alertes/actives} : alertes en cours (JSON)</li>
  *   <li>{@code GET /api/historique?patient=PAT-001&type=FREQUENCE_CARDIAQUE&minutes=10} : mesures (JSON)</li>
  *   <li>{@code GET /api/tendance?patient=PAT-001&type=SATURATION_OXYGENE&heures=48} : résumés par minute
@@ -51,6 +52,7 @@ import java.util.regex.Pattern;
  *   <li>{@code GET /api/seuils/service} : seuils de tout le service ; {@code /effet} : patients qu'un changement
  *       toucherait ; {@code POST .../regler} : les règle (ADR 0027)</li>
  *   <li>{@code GET /api/escalades} : alertes restées sans réponse (ADR 0023)</li>
+ *   <li>{@code GET /api/export/bilan?sejour=ID} : bilan du séjour en PDF, réservé au médecin (ADR 0031)</li>
  *   <li>{@code GET /fhir/...} et {@code GET /hl7/oru?patient=...} : export aux formats standard (ADR 0024)</li>
  * </ul>
  * Une requête = un thread virtuel : les connexions SSE, qui restent ouvertes, ne coûtent presque rien.
@@ -134,6 +136,7 @@ public final class ServeurWeb implements AutoCloseable {
         executeur = ExecuteurWeb.creer("web");
         serveur.setExecutor(executeur);
         serveur.createContext("/events", protege(this::evenements));
+        serveur.createContext("/api/ondes", protege(this::ondes));
         serveur.createContext("/api/alertes/actives", protege(this::alertesActives));
         serveur.createContext("/api/historique", protege(this::historique));
         serveur.createContext("/api/tendance", protege(this::tendance));
@@ -158,6 +161,7 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/sejours/mouvements", protege(this::mouvementsSejour));
         serveur.createContext("/api/alertes/contexte", protege(this::contexteAlerte));
         serveur.createContext("/api/escalades", protege(this::escalades));
+        serveur.createContext("/api/export/bilan", protege(Droit.EXPORTER, this::exporterBilan));
         serveur.createContext("/fhir", protege(Droit.EXPORTER, this::fhir));
         serveur.createContext("/hl7/oru", protege(Droit.EXPORTER, this::hl7));
         serveur.createContext("/", protege(null, this::statique));   // pages et scripts : aucune donnée
@@ -231,6 +235,11 @@ public final class ServeurWeb implements AutoCloseable {
     public void definirInterop(com.medmon.interop.ServiceInterop service) {
         this.interop = Objects.requireNonNull(service, "service");
     }
+
+    private volatile FluxOndes fluxOndes;
+
+    /** Branche les courbes ECG et pouls en direct. Sans appel, la route répond 404 et la page n'affiche pas de tracé. */
+    public void definirOndes(FluxOndes flux) { this.fluxOndes = Objects.requireNonNull(flux, "flux"); }
 
     private volatile com.medmon.admissions.RegistreSejours registre;
 
@@ -310,6 +319,7 @@ public final class ServeurWeb implements AutoCloseable {
 
     @Override
     public void close() {
+        if (fluxOndes != null) fluxOndes.close();
         diffuseur.close();          // libère d'abord les requêtes SSE en attente
         if (demarre) serveur.stop(0);
         executeur.shutdownNow();
@@ -323,6 +333,23 @@ public final class ServeurWeb implements AutoCloseable {
     // ---------------------------------------------------------------- routes
 
     private void evenements(HttpExchange ex) throws IOException {
+        tenirFlux(ex, diffuseur::inscrire, diffuseur::retirer);
+    }
+
+    /** GET /api/ondes?patient=IPP : courbes ECG et pouls de ce patient en direct (événements « onde », ADR 0030). */
+    private void ondes(HttpExchange ex) throws IOException {
+        FluxOndes flux = fluxOndes;
+        String patient = parametres(ex.getRequestURI().getRawQuery()).get("patient");
+        if (flux == null || patient == null || !com.medmon.protocole.CodecMessage.IDENTIFIANT.matcher(patient).matches()) {
+            repondreJson(ex, flux == null ? 404 : 400, Json.erreur(flux == null ? "courbes indisponibles" : "'patient' manquant ou invalide"));
+            return;
+        }
+        tenirFlux(ex, sortie -> flux.inscrire(patient, sortie), client -> flux.retirer(patient, client));
+    }
+
+    /** Ouvre un flux d'événements et le garde ouvert jusqu'au départ de l'écran ou à la fin de sa session. */
+    private void tenirFlux(HttpExchange ex, java.util.function.Function<OutputStream, DiffuseurSse.Client> inscrire,
+                           java.util.function.Consumer<DiffuseurSse.Client> retirer) throws IOException {
         if (!methodeLecture(ex)) return;
         ex.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
         ex.getResponseHeaders().set("Cache-Control", "no-cache");
@@ -336,7 +363,7 @@ public final class ServeurWeb implements AutoCloseable {
         // Délai de reconnexion conseillé au navigateur, et premier octet pour déclencher "open".
         sortie.write("retry: 3000\n: connecté\n\n".getBytes(StandardCharsets.UTF_8));
         sortie.flush();
-        DiffuseurSse.Client client = diffuseur.inscrire(sortie);
+        DiffuseurSse.Client client = inscrire.apply(sortie);
         if (client == null) {   // trop de navigateurs connectés (sse.clientsMax)
             ex.close();
             return;
@@ -348,7 +375,7 @@ public final class ServeurWeb implements AutoCloseable {
             Thread.currentThread().interrupt();
         } finally {
             fluxOuverts.remove(client);
-            diffuseur.retirer(client);
+            retirer.accept(client);
             ex.close();
         }
     }
@@ -472,6 +499,52 @@ public final class ServeurWeb implements AutoCloseable {
                         registre == null ? s.pathologieConnue().seuils(seuils.get()) : registre.seuilsDe(s), Instant.now())
                 + ",\"parametres\":" + Json.tableau(mesures.bilan(s.id()), Json::bilan)
                 + ",\"alertes\":" + Json.alertes(alertes.duPatient(s.patient().ipp(), s.admission(), fin)) + "}");
+    }
+
+    /**
+     * GET /api/export/bilan?sejour=ID&fuseau=Europe/Paris : le même bilan en PDF, pour un séjour terminé ou en cours.
+     * Le document quitte le poste : droit EXPORTER et trace au journal d'audit, comme l'export FHIR.
+     */
+    private void exporterBilan(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        Map<String, String> p = parametres(ex.getRequestURI().getRawQuery());
+        String id = p.get("sejour");
+        var s = id == null || depotSejours == null ? null : depotSejours.parId(id).orElse(null);
+        if (s == null) {
+            repondreJson(ex, 404, Json.erreur("séjour inconnu"));
+            return;
+        }
+        java.time.ZoneId fuseau;
+        try {
+            fuseau = java.time.ZoneId.of(p.getOrDefault("fuseau", ""));
+        } catch (java.time.DateTimeException e) {
+            fuseau = java.time.ZoneId.systemDefault();
+        }
+        java.time.ZoneId zone = fuseau;
+        Instant maintenant = Instant.now();
+        String qui = utilisateur(ex);
+        byte[] pdf = lireEnBase(() -> {
+            var bilan = s.enCours() ? java.util.List.<com.medmon.modele.BilanParametre>of() : mesures.bilan(s.id());
+            // Séjour en cours, ou terminé depuis moins de quelques minutes : bilan pas encore enregistré.
+            if (bilan.isEmpty()) {
+                bilan = new com.medmon.persistance.BilansSejours(mesures, depotSejours, java.time.Clock.systemUTC())
+                        .provisoire(s, s.enCours() ? maintenant : s.sortie());
+            }
+            return com.medmon.export.BilanPdf.creer(s, bilan,
+                    registre == null ? s.pathologieConnue().seuils(seuils.get()) : registre.seuilsDe(s),
+                    alertes.duPatient(s.patient().ipp(), s.admission(), s.enCours() ? maintenant : s.sortie()), maintenant, zone, qui);
+        });
+        if (pdf == null) {
+            repondreJson(ex, 503, Json.erreur("base occupée, réessayer"));
+            return;
+        }
+        noterAudit(ex, qui, "EXPORT_PDF", "séjour " + com.medmon.securite.PourJournal.nettoyer(s.id()) + ", patient "
+                + com.medmon.securite.PourJournal.nettoyer(s.patient().ipp()));
+        ex.getResponseHeaders().set("Content-Type", "application/pdf");
+        // Pas de nom de patient dans le nom du fichier : il reste dans l'historique du navigateur et les téléchargements.
+        ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"bilan-" + s.id().replaceAll("[^A-Za-z0-9_-]", "_") + ".pdf\"");
+        ex.getResponseHeaders().set("Cache-Control", "no-store");
+        envoyer(ex, 200, compresserSiUtile(ex, pdf));
     }
 
     /** GET /api/sejours/mouvements?sejour=ID : parcours du patient (services, chambres, moniteurs), dans l'ordre. */
