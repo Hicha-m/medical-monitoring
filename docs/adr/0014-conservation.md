@@ -1,6 +1,6 @@
 # 0014. Conservation des mesures : brutes quelques heures, résumé par minute ensuite
 
-- Statut : acceptée
+- Statut : remplacée en partie : les durées par des budgets de place ([ADR 0016](0016-stockage-compact-et-budgets.md)), le format des mesures par des blocs ([ADR 0018](0018-donnees-long-terme.md)). Les tailles ci-dessous sont celles de l'époque.
 - Date : 2026-12-18
 - Exigences : stocker les données en base (consigne) ; tenir 1000 patients ; ne pas saturer la base ; pouvoir
   déployer sur un petit serveur (VPS)
