@@ -4,6 +4,9 @@ import com.medmon.persistance.jdbc.Dialecte;
 import com.medmon.persistance.jdbc.FabriqueJdbc;
 import com.medmon.persistance.jdbc.PoolConnexions;
 
+import org.sqlite.SQLiteConfig;
+import org.sqlite.SQLiteConnection;
+
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -28,7 +31,23 @@ public final class SqliteFabrique extends FabriqueJdbc {
 
     static final Dialecte DIALECTE = new Dialecte() {
         @Override
-        public String scriptSchema() { return "/sql/sqlite/schema.sql"; }
+        public String dossierMigrations() { return "/sql/sqlite/migrations/"; }
+
+        /** BEGIN IMMEDIATE : prend tout de suite le seul droit d'écriture de la base (attente : busy_timeout). */
+        @Override
+        public void commencerMigration(java.sql.Connection c) throws SQLException {
+            c.unwrap(SQLiteConnection.class).setCurrentTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE);
+            c.setAutoCommit(false);
+        }
+
+        @Override
+        public void finirMigration(java.sql.Connection c) throws SQLException {
+            c.setAutoCommit(true);
+            c.unwrap(SQLiteConnection.class).setCurrentTransactionMode(SQLiteConfig.TransactionMode.DEFERRED);
+        }
+
+        @Override
+        public String typeInstant() { return "INTEGER"; }
 
         @Override
         public String debutMinute(String colonne) { return "((" + colonne + " / 60000000) * 60000000)"; }

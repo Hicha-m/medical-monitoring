@@ -1,0 +1,5 @@
+source_dataset,source_version,subject_id,hadm_id,transfer_id,eventtype,careunit,intime,outtime,target_unit_id,target_room_id,target_bed_id,mapping_status
+MIMIC-IV Demo,2.2,10019568,28710730,36381328,ed,Emergency Department,2120-01-30 19:44:00,2120-01-30 22:51:00,UNIT-URG,URG-BOX-02,URG-BED-02,explicit
+MIMIC-IV Demo,2.2,10019568,28710730,30876334,admit,Trauma SICU (TSICU),2120-01-30 22:51:00,2120-01-31 18:25:12,UNIT-REA-ADU,REA-CH-03,REA-BED-03,functional-adaptation
+MIMIC-IV Demo,2.2,10019568,28710730,30037221,transfer,Med/Surg/Trauma,2120-01-31 18:25:12,2120-02-02 15:40:32,UNIT-MED-TRAUMA,MED-TR-CH-04,MED-TR-BED-04,explicit-functional
+MIMIC-IV Demo,2.2,10019568,28710730,34768989,discharge,,2120-02-02 15:40:32,,,,no_bed_on_discharge

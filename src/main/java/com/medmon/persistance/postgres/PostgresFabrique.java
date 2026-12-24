@@ -29,7 +29,19 @@ public final class PostgresFabrique extends FabriqueJdbc {
 
     static final Dialecte DIALECTE = new Dialecte() {
         @Override
-        public String scriptSchema() { return "/sql/postgres/schema.sql"; }
+        public String dossierMigrations() { return "/sql/postgres/migrations/"; }
+
+        /** Verrou consultatif, relâché par PostgreSQL à la fin de la transaction, même si le programme meurt. */
+        @Override
+        public void commencerMigration(java.sql.Connection c) throws SQLException {
+            c.setAutoCommit(false);
+            try (java.sql.Statement st = c.createStatement()) {
+                st.execute("SELECT pg_advisory_xact_lock(hashtext('medmon.migrations'))");
+            }
+        }
+
+        @Override
+        public String typeInstant() { return "TIMESTAMPTZ"; }
 
         @Override
         public String debutMinute(String colonne) { return "date_trunc('minute', " + colonne + ")"; }
