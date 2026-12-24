@@ -21,7 +21,7 @@ réadmissions d'un patient déjà venu (même IPP, même identité).
 
 ## Pathologies, durées, issues et seuils
 
-Seuils par défaut (configuration, fiches-ide.fr et NEWS2) :
+Seuils par défaut (configuration ; origine de chaque valeur, et de celles par maladie : [seuils.md](seuils.md)) :
 
 | Paramètre | Plage normale | Critique bas / haut |
 | --- | --- | --- |

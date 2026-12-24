@@ -8,9 +8,14 @@ import com.medmon.persistance.MesureRepository;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedDeque;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -19,13 +24,17 @@ import java.util.logging.Logger;
  * Traitement de chaque mesure reçue, dans cet ordre :
  * <ol>
  *   <li>diffusion de la mesure au tableau de bord (prioritaire) ;</li>
- *   <li>évaluation des alertes : enregistrement en base puis diffusion
- *       (fermeture d'abord, puis ouverture) ;</li>
+ *   <li>évaluation des alertes et diffusion immédiate (fermeture d'abord, puis ouverture) ; leur écriture en base
+ *       est confiée à un autre thread (ADR 0033) ;</li>
  *   <li>enregistrement de la mesure dans l'historique.</li>
  * </ol>
  * Une erreur de la base (ou de la diffusion) est journalisée et n'interrompt pas la suite.
- * Thread-safe : les étapes 2 sont sérialisées par couple (patient, type) pour que
- * l'id d'une alerte soit connu avant sa fermeture.
+ * Thread-safe : l'étape 2 est sérialisée par couple (patient, type).
+ *
+ * <p>Écriture des alertes : une alerte est affichée <b>avant</b> d'être écrite, donc sans numéro. Elle attend dans une
+ * file, dans l'ordre des événements. L'écrivain l'enregistre (quelques millisecondes plus tard quand la base va bien),
+ * puis la diffuse de nouveau avec son numéro : c'est lui qui permet de l'acquitter. Une base lente ou en panne ne
+ * retarde donc jamais une alerte, et l'écriture est réessayée jusqu'à ce qu'elle réussisse.</p>
  *
  * <p>Perte de signal : le pipeline note l'heure de réception de la dernière mesure de chaque
  * (patient, type). {@link #verifierSignaux(Instant)}, appelée chaque seconde par le poste de surveillance,
@@ -99,17 +108,41 @@ public final class PipelineTraitement implements ConsommateurMesures {
         this.signalAttendu = Objects.requireNonNull(attendu, "attendu");
     }
 
-    /**
-     * Alertes que la base n'a pas pu enregistrer (panne) : clé = l'alerte telle qu'ouverte (sans id),
-     * valeur = sa version courante (fermée entre-temps si le paramètre est revenu dans la plage).
-     * {@link #rattraperAlertes()} les réécrit dès que la base répond : aucune alerte n'est perdue.
-     */
-    private final ConcurrentHashMap<Alerte, Alerte> ouverturesEnAttente = new ConcurrentHashMap<>();
-    /** Fermetures d'alertes (avec id) que la base n'a pas pu enregistrer. */
-    private final java.util.concurrent.ConcurrentLinkedQueue<Alerte> fermeturesEnAttente = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    /** Une écriture d'alerte à faire : ouverture (alerte encore sans id) ou fermeture (avec id et fin). */
+    private static final class Ecriture {
+        final Alerte alerte;
+        final long depuisNanos = System.nanoTime();
+        int echecs;   // lu et modifié sous verrouEcriture
 
+        Ecriture(Alerte alerte) { this.alerte = alerte; }
+    }
+
+    /** Écritures d'alertes à faire, dans l'ordre des événements. Seul le détenteur de verrouEcriture en retire. */
+    private final ConcurrentLinkedDeque<Ecriture> ecritures = new ConcurrentLinkedDeque<>();
+    /**
+     * Alertes affichées mais pas encore enregistrées : clé = l'alerte telle qu'ouverte (sans id), valeur = sa version
+     * courante (fermée ou changée de chambre entre-temps). Modifié sous le verrou de la série.
+     */
+    private final ConcurrentHashMap<Alerte, Alerte> nonEnregistrees = new ConcurrentHashMap<>();
+    private final ReentrantLock verrouEcriture = new ReentrantLock();
+    private final Executor ecrivain;
+    /** Un passage de l'écrivain est déjà prévu : inutile d'en demander un autre. */
+    private final AtomicBoolean passagePrevu = new AtomicBoolean();
+    private boolean basePanneSignalee;   // sous verrouEcriture : une ligne de journal par panne, pas une par essai
+
+    /** Après tant d'échecs, une écriture passe derrière les autres : une ligne que la base refuse ne bloque pas la file. */
+    static final int ECHECS_AVANT_REPORT = 10;
+
+    /** Écrit les alertes dans le thread appelant, juste après leur diffusion (tests, démonstrations). */
     public PipelineTraitement(MoteurAlertes moteur, MesureRepository mesureRepository,
                               AlerteRepository alerteRepository, DiffuseurEvenements diffuseur) {
+        this(moteur, mesureRepository, alerteRepository, diffuseur, Runnable::run);
+    }
+
+    /** @param ecrivain exécute les écritures d'alertes en base ; un seul thread, à part, pour que rien ne l'attende */
+    public PipelineTraitement(MoteurAlertes moteur, MesureRepository mesureRepository,
+                              AlerteRepository alerteRepository, DiffuseurEvenements diffuseur, Executor ecrivain) {
+        this.ecrivain = Objects.requireNonNull(ecrivain, "ecrivain");
         this.moteur = Objects.requireNonNull(moteur, "moteur");
         this.mesureRepository = Objects.requireNonNull(mesureRepository, "mesureRepository");
         this.alerteRepository = Objects.requireNonNull(alerteRepository, "alerteRepository");
@@ -154,6 +187,7 @@ public final class PipelineTraitement implements ConsommateurMesures {
         } finally {
             verrou.unlock();
         }
+        demanderEcriture();
 
         // 3) Historique.
         enregistrer(mesure);
@@ -217,6 +251,7 @@ public final class PipelineTraitement implements ConsommateurMesures {
                 verrou.unlock();
             }
         }
+        demanderEcriture();
         return ouvertes;
     }
 
@@ -228,67 +263,126 @@ public final class PipelineTraitement implements ConsommateurMesures {
         return verrous.computeIfAbsent(cle, k -> new ReentrantLock());
     }
 
+    private void traiterOuverture(Alerte ouverte) {
+        nonEnregistrees.put(ouverte, ouverte);
+        publierAlerte(ouverte);   // l'écran d'abord
+        ecritures.add(new Ecriture(ouverte));
+    }
+
     private void traiterFermeture(Alerte fermee) {
         if (fermee.id() == null) {
-            // Ouverture pas encore enregistrée (base en panne) : la fermeture sera écrite avec elle.
-            Alerte ouverte = fermee.fermee(null);
-            if (ouverturesEnAttente.computeIfPresent(ouverte, (k, v) -> fermee) == null) {
-                LOG.warning("fermeture d'une alerte inconnue de la base : " + fermee);
-            }
+            // Ouverture pas encore enregistrée : la fermeture sera écrite avec elle.
+            Alerte courante = nonEnregistrees.computeIfPresent(fermee.fermee(null),
+                    (k, v) -> fermee.dansChambre(v.chambre()));
+            if (courante == null) LOG.warning("fermeture d'une alerte inconnue de la base : " + fermee);
+            publierAlerte(courante == null ? fermee : courante);
         } else {
-            try {
-                alerteRepository.fermer(fermee);
-            } catch (RuntimeException e) {
-                LOG.log(Level.SEVERE, "fermeture de l'alerte impossible en base, nouvel essai chaque seconde : " + fermee, e);
-                fermeturesEnAttente.add(fermee);
-            }
+            publierAlerte(fermee);
+            ecritures.add(new Ecriture(fermee));
         }
-        publierAlerte(fermee);
     }
 
     /**
-     * Réécrit en base les alertes (ouvertures et fermetures) qu'une panne avait empêché d'enregistrer.
-     * Appelée chaque seconde par le poste de surveillance ; s'arrête au premier échec (base encore en panne).
-     *
-     * @return nombre d'écritures rattrapées
+     * Prévient l'écrivain qu'il y a des alertes à enregistrer ; rend la main sans attendre la base. Appelée aussi
+     * chaque seconde par le poste de surveillance, pour réessayer après une panne. Ne jamais l'appeler en tenant le
+     * verrou d'une série : avec un écrivain direct, il en prend d'autres.
      */
-    public int rattraperAlertes() {
-        int rattrapees = 0;
-        for (Alerte ouverte : ouverturesEnAttente.keySet()) {
-            ReentrantLock verrou = verrou(ouverte.patientId() + "|" + ouverte.type().name());
-            verrou.lock();
-            try {
-                Alerte courante = ouverturesEnAttente.get(ouverte);
-                if (courante == null) continue;
-                Alerte enregistree = alerteRepository.ouvrir(ouverte);
-                long id = enregistree.id();
-                ouverturesEnAttente.remove(ouverte);
-                rattrapees++;
-                if (courante.estActive()) {
-                    publierAlerte(moteur.enregistrerId(ouverte, id));
-                } else {
-                    Alerte fermee = courante.avecId(id);
-                    publierAlerte(fermee);
-                    alerteRepository.fermer(fermee);
+    public void demanderEcriture() {
+        if (ecritures.isEmpty() || !passagePrevu.compareAndSet(false, true)) return;
+        try {
+            ecrivain.execute(() -> {
+                passagePrevu.set(false);   // avant de lire la file : une alerte ajoutée ensuite redemande un passage
+                ecrireAlertes();
+            });
+        } catch (RejectedExecutionException e) {
+            passagePrevu.set(false);       // arrêt du poste : ecrireAlertes() est appelée une dernière fois
+        }
+    }
+
+    /**
+     * Enregistre en base les alertes en attente, dans l'ordre. S'arrête au premier échec (base en panne) : ce qui reste
+     * attend le passage suivant, rien n'est perdu. Aucun verrou de série n'est tenu pendant une requête : les mesures
+     * du patient continuent d'arriver à l'écran.
+     *
+     * @return nombre d'alertes enregistrées ou fermées en base
+     */
+    public int ecrireAlertes() {
+        int ecrites = 0;
+        verrouEcriture.lock();
+        try {
+            Ecriture e;
+            while ((e = ecritures.peekFirst()) != null) {
+                try {
+                    if (e.alerte.id() == null) enregistrerOuverture(e);
+                    else {
+                        alerteRepository.fermer(e.alerte);
+                        ecritures.pollFirst();
+                    }
+                } catch (RuntimeException ex) {
+                    signalerEchec(e, ex);
+                    return ecrites;
                 }
-                LOG.info("alerte rattrapée en base après une panne : " + courante.avecId(id));
-            } catch (RuntimeException e) {
-                return rattrapees;   // base toujours indisponible : on réessaiera
-            } finally {
-                verrou.unlock();
+                ecrites++;
+                if (basePanneSignalee) {
+                    basePanneSignalee = false;
+                    LOG.info("la base accepte de nouveau les alertes, " + ecritures.size() + " encore à écrire");
+                }
             }
+        } finally {
+            verrouEcriture.unlock();
         }
-        Alerte f;
-        while ((f = fermeturesEnAttente.peek()) != null) {
-            try {
-                alerteRepository.fermer(f);
-            } catch (RuntimeException e) {
-                return rattrapees;
+        return ecrites;
+    }
+
+    private void enregistrerOuverture(Ecriture e) {
+        Alerte ouverte = e.alerte;
+        long id = alerteRepository.ouvrir(ouverte).id();
+        ecritures.pollFirst();   // écrite : quoi qu'il arrive ensuite, ne pas l'insérer deux fois
+        ReentrantLock verrou = verrou(ouverte.patientId() + "|" + ouverte.type().name());
+        verrou.lock();
+        try {
+            Alerte courante = nonEnregistrees.remove(ouverte).avecId(id);
+            if (courante.estActive()) {
+                moteur.enregistrerId(ouverte, id);
+            } else {
+                ecritures.addFirst(new Ecriture(courante));   // terminée entre-temps : sa fin s'écrit juste après
             }
-            fermeturesEnAttente.poll();
-            rattrapees++;
+            publierAlerte(courante);
+            // Sous le verrou : un second transfert attend, la dernière chambre gagne.
+            if (!courante.chambre().equals(ouverte.chambre())) suivreTransfert(ouverte.patientId(), courante.chambre());
+        } finally {
+            verrou.unlock();
         }
-        return rattrapees;
+    }
+
+    /** Patient transféré pendant que son alerte attendait la base : le moteur et la ligne écrite prennent la nouvelle chambre. */
+    private void suivreTransfert(String patientId, String chambre) {
+        moteur.deplacerPatient(patientId, chambre);
+        try {
+            alerteRepository.deplacer(patientId, chambre);
+        } catch (RuntimeException ex) {
+            LOG.log(Level.SEVERE, "chambre d'une alerte non mise à jour en base : " + patientId, ex);
+        }
+    }
+
+    private void signalerEchec(Ecriture e, RuntimeException ex) {
+        if (!basePanneSignalee) {
+            basePanneSignalee = true;
+            LOG.log(Level.SEVERE, "écriture d'une alerte impossible en base, nouvel essai chaque seconde : " + e.alerte, ex);
+        }
+        if (++e.echecs % ECHECS_AVANT_REPORT == 0 && ecritures.size() > 1) {
+            ecritures.pollFirst();
+            ecritures.addLast(e);
+            LOG.warning("alerte refusée " + e.echecs + " fois par la base, passée derrière les autres : " + e.alerte);
+        }
+    }
+
+    /**
+     * Alertes déjà affichées mais pas encore en base, dans leur état actuel : un écran qui s'ouvre pendant ce court
+     * instant (ou pendant une panne) doit les voir aussi.
+     */
+    public List<Alerte> alertesNonEnregistrees() {
+        return List.copyOf(nonEnregistrees.values());
     }
 
     /**
@@ -334,12 +428,13 @@ public final class PipelineTraitement implements ConsommateurMesures {
         } finally {
             verrous.forEach(ReentrantLock::unlock);
         }
+        demanderEcriture();
         return fermees;
     }
 
     /**
      * Le patient a changé de lit (transfert) : ses alertes en cours et ses dernières valeurs le suivent, sur les écrans
-     * et en base. Une alerte pas encore enregistrée (base en panne) garde sa chambre d'origine.
+     * et en base.
      */
     public void deplacerPatient(String patientId, String chambre, String appareilId) {
         java.util.List<ReentrantLock> verrous = new java.util.ArrayList<>();
@@ -353,6 +448,11 @@ public final class PipelineTraitement implements ConsommateurMesures {
             }
             diffuseur.deplacerPatient(patientId, chambre, appareilId);
             for (Alerte a : moteur.deplacerPatient(patientId, chambre)) publierAlerte(a);
+            for (Alerte a : nonEnregistrees.keySet()) {   // la base suivra à leur enregistrement
+                if (!a.patientId().equals(patientId)) continue;
+                Alerte deplacee = nonEnregistrees.computeIfPresent(a, (k, v) -> v.dansChambre(chambre));
+                if (deplacee != null && deplacee.estActive()) publierAlerte(deplacee);
+            }
             alerteRepository.deplacer(patientId, chambre);
         } catch (RuntimeException e) {
             LOG.log(Level.SEVERE, "chambre des alertes en cours non mise à jour en base : " + patientId, e);
@@ -361,24 +461,15 @@ public final class PipelineTraitement implements ConsommateurMesures {
         }
     }
 
-    /** Écritures d'alertes en attente parce que la base ne répondait pas. */
+    /** Écritures d'alertes pas encore faites (quelques millisecondes en temps normal). */
     public int alertesEnAttenteBase() {
-        return ouverturesEnAttente.size() + fermeturesEnAttente.size();
+        return ecritures.size();
     }
 
-    private void traiterOuverture(Alerte ouverte) {
-        Alerte aDiffuser = ouverte;
-        try {
-            Alerte enregistree = alerteRepository.ouvrir(ouverte);
-            if (enregistree != null && enregistree.id() != null) {
-                aDiffuser = moteur.enregistrerId(ouverte, enregistree.id());
-            }
-        } catch (RuntimeException e) {
-            // L'alerte est quand même suivie par le moteur et diffusée tout de suite (l'écran passe avant la base).
-            LOG.log(Level.SEVERE, "ouverture de l'alerte impossible en base, nouvel essai chaque seconde : " + ouverte, e);
-            ouverturesEnAttente.put(ouverte, ouverte);
-        }
-        publierAlerte(aDiffuser);
+    /** Vrai si une alerte attend la base depuis plus que {@code delai} : base lente ou en panne. */
+    public boolean ecritureEnRetard(Duration delai) {
+        long maintenant = System.nanoTime();
+        return ecritures.stream().anyMatch(e -> maintenant - e.depuisNanos > delai.toNanos());
     }
 
     private void publierAlerte(Alerte alerte) {
