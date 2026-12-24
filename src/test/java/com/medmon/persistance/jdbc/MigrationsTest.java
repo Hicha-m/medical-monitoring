@@ -294,7 +294,12 @@ class MigrationsTest {
 
     @ParameterizedTest
     @EnumSource(Sgbd.class)
-    void deuxDemarragesEnMemeTemps(Sgbd sgbd) throws Exception {
+    void demarragesEnMemeTemps(Sgbd sgbd) throws Exception {
+        // La collision ne dure que quelques millisecondes : plusieurs essais, chacun sur une base neuve.
+        for (int essai = 0; essai < 20; essai++) quatreDemarrages(sgbd);
+    }
+
+    private void quatreDemarrages(Sgbd sgbd) throws Exception {
         baseVide(sgbd);
         List<Callable<Void>> demarrages = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
@@ -304,7 +309,8 @@ class MigrationsTest {
         try (var ex = Executors.newFixedThreadPool(4)) {
             for (var r : ex.invokeAll(demarrages)) r.get();
         }
-        assertEquals(Migrations.LISTE.size(), lignes(ouvertes.getFirst(), "SELECT version FROM schema_version").size());
+        assertEquals(Migrations.LISTE.size(), lignes(ouvertes.getLast(), "SELECT version FROM schema_version").size());
+        ouvertes.forEach(FabriqueJdbc::close);
     }
 
     @org.junit.jupiter.api.Test
