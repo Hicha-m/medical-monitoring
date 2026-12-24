@@ -171,6 +171,25 @@ main { padding: 12px 16px 32px; outline: none; }
 .urgence :focus-visible, .appel-medecin :focus-visible { outline-color: currentColor; }
 @keyframes clignote { 50% { opacity: 0.25; } }
 
+/* ------------------------------------------------------------ lit déjà occupé (ADR 0030), moniteurs (ADR 0031) */
+.lits-refus { background: var(--panneau); border-bottom: 1px solid var(--signal); }
+.lit-refus { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 16px; }
+.lit-refus p { min-width: 0; color: var(--texte-2); }
+.lit-refus strong { color: var(--signal); }
+.lit-reste { padding: 0 16px 8px; color: var(--texte-3); font-size: 13px; }
+.revoir.liberer { width: min(520px, 94vw); }
+.liberer h2 { font-size: 18px; line-height: 24px; }
+.liberer p { margin: 10px 0 18px; color: var(--texte-2); }
+.filtres-moniteurs { display: flex; flex-wrap: wrap; padding: 12px 16px; }
+.tableau.moniteurs tbody tr { cursor: default; }
+.tableau.moniteurs tbody th { color: var(--texte); font-weight: 600; font-size: 14px; }
+.etat-moniteur { display: inline-block; min-width: 92px; padding: 1px 6px; border: 1px solid var(--filet-fort); border-radius: 2px; text-align: center; font-size: 12px; line-height: 18px; font-weight: 600; }
+.etat-moniteur.DECONNECTE { background: var(--signal); border-color: var(--signal); color: #00222b; }
+.etat-moniteur.EN_PANNE { border-color: var(--signal); background: var(--signal-fond); color: var(--signal); }
+.etat-moniteur.CONNECTE { color: var(--vital); }
+.etat-moniteur.ASSOCIE { color: var(--texte); }
+.etat-moniteur.DISPONIBLE { color: var(--texte-3); border-style: dashed; }
+
 /* ------------------------------------------------------------ autres alertes en cours */
 .bandeau { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .bandeau-titre { font-size: 14px; }
@@ -276,7 +295,7 @@ main { padding: 12px 16px 32px; outline: none; }
 .tableau td { padding: 8px 16px; border-bottom: 1px solid var(--filet); white-space: nowrap; }
 .tableau tbody tr { cursor: pointer; }
 .tableau tbody tr:hover { background: var(--panneau-2); }
-.tableau tbody tr:last-child td { border-bottom: 0; }
+.tableau tbody tr:last-child :is(td, th) { border-bottom: 0; }
 .tableau .num { text-align: right; font-variant-numeric: tabular-nums; }
 .tableau .heure { font-variant-numeric: tabular-nums; color: var(--texte-2); }
 .statut.active { font-weight: 600; }
@@ -461,8 +480,16 @@ main { padding: 12px 16px 32px; outline: none; }
   .reglage-champs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .champ-alerte { order: -1; }
   /* Tableaux trop larges pour un téléphone : chaque ligne devient un petit bloc, rien n'est caché sur le côté. */
-  .journal thead, .sortis thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .journal, .journal tbody, .sortis, .sortis tbody { display: block; }
+  .journal thead, .sortis thead, .moniteurs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .journal, .journal tbody, .sortis, .sortis tbody, .moniteurs, .moniteurs tbody { display: block; }
+  .moniteurs tr { display: grid; gap: 2px 10px; align-items: baseline; padding: 10px 12px; border-bottom: 1px solid var(--filet); grid-template: "chambre patient etat" "appareil detail detail" / auto 1fr auto; }
+  .moniteurs :is(td, tbody th) { padding: 0; border: 0; white-space: normal; }
+  .tableau.moniteurs tbody th { grid-area: appareil; color: var(--texte-3); font-weight: 400; font-size: 13px; }
+  .moniteurs td:nth-child(2) { grid-area: etat; } .moniteurs td:nth-child(3) { grid-area: chambre; font-weight: 600; }
+  .moniteurs td:nth-child(4) { grid-area: patient; } .moniteurs td:nth-child(5) { grid-area: detail; color: var(--texte-2); }
+  .moniteurs td:nth-child(n+6) { display: none; }
+  .filtres-moniteurs { padding: 10px 12px; }
+  .lit-refus { padding: 8px 12px; gap: 10px; }
   .journal tr, .sortis tr { display: grid; gap: 2px 10px; align-items: baseline; padding: 10px 12px; border-bottom: 1px solid var(--filet); }
   .journal tr { grid-template: "chambre patient heure" "niveau niveau valeur" "param param duree" "statut statut statut" / auto 1fr auto; }
   .sortis tr { grid-template: "chambre patient sortie" "motif motif motif" "issue issue duree" / auto 1fr auto; }

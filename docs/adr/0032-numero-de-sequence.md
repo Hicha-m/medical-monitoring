@@ -24,8 +24,8 @@ mesure ne suffit pas : chaque paramètre a sa propre fréquence, et un capteur d
   débranché, un appareil figé ou un lit vide ne consomment pas de numéro : rien n'a été mesuré, donc rien n'est perdu.
 - Poste (`SuiviSequences`) : un trou de *n* numéros = *n* mesures perdues. Un message arrivé puis refusé (débit, valeur
   impossible) garde son propre compteur et n'est pas « perdu ». Un numéro déjà passé est ignoré.
-- Affichage : dans la vue d'un patient (« 20 mesures perdues (10,4 %), dernière perte à … »), dans la liste des appareils de
-  l'administration, et en total dans `/api/sante` (`mesuresPerdues`). Le compte d'un patient repart de zéro quand un autre
+- Affichage : dans la vue d'un patient (« 20 mesures perdues (10,4 %), dernière perte à … »), dans la vue « Moniteurs », dans la
+  liste des appareils de l'administration, et en total dans `/api/sante` (`mesuresPerdues`). Le compte d'un patient repart de zéro quand un autre
   patient est branché sur le moniteur.
 
 ## Conséquences

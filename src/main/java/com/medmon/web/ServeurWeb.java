@@ -197,6 +197,11 @@ public final class ServeurWeb implements AutoCloseable {
         new RoutesAdmin(this, authentification, reception, revocations).installer(serveur);
     }
 
+    /** Moniteurs et lits occupés (ADR 0030, ADR 0031). */
+    public void activerLits(com.medmon.admissions.RegistreSejours registre, com.medmon.moniteurs.Moniteurs moniteurs) {
+        new RoutesLits(this, registre, moniteurs).installer(serveur);
+    }
+
     /** Source du JSON renvoyé par /api/sante (compteurs de fonctionnement, pour la supervision et les bancs). */
     public void definirEtatSante(java.util.function.Supplier<String> source) {
         this.etatSante = Objects.requireNonNull(source, "source");

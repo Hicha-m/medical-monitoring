@@ -67,8 +67,12 @@ public record ControlesMesures(long avanceMaxMs, long retardMaxMs, int mesuresMa
         /** Appareil désigné par le SIH pour chaque patient admis : aucun autre ne peut parler pour lui (ADR 0028). */
         private final Map<String, String> appareilDesigne = new ConcurrentHashMap<>();
 
+        /** Moniteurs annoncés par le SIH pour un patient dont le lit est encore occupé : « appareil|patient|chambre ». */
+        private final Set<String> tolerees = ConcurrentHashMap.newKeySet();
+
         /** Vrai si la mesure est cohérente avec l'attache de son appareil (créée à la première mesure). */
         public boolean coherente(Mesure m) {
+            if (!tolerees.isEmpty() && tolerees.contains(m.appareilId() + "|" + m.patientId() + "|" + m.chambre())) return true;
             String designe = appareilDesigne.get(m.patientId());
             if (designe != null && !designe.equals(m.appareilId())) return false;
             String attendu = m.patientId() + "|" + m.chambre();
@@ -76,6 +80,24 @@ public record ControlesMesures(long avanceMaxMs, long retardMaxMs, int mesuresMa
         }
 
         public int taille() { return patientParAppareil.size(); }
+
+        /**
+         * Admission refusée, lit occupé (ADR 0030) : on ne sait pas encore lequel des deux patients est vraiment branché.
+         * Le moniteur peut parler pour l'un ou l'autre, sinon le patient réellement présent ne serait plus surveillé.
+         */
+        public void tolerer(String appareilId, String patientId, String chambre) {
+            tolerees.add(appareilId + "|" + patientId + "|" + chambre);
+        }
+
+        public void nePlusTolerer(String appareilId, String patientId, String chambre) {
+            tolerees.remove(appareilId + "|" + patientId + "|" + chambre);
+        }
+
+        /** Patient pour lequel cet appareil parle, ou null s'il est libre. */
+        public String patientDe(String appareilId) {
+            String attache = patientParAppareil.get(appareilId);
+            return attache == null ? null : attache.substring(0, attache.lastIndexOf('|'));
+        }
 
         /**
          * Affectation décidée par le SIH à l'admission (ADR 0017) : l'appareil ne peut plus parler que pour ce patient

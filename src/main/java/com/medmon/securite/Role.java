@@ -10,8 +10,8 @@ import java.util.Set;
  * appareils mais ne voit aucun patient, et un soignant ne peut ni créer de compte ni révoquer un appareil.
  */
 public enum Role {
-    INFIRMIER("Infirmier", Droit.CONSULTER, Droit.ACQUITTER),
-    MEDECIN("Médecin", Droit.CONSULTER, Droit.ACQUITTER, Droit.REGLER_SEUILS, Droit.EXPORTER),
+    INFIRMIER("Infirmier", Droit.CONSULTER, Droit.ACQUITTER, Droit.LIBERER_LIT),
+    MEDECIN("Médecin", Droit.CONSULTER, Droit.ACQUITTER, Droit.LIBERER_LIT, Droit.REGLER_SEUILS, Droit.EXPORTER),
     ADMIN("Administrateur", Droit.ADMINISTRER);
 
     private final String libelle;
