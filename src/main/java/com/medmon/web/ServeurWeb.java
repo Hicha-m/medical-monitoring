@@ -211,6 +211,38 @@ public final class ServeurWeb implements AutoCloseable {
         this.seuils = Objects.requireNonNull(source, "source");
     }
 
+    private volatile java.util.function.Supplier<java.util.List<com.medmon.modele.Alerte>> alertesNonEnregistrees =
+            java.util.List::of;
+
+    /** Alertes affichées avant leur écriture en base (ADR 0033) : ajoutées, sans id, à ce que la base répond. */
+    public void definirAlertesNonEnregistrees(java.util.function.Supplier<java.util.List<com.medmon.modele.Alerte>> source) {
+        this.alertesNonEnregistrees = Objects.requireNonNull(source, "source");
+    }
+
+    /**
+     * Les alertes de la base, précédées de celles qui n'y sont pas encore. La mémoire est lue <b>avant</b> la base :
+     * une alerte enregistrée entre les deux lectures est dans les deux (on garde celle de la base), jamais dans aucune.
+     */
+    private java.util.List<com.medmon.modele.Alerte> avecNonEnregistrees(boolean activesSeulement,
+            java.util.function.Supplier<java.util.List<com.medmon.modele.Alerte>> base) {
+        var enAttente = alertesNonEnregistrees.get();
+        var enBase = base.get();
+        if (enAttente.isEmpty()) return enBase;
+        var connues = new java.util.HashSet<java.util.List<Object>>();
+        for (var a : enBase) connues.add(identite(a));
+        var toutes = new java.util.ArrayList<com.medmon.modele.Alerte>();
+        for (var a : enAttente) {
+            if ((a.estActive() || !activesSeulement) && !connues.contains(identite(a))) toutes.add(a);
+        }
+        toutes.addAll(enBase);
+        return toutes;
+    }
+
+    /** Ce qui reconnaît une alerte avant et après avoir reçu son id (à la milliseconde, comme la page). */
+    private static java.util.List<Object> identite(com.medmon.modele.Alerte a) {
+        return java.util.List.of(a.patientId(), a.type(), a.niveau(), a.gravite(), a.debut().toEpochMilli());
+    }
+
     /** Branche les acquittements partagés et le journal d'audit (à appeler avant {@link #demarrer()}). */
     public void definirTraces(com.medmon.persistance.TraceRepository traces) {
         this.traces = Objects.requireNonNull(traces, "traces");
@@ -377,7 +409,7 @@ public final class ServeurWeb implements AutoCloseable {
 
     private void alertesActives(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
-        repondreJson(ex, 200, Json.alertes(alertes.actives()));
+        repondreJson(ex, 200, Json.alertes(avecNonEnregistrees(true, alertes::actives)));
     }
 
     /** 503 quand le poste ne remplit plus son rôle : un superviseur externe n'a que le code HTTP à regarder. */
@@ -401,7 +433,8 @@ public final class ServeurWeb implements AutoCloseable {
             repondreJson(ex, 400, Json.erreur("'heures' doit être entre 1 et 168"));
             return;
         }
-        repondreJson(ex, 200, Json.alertes(alertes.recentes(Instant.now().minus(Duration.ofHours(heures)))));
+        Instant depuis = Instant.now().minus(Duration.ofHours(heures));
+        repondreJson(ex, 200, Json.alertes(avecNonEnregistrees(false, () -> alertes.recentes(depuis))));
     }
 
     private void seuilsCourants(HttpExchange ex) throws IOException {
