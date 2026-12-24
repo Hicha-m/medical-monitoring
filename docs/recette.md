@@ -21,8 +21,8 @@ SIH lui parlent en TLS mutuel, les résultats sont lus par l'API HTTPS et en bas
 ## Rejouer
 ```bash
 mvn test -Dtest=RecetteDevTest          # cette matrice, environ 30 s
-mvn package                             # les 275 tests ; PostgreSQL doit être démarré, sinon ses tests sont sautés
-node e2e/parcours.js target/parcours    # la même histoire à l'écran, 23 étapes, environ 4 min
+mvn package                             # tous les tests, environ 290 ; PostgreSQL doit être démarré, sinon ses tests sont sautés
+node e2e/parcours.js target/parcours    # la même histoire à l’écran, 24 étapes, environ 4 min
 ```
 Les deux premières lignes tournent sur chaque pull request (`.github/workflows/tests.yml`), avec une recherche de secrets dans tout
 l'historique ; un test sauté y compte comme un échec.

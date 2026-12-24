@@ -12,6 +12,7 @@
  *   - /api/escalades           : alertes restées sans réponse (événement « escalade ») : rappel, puis appel du médecin ;
  *   - /api/tendance            : résumés (min, max, moyenne) pour les courbes longues de la vue détail ;
  *   - /api/session             : soignant connecté, son rôle et ses droits ;
+ *   - /api/lits/refus, /api/moniteurs : lits à vérifier (événement « lits ») et état des moniteurs (moniteurs.js) ;
  *   - /api/seuils/patient      : réglage des seuils d'un patient (médecin) ; tous les écrans le reçoivent par « sejour ».
  * L'alarme sonore est dans alarme.js.
  * Tout est générique par type de paramètre : libellé et unité viennent des événements.
@@ -1825,7 +1826,7 @@
   }
 
   // ------------------------------------------------------------------ navigation
-  const TITRES_VUES = { ensemble: 'Patients', journal: 'Journal des alertes', dossiers: 'Patients sortis', 'seuils-service': 'Seuils du service' };
+  const TITRES_VUES = { ensemble: 'Patients', journal: 'Journal des alertes', dossiers: 'Patients sortis', moniteurs: 'Moniteurs', 'seuils-service': 'Seuils du service' };
 
   function changerVue(nouvelle) {
     vue = TITRES_VUES[nouvelle] ? nouvelle : 'ensemble';
@@ -1833,6 +1834,8 @@
     $('vue-journal').hidden = vue !== 'journal';
     $('vue-dossiers').hidden = vue !== 'dossiers';
     $('vue-seuils-service').hidden = vue !== 'seuils-service';
+    $('vue-moniteurs').hidden = vue !== 'moniteurs';
+    MedmonMoniteurs.montrer(vue === 'moniteurs');
     if (vue === 'seuils-service') majSeuilsService();
     $('filtres').hidden = vue !== 'ensemble';
     $('filtres-journal').hidden = vue !== 'journal';
@@ -1909,7 +1912,7 @@
   function chargerPhoto() {
     const sejoursCharges = chargerSejours();
     return Promise.all([
-      chargerService(), chargerAlertes(), chargerAcquittements(), chargerEscalades(),
+      chargerService(), chargerAlertes(), chargerAcquittements(), chargerEscalades(), MedmonMoniteurs.chargerRefus(),
       sejoursCharges.then(() => Promise.all([chargerDernieres(), chargerRecentes()])),
     ]);
   }
@@ -1953,6 +1956,7 @@
     // Seuils du service changés : un seul événement, puis chaque écran relit les seuils de ses patients.
     source.addEventListener('seuils', (e) => lire(e, (s) => { recevoirService(s); chargerSejours(); }));
     source.addEventListener('sortie', (e) => lire(e, recevoirSortie));
+    source.addEventListener('lits', (e) => lire(e, MedmonMoniteurs.recevoirRefus));
     source.addEventListener('error', () => {
       if (source.readyState === EventSource.CLOSED) {
         etatConnexion('perdue', 'Connexion perdue');
@@ -2034,6 +2038,7 @@
     new ResizeObserver(() => document.documentElement.style.setProperty('--haut', `${haut.offsetHeight}px`)).observe(haut);
   }
 
+  MedmonMoniteurs.brancher({ lireJson, poster, annoncer });
   changerVue(location.hash.slice(1));
   tic();
   setInterval(tic, 1000);

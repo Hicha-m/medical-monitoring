@@ -8,6 +8,7 @@ import com.medmon.modele.TypeParametre;
 import com.medmon.patients.CodecAdmission;
 import com.medmon.patients.ConsommateurAdmissions;
 import com.medmon.patients.MotifSortie;
+import com.medmon.patients.Mouvement;
 import com.medmon.patients.Sejour;
 import com.medmon.persistance.ReglageSeuilRepository;
 import com.medmon.persistance.SejourRepository;
@@ -37,8 +38,9 @@ import java.util.function.BiConsumer;
  * Registre des séjours en cours du poste de surveillance (ADR 0017) : il applique les messages du SIH.
  * <ul>
  *   <li><b>Admission</b> : identité et séjour enregistrés, seuils d'alerte du patient calculés selon sa pathologie,
- *       appareil du lit attaché au patient (il ne pourra plus parler pour un autre), écrans prévenus. Si le lit était
- *       encore occupé par un séjour dont la sortie n'est jamais arrivée, ce séjour est clos d'office.</li>
+ *       appareil du lit attaché au patient (il ne pourra plus parler pour un autre), écrans prévenus. Si le lit est
+ *       occupé par un autre patient, l'admission est <b>refusée</b> et mise en attente (ADR 0030, {@link AdmissionsRefusees}) :
+ *       elle est appliquée dès que le lit se libère.</li>
  *   <li><b>Sortie</b> : séjour clos, alertes du patient fermées, on cesse d'attendre ses mesures (pas de fausse perte
  *       de signal quand l'appareil est débranché), appareil libéré, carte retirée des écrans.</li>
  *   <li><b>Recensement</b> : après une reconnexion, le SIH renvoie tous ses séjours en cours ; ceux que le poste croyait
@@ -76,6 +78,10 @@ public final class RegistreSejours implements ConsommateurAdmissions {
     private final Map<String, Instant> sortis = new ConcurrentHashMap<>();
     /** Recensements commencés, par unité : séjours vus depuis le début. */
     private final Map<String, Set<String>> recensements = new ConcurrentHashMap<>();
+    /** Admissions et transferts refusés parce que le lit est occupé (ADR 0030). */
+    private final AdmissionsRefusees refusees = new AdmissionsRefusees();
+    /** Dernière place connue de chaque moniteur ; reste après la sortie du patient. */
+    private final Map<String, PlaceMoniteur> moniteurs = new ConcurrentHashMap<>();
     /** Événements pour les écrans (« sejour », « sortie ») ; rien par défaut. */
     private volatile BiConsumer<String, String> publication = (nom, json) -> { };
 
@@ -98,6 +104,9 @@ public final class RegistreSejours implements ConsommateurAdmissions {
         verrou.lock();
         try {
             chargerReglagesService();
+            for (Mouvement m : depot.dernieresPlacesDesAppareils()) {
+                moniteurs.put(m.appareilId(), new PlaceMoniteur(m.unite(), m.chambre(), m.lit(), horloge.instant()));
+            }
             List<Sejour> enCours = depot.enCours();
             for (Sejour s : enCours) {
                 indexer(s);
@@ -118,57 +127,227 @@ public final class RegistreSejours implements ConsommateurAdmissions {
         }
     }
 
-    /** Admission, ou mise à jour d'un séjour en cours. @return false si le séjour était déjà clos. */
+    /**
+     * Admission, ou mise à jour d'un séjour en cours (transfert, moniteur remplacé).
+     *
+     * @return false si elle n'est pas appliquée : séjour déjà clos, ou lit occupé par un autre patient (refusée, en attente)
+     */
     public boolean admettre(Sejour s) {
         verrou.lock();
         try {
             Set<String> vus = recensements.get(s.unite());
             if (vus != null) vus.add(s.id());
             if (chargerReglagesService()) appliquerSeuilsService();   // base revenue après une panne au démarrage
+            Sejour occupant = occupant(s);
+            if (occupant != null && occupant.patient().ipp().equals(s.patient().ipp())) {
+                // Même patient, nouveau numéro de séjour : ce n'est pas un deuxième patient, l'ancien séjour est fini.
+                clore(occupant, MotifSortie.SORTIE_NON_TRANSMISE, horloge.instant());
+                occupant = null;
+            }
+            if (occupant != null) {
+                refuser(s, occupant);
+                return false;
+            }
             Sejour avant = parId.get(s.id());
-            // Le lit est déjà occupé par un autre séjour : sa sortie s'est perdue.
-            for (Sejour autre : List.copyOf(parId.values())) {
-                if (!autre.id().equals(s.id()) && autre.unite().equals(s.unite()) && autre.chambre().equals(s.chambre())
-                        && Objects.equals(autre.lit(), s.lit())) {
-                    clore(autre, MotifSortie.SORTIE_NON_TRANSMISE, horloge.instant());
-                }
-            }
-            try {
-                if (!depot.enregistrer(s)) {
-                    JOURNAL.log(System.Logger.Level.INFO, "Admission ignorée : séjour " + s.id() + " déjà clos");
-                    return false;
-                }
-                depot.noterMouvement(s, horloge.instant());
-            } catch (RuntimeException e) {
-                // Base en panne : le patient est surveillé avec ses seuils quand même ; le prochain recensement
-                // du SIH réécrira le séjour.
-                JOURNAL.log(System.Logger.Level.ERROR, "admission non enregistrée en base (séjour " + s.id() + ")", e);
-            }
-            if (avant != null && avant.appareilId() != null && !avant.appareilId().equals(s.appareilId())) {
-                attacherLiberer(avant.appareilId(), avant.patient().ipp(), null);   // appareil remplacé
-            }
-            indexer(s);
-            if (avant == null) noter("ADMISSION", "séjour " + s.id() + ", chambre " + s.chambre() + ", " + s.pathologie());
-            else if (!Objects.equals(avant.appareilId(), s.appareilId())) {
-                noter("CHANGEMENT_APPAREIL", "séjour " + s.id() + " : " + avant.appareilId() + " → " + s.appareilId());
-            }
-            boolean transfere = avant != null && !(avant.unite().equals(s.unite()) && avant.chambre().equals(s.chambre())
-                    && Objects.equals(avant.lit(), s.lit()));
-            if (transfere) noter("TRANSFERT", "séjour " + s.id() + " : " + place(avant) + " → " + place(s));
-            publier("sejour", json(s, horloge.instant()));   // l'écran déplace la carte avant de recevoir ses alertes
-            if (transfere) pipeline.deplacerPatient(s.patient().ipp(), s.chambre(), s.appareilId());
-            return true;
+            boolean admis = appliquer(s);
+            if (avant != null && !memeLit(avant, s)) reprendreRefusees();   // son ancien lit est libre
+            return admis;
         } finally {
             verrou.unlock();
         }
     }
+
+    /** Applique une admission dont le lit est libre. @return false si le séjour était déjà clos. */
+    private boolean appliquer(Sejour s) {
+        if (oublierRefusee(s.id()) != null) publierRefusees();
+        Sejour avant = parId.get(s.id());
+        try {
+            if (!depot.enregistrer(s)) {
+                JOURNAL.log(System.Logger.Level.INFO, "Admission ignorée : séjour " + s.id() + " déjà clos");
+                return false;
+            }
+            depot.noterMouvement(s, horloge.instant());
+        } catch (RuntimeException e) {
+            // Base en panne : le patient est surveillé avec ses seuils quand même ; le prochain recensement
+            // du SIH réécrira le séjour.
+            JOURNAL.log(System.Logger.Level.ERROR, "admission non enregistrée en base (séjour " + s.id() + ")", e);
+        }
+        if (avant != null && avant.appareilId() != null && !avant.appareilId().equals(s.appareilId())) {
+            attacherLiberer(avant.appareilId(), avant.patient().ipp(), null);   // appareil remplacé
+        }
+        indexer(s);
+        if (avant == null) noter("ADMISSION", "séjour " + s.id() + ", chambre " + s.chambre() + ", " + s.pathologie());
+        else if (!Objects.equals(avant.appareilId(), s.appareilId())) {
+            noter("CHANGEMENT_APPAREIL", "séjour " + s.id() + " : " + avant.appareilId() + " → " + s.appareilId());
+        }
+        boolean transfere = avant != null && !memeLit(avant, s);
+        if (transfere) noter("TRANSFERT", "séjour " + s.id() + " : " + place(avant) + " → " + place(s));
+        publier("sejour", json(s, horloge.instant()));   // l'écran déplace la carte avant de recevoir ses alertes
+        if (transfere) pipeline.deplacerPatient(s.patient().ipp(), s.chambre(), s.appareilId());
+        return true;
+    }
+
+    static boolean memeLit(Sejour a, Sejour b) {
+        return a.unite().equals(b.unite()) && a.chambre().equals(b.chambre()) && Objects.equals(a.lit(), b.lit());
+    }
+
+    // ------------------------------------------------------------------ lit déjà occupé (ADR 0030)
+
+    /** Autre séjour en cours dans le lit demandé par {@code s}, ou null si le lit est libre. */
+    private Sejour occupant(Sejour s) {
+        Sejour avant = parId.get(s.id());
+        for (Sejour autre : parId.values()) {
+            if (autre.id().equals(s.id()) || !memeLit(autre, s)) continue;
+            // Échange de lits : l'occupant attend justement le lit que ce patient quitte.
+            AdmissionsRefusees.Refus attente = refusees.de(autre.id());
+            if (avant != null && attente != null && memeLit(attente.sejour(), avant)) continue;
+            return autre;
+        }
+        return null;
+    }
+
+    /**
+     * Le lit est occupé : rien n'est enregistré, l'occupant n'est pas touché. L'admission attend et tous les écrans
+     * l'affichent. Le moniteur annoncé par le SIH peut quand même parler pour ce patient : il est surveillé avec les
+     * seuils par défaut, comme tout patient sans admission.
+     */
+    private void refuser(Sejour s, Sejour occupant) {
+        if (!parId.containsKey(s.id()) && dejaClos(s.id())) {
+            JOURNAL.log(System.Logger.Level.INFO, "Admission ignorée : séjour " + s.id() + " déjà clos");
+            return;
+        }
+        AdmissionsRefusees.Refus avant = oublierRefusee(s.id());
+        boolean nouveau = avant == null || !memeLit(avant.sejour(), s);
+        // Pendant un recensement, l'occupant peut encore se révéler parti : on n'annonce qu'à la fin.
+        boolean annoncer = nouveau && !recensements.containsKey(s.unite());
+        refusees.ajouter(new AdmissionsRefusees.Refus(s, nouveau ? horloge.instant() : avant.depuis(),
+                annoncer || !nouveau && avant.note()));
+        if (attaches != null && s.appareilId() != null) attaches.tolerer(s.appareilId(), s.patient().ipp(), s.chambre());
+        if (annoncer) {
+            noterRefus(s, occupant);
+            publierRefusees();
+        }
+    }
+
+    private boolean dejaClos(String sejourId) {
+        try {
+            return depot.parId(sejourId).filter(x -> !x.enCours()).isPresent();
+        } catch (RuntimeException e) {
+            return false;   // base en panne : on garde l'admission en attente plutôt que de la perdre
+        }
+    }
+
+    private void noterRefus(Sejour s, Sejour occupant) {
+        noter("ADMISSION_REFUSEE", "séjour " + s.id() + " : " + place(s) + " occupé par le séjour " + occupant.id());
+    }
+
+    private AdmissionsRefusees.Refus oublierRefusee(String sejourId) {
+        AdmissionsRefusees.Refus r = refusees.retirer(sejourId);
+        if (r != null && attaches != null && r.sejour().appareilId() != null) {
+            attaches.nePlusTolerer(r.sejour().appareilId(), r.sejour().patient().ipp(), r.sejour().chambre());
+        }
+        return r;
+    }
+
+    /** Un lit s'est peut-être libéré : applique les admissions en attente qui le peuvent, dans l'ordre d'arrivée. */
+    private void reprendreRefusees() {
+        boolean change;
+        do {
+            change = false;
+            for (AdmissionsRefusees.Refus r : refusees.liste()) {
+                if (refusees.de(r.sejour().id()) == null || occupant(r.sejour()) != null) continue;
+                appliquer(r.sejour());
+                change = true;
+            }
+        } while (change);
+    }
+
+    /** Le patient refusé ne viendra plus (sortie, absent du recensement) : on cesse de l'attendre. */
+    private void abandonnerRefusee(String sejourId, Instant date) {
+        AdmissionsRefusees.Refus r = oublierRefusee(sejourId);
+        if (r == null) return;
+        String ipp = r.sejour().patient().ipp();
+        if (!parPatient.containsKey(ipp)) {
+            sortis.put(ipp, date);
+            pipeline.oublierPatient(ipp, date);
+        }
+        publierRefusees();
+    }
+
+    /**
+     * Correction à la main (ADR 0030) : un soignant confirme que l'occupant est parti alors que le SIH ne l'a jamais dit.
+     * Possible seulement si un autre patient attend ce lit : ce n'est pas un moyen de faire sortir n'importe qui.
+     *
+     * @return le séjour clos
+     * @throws IllegalArgumentException séjour inconnu, ou personne n'attend ce lit
+     */
+    public Sejour libererLit(String sejourId) {
+        verrou.lock();
+        try {
+            Sejour s = sejourId == null ? null : parId.get(sejourId);
+            if (s == null) throw new IllegalArgumentException("ce séjour n'est plus en cours");
+            if (refusees.liste().stream().noneMatch(r -> memeLit(r.sejour(), s) && !r.sejour().id().equals(s.id()))) {
+                throw new IllegalArgumentException("aucun autre patient n'attend ce lit");
+            }
+            clore(s, MotifSortie.SORTIE_NON_TRANSMISE, horloge.instant());
+            reprendreRefusees();
+            return s;
+        } finally {
+            verrou.unlock();
+        }
+    }
+
+    /** Admissions refusées et occupant actuel de chaque lit, pour /api/lits/refus et l'événement « lits ». */
+    public String jsonRefusees() {
+        verrou.lock();
+        try {
+            return com.medmon.web.Json.tableau(refusees.liste().stream()
+                    .filter(r -> occupant(r.sejour()) != null).toList(), r -> {
+                Sejour s = r.sejour(), o = occupant(s);
+                return "{" + identite(s) + ",\"unite\":" + com.medmon.web.Json.texte(s.unite())
+                        + ",\"chambre\":" + com.medmon.web.Json.texte(s.chambre()) + ",\"lit\":" + com.medmon.web.Json.texte(s.lit())
+                        + ",\"transfert\":" + parId.containsKey(s.id()) + ",\"depuis\":" + com.medmon.web.Json.instant(r.depuis())
+                        + ",\"occupant\":{" + identite(o) + "}}";
+            });
+        } finally {
+            verrou.unlock();
+        }
+    }
+
+    private static String identite(Sejour s) {
+        return "\"sejour\":" + com.medmon.web.Json.texte(s.id()) + ",\"patientId\":" + com.medmon.web.Json.texte(s.patient().ipp())
+                + ",\"patient\":" + com.medmon.web.Json.texte(s.patient().nomAffiche());
+    }
+
+    private void publierRefusees() {
+        if (recensements.isEmpty()) publier("lits", jsonRefusees());
+    }
+
+    /** Séjours en attente d'un lit occupé. */
+    public List<Sejour> enAttenteDeLit() { return refusees.liste().stream().map(AdmissionsRefusees.Refus::sejour).toList(); }
+
+    // ------------------------------------------------------------------ moniteurs connus
+
+    /**
+     * Où se trouve un moniteur.
+     *
+     * @param depuis début de l'affectation actuelle, vu par ce poste (son démarrage au plus tôt)
+     */
+    public record PlaceMoniteur(String unite, String chambre, String lit, Instant depuis) {}
+
+    /** Moniteurs déjà affectés à un patient, présents ou non, et leur dernière place. */
+    public Map<String, PlaceMoniteur> moniteurs() { return Map.copyOf(moniteurs); }
 
     private static String place(Sejour s) { return s.unite() + " chambre " + s.chambre() + " lit " + s.lit(); }
 
     private void indexer(Sejour s) {
         parId.put(s.id(), s);
         String ipp = s.patient().ipp();
-        parPatient.put(ipp, s);
+        Sejour ancien = parPatient.put(ipp, s);
+        if (s.appareilId() != null && (ancien == null || !ancien.id().equals(s.id()) || !s.appareilId().equals(ancien.appareilId())
+                || !memeLit(ancien, s))) {
+            moniteurs.put(s.appareilId(), new PlaceMoniteur(s.unite(), s.chambre(), s.lit(), horloge.instant()));
+        }
         sortis.remove(ipp);
         chargerReglages(s);
         moteur.definirSeuilsPatient(ipp, seuilsDe(s));
@@ -398,6 +577,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
         verrou.lock();
         try {
             Sejour s = parId.get(sejourId);
+            abandonnerRefusee(sejourId, date);
             if (s == null) {
                 // Inconnu en mémoire (poste redémarré entre-temps ?) : on clôt quand même en base si besoin.
                 boolean clos = depot.cloturer(sejourId, date, motif);
@@ -405,6 +585,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
                 return clos;
             }
             clore(s, motif, date);
+            reprendreRefusees();
             return true;
         } finally {
             verrou.unlock();
@@ -419,6 +600,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
         }
         parId.remove(s.id());
         reglages.remove(s.id());
+        if (oublierRefusee(s.id()) != null) publierRefusees();   // il attendait lui-même un autre lit
         String ipp = s.patient().ipp();
         parPatient.remove(ipp, s);
         if (!parPatient.containsKey(ipp)) {
@@ -445,6 +627,8 @@ public final class RegistreSejours implements ConsommateurAdmissions {
             Set<String> vus = recensements.remove(unite);
             if (vus == null) return;   // fin sans début (message perdu) : on ne déduit rien
             Instant maintenant = horloge.instant();
+            boolean attente = !refusees.vide();
+            for (Sejour s : enAttenteDeLit()) if (s.unite().equals(unite) && !vus.contains(s.id())) abandonnerRefusee(s.id(), maintenant);
             int clos = 0;
             for (Sejour s : List.copyOf(parId.values())) {
                 if (s.unite().equals(unite) && !vus.contains(s.id())) {
@@ -456,6 +640,16 @@ public final class RegistreSejours implements ConsommateurAdmissions {
                 int n = clos;
                 JOURNAL.log(System.Logger.Level.WARNING, () -> "Recensement de l'unité " + unite + " : " + n
                         + " séjour(s) absent(s), clos (sortie non transmise)");
+            }
+            if (attente) {
+                reprendreRefusees();
+                // Le SIH confirme les deux patients dans le même lit : cette fois le conflit est réel.
+                for (AdmissionsRefusees.Refus r : refusees.liste()) {
+                    if (r.note() || !r.sejour().unite().equals(unite)) continue;
+                    noterRefus(r.sejour(), occupant(r.sejour()));
+                    refusees.ajouter(new AdmissionsRefusees.Refus(r.sejour(), r.depuis(), true));
+                }
+                publierRefusees();
             }
         } finally {
             verrou.unlock();
