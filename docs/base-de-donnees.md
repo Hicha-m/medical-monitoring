@@ -4,8 +4,16 @@ Les **mesures**, rangées par **blocs d'une minute** (4 octets par mesure, ADR 0
 **par heure** (ADR 0014, ADR 0016), les mesures gardées **autour de chaque alerte** et le **bilan de chaque séjour**
 (à vie, ADR 0018), les **patients** et leurs **séjours** (ADR 0017), les **alertes** (lues au démarrage pour
 reprendre les alertes en cours, avec l'acquittement) et le **journal d'audit**. Le même schéma existe pour PostgreSQL
-(`src/main/resources/sql/postgres/schema.sql`) et SQLite (`.../sqlite/schema.sql`) ; le choix se fait par `db.type`.
+(`src/main/resources/sql/postgres/migrations/`) et SQLite (`.../sqlite/migrations/`) ; le choix se fait par `db.type`.
 La place des mesures est bornée par des budgets réglables (`conservation.limiteBrutes=1Go`, `limiteTotale=2Go`).
+
+## Changer le schéma
+Le schéma est une suite de migrations numérotées ([ADR 0034](adr/0034-migrations-numerotees.md)), appliquées au démarrage du poste.
+1. Écrire `NNN_nom.sql` dans les dossiers des **deux** SGBD, avec le numéro suivant (un simple commentaire si un SGBD n'a rien à changer).
+2. Ajouter `"NNN_nom"` à la fin de `Migrations.LISTE`.
+3. Lancer `mvn test -Dtest=MigrationsTest`. Ne jamais modifier un fichier déjà livré : le poste refuserait de démarrer.
+
+Version d'une base : `SELECT version, nom, appliquee_le FROM schema_version`.
 
 ## Schéma actuel
 

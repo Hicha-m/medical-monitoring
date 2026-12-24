@@ -4,6 +4,10 @@ import com.medmon.persistance.jdbc.Dialecte;
 import com.medmon.persistance.jdbc.FabriqueJdbc;
 import com.medmon.persistance.jdbc.PoolConnexions;
 
+import org.sqlite.SQLiteConfig;
+import org.sqlite.SQLiteConnection;
+import org.sqlite.SQLiteErrorCode;
+
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -26,9 +30,27 @@ public final class SqliteFabrique extends FabriqueJdbc {
     /** Octets par ligne, index compris. BRUTES = un bloc d'une minute (ADR 0018 : 141 o pour 23 mesures en moyenne). */
     static final long OCTETS_BRUTE = 141, OCTETS_MINUTE = 79, OCTETS_HEURE = 80;
 
+    private static final int ATTENTE_VERROU_MS = 10_000;
+
     static final Dialecte DIALECTE = new Dialecte() {
         @Override
-        public String scriptSchema() { return "/sql/sqlite/schema.sql"; }
+        public String dossierMigrations() { return "/sql/sqlite/migrations/"; }
+
+        /** BEGIN IMMEDIATE : prend tout de suite le seul droit d'écriture de la base (attente : busy_timeout). */
+        @Override
+        public void commencerMigration(java.sql.Connection c) throws SQLException {
+            c.unwrap(SQLiteConnection.class).setCurrentTransactionMode(SQLiteConfig.TransactionMode.IMMEDIATE);
+            c.setAutoCommit(false);
+        }
+
+        @Override
+        public void finirMigration(java.sql.Connection c) throws SQLException {
+            c.setAutoCommit(true);
+            c.unwrap(SQLiteConnection.class).setCurrentTransactionMode(SQLiteConfig.TransactionMode.DEFERRED);
+        }
+
+        @Override
+        public String typeInstant() { return "INTEGER"; }
 
         @Override
         public String debutMinute(String colonne) { return "((" + colonne + " / 60000000) * 60000000)"; }
@@ -91,9 +113,32 @@ public final class SqliteFabrique extends FabriqueJdbc {
     /** {@code synchronous} vaut NORMAL, ou FULL si l'URL contient {@code synchronous=FULL} (durabilité comparable à PostgreSQL). */
     private static void preparer(java.sql.Connection c, String synchronous) throws SQLException {
         try (Statement st = c.createStatement()) {
-            st.execute("PRAGMA journal_mode=WAL");
+            st.execute("PRAGMA busy_timeout=" + ATTENTE_VERROU_MS);
+            passerEnWal(st);
             st.execute("PRAGMA synchronous=" + synchronous);
-            st.execute("PRAGMA busy_timeout=10000");
+        }
+    }
+
+    /**
+     * Sur une base neuve, le passage en WAL demande un verrou exclusif. Si deux programmes le font ensemble, SQLite refuse
+     * tout de suite l'un des deux (« database is locked ») sans suivre busy_timeout : on réessaie nous-mêmes.
+     */
+    private static void passerEnWal(Statement st) throws SQLException {
+        long limite = System.nanoTime() + ATTENTE_VERROU_MS * 1_000_000L;
+        while (true) {
+            try {
+                st.execute("PRAGMA journal_mode=WAL");
+                return;
+            } catch (SQLException e) {
+                boolean occupee = (e.getErrorCode() & 0xff) == SQLiteErrorCode.SQLITE_BUSY.code;
+                if (!occupee || System.nanoTime() > limite) throw e;
+                try {
+                    Thread.sleep(20);
+                } catch (InterruptedException i) {
+                    Thread.currentThread().interrupt();
+                    throw e;
+                }
+            }
         }
     }
 

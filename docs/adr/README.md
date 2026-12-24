@@ -39,6 +39,9 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0031](0031-etat-des-moniteurs.md) | État des moniteurs, déduit et non stocké | Acceptée |
 | [0032](0032-numero-de-sequence.md) | Numéro de séquence dans chaque message, pour compter les mesures perdues | Acceptée |
 | [0033](0033-alerte-affichee-avant-la-base.md) | Une alerte s'affiche avant d'être écrite en base | Acceptée |
+| [0034](0034-migrations-numerotees.md) | Migrations numérotées du schéma, sans dépendance | Acceptée |
+| [0035](0035-courbes-en-direct.md) | Courbes ECG et pouls en direct, à la demande, jamais enregistrées | Acceptée |
+| [0036](0036-bilan-pdf.md) | Bilan du séjour en PDF, écrit sans bibliothèque | Acceptée |
 | [0037](0037-deux-services.md) | Deux services, réanimation adulte et USC, et transfert de l'un à l'autre | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).

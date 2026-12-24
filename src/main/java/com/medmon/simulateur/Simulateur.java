@@ -47,6 +47,7 @@ public final class Simulateur {
         List<AppareilSimule> appareils = creerAppareils(contextes, hote, port, nombre, premier, periodes,
                 reconnexion, probabilite, new Random());
 
+        activerOndes(config, appareils);
         JOURNAL.info(() -> "Simulateur : " + nombre + " appareils vers " + hote + ":" + port + ", paramètres "
                 + periodes.entrySet().stream().map(e -> e.getKey().name() + " toutes les " + e.getValue().toMillis() + " ms")
                         .collect(java.util.stream.Collectors.joining(", ")));
@@ -71,6 +72,13 @@ public final class Simulateur {
             appareils.forEach(AppareilSimule::arreter);
         }));
         for (Thread t : threads) t.join();
+    }
+
+    /** Courbes ECG et pouls de chaque moniteur (simulateur.ondes.periodeMs, 0 : aucune). */
+    public static void activerOndes(Configuration config, List<AppareilSimule> appareils) {
+        int periode = config.entier("simulateur.ondes.periodeMs", 256, 0, 1000);
+        if (periode == 0) return;
+        for (AppareilSimule a : appareils) a.activerOndes(Duration.ofMillis(periode), new Random());
     }
 
     /**

@@ -68,6 +68,10 @@ public final class AppareilSimule implements Runnable {
     private final java.util.concurrent.ConcurrentLinkedQueue<String> injections = new java.util.concurrent.ConcurrentLinkedQueue<>();
     /** Dernière valeur envoyée de chaque paramètre (affichée par la régie). */
     private final java.util.Map<com.medmon.modele.TypeParametre, Double> dernieres = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Courbes ECG et pouls (null : ce moniteur n'en envoie pas). */
+    private volatile Ondes ondes;
+    /** Le patient branché est en fibrillation atriale : son ECG est irrégulier. */
+    private volatile boolean rythmeIrregulier;
     private volatile boolean connecte;
     private volatile long derniereEmissionMs;
     private volatile SSLSocket socket;
@@ -120,6 +124,61 @@ public final class AppareilSimule implements Runnable {
     }
 
     public boolean enVeille() { return enVeille; }
+
+    /** Envoie aussi les courbes ECG et pouls, un morceau de chaque toutes les {@code periode} (ADR 0035). */
+    public void activerOndes(Duration periode, java.util.Random aleatoire) {
+        ondes = new Ondes(new GenerateurOndes(aleatoire), Math.max(1, (int) (periode.toMillis() / GenerateurOndes.PAS_POULS_MS)));
+    }
+
+    public void rythmeIrregulier(boolean irregulier) { rythmeIrregulier = irregulier; }
+
+    /** Courbes d'un moniteur : la suite d'échantillons avance avec l'horloge, sans trou ni recouvrement. */
+    private final class Ondes {
+        private final GenerateurOndes generateur;
+        /** Échantillons de pouls par morceau. */
+        private final int pas;
+        private final long dureeNs;
+        /** Fin du dernier morceau, en ns de {@link System#nanoTime()} ; seulement lu et écrit par le thread de l'appareil. */
+        private long finNs;
+        private boolean commencee;
+
+        Ondes(GenerateurOndes generateur, int pas) {
+            this.generateur = generateur;
+            this.pas = pas;
+            this.dureeNs = pas * GenerateurOndes.PAS_POULS_MS * 1_000_000L;
+        }
+
+        /** Ajoute au lot les morceaux finis. Un capteur débranché n'envoie plus sa courbe, comme sa valeur. */
+        void ajouter(StringBuilder lot, String patientId, boolean muet) {
+            long maintenant = System.nanoTime();
+            // Connexion rétablie après une coupure : la courbe reprend maintenant, le trou reste visible.
+            if (!commencee || maintenant - finNs > 2 * dureeNs + 1_000_000_000L) finNs = maintenant - dureeNs;
+            commencee = true;
+            while (maintenant - finNs >= dureeNs) {
+                GenerateurOndes.Morceau m = generateur.avancer(pas, valeur(com.medmon.modele.TypeParametre.FREQUENCE_CARDIAQUE),
+                        valeur(com.medmon.modele.TypeParametre.PRESSION_SYSTOLIQUE), rythmeIrregulier);
+                Instant debut = Instant.now().minusNanos(maintenant - finNs).plusMillis(decalageHorlogeMs);
+                finNs += dureeNs;
+                if (muet) continue;
+                ajouter(lot, patientId, com.medmon.modele.TypeOnde.ECG, com.medmon.modele.TypeParametre.FREQUENCE_CARDIAQUE,
+                        debut, GenerateurOndes.PAS_ECG_MS, m);
+                ajouter(lot, patientId, com.medmon.modele.TypeOnde.POULS, com.medmon.modele.TypeParametre.SATURATION_OXYGENE,
+                        debut, GenerateurOndes.PAS_POULS_MS, m);
+            }
+        }
+
+        private void ajouter(StringBuilder lot, String patientId, com.medmon.modele.TypeOnde type,
+                             com.medmon.modele.TypeParametre capteur, Instant debut, int pasMs, GenerateurOndes.Morceau m) {
+            if (coupes.contains(capteur) || !dernieres.containsKey(capteur)) return;
+            lot.append(com.medmon.protocole.CodecOnde.encoder(new com.medmon.modele.Onde(appareilId, patientId, chambre, type,
+                    debut, pasMs, m.de(type)))).append('\n');
+        }
+
+        /** Temps avant la fin du morceau suivant. */
+        long attenteNs() { return finNs + dureeNs - System.nanoTime(); }
+
+        private double valeur(com.medmon.modele.TypeParametre t) { return dernieres.getOrDefault(t, Double.NaN); }
+    }
 
     public String chambre() { return chambre; }
 
@@ -317,7 +376,9 @@ public final class AppareilSimule implements Runnable {
                 lot.append(numeroter(brute)).append('\n');
                 n++;
             }
-            if (n > 0) {
+            Ondes courbes = ondes;
+            if (courbes != null) courbes.ajouter(lot, patientId, muet);
+            if (!lot.isEmpty()) {
                 derniereEmissionMs = System.currentTimeMillis();
                 sortie.write(lot.toString());   // les mesures d'un même instant partent dans le même paquet
                 sortie.flush();
@@ -325,6 +386,7 @@ public final class AppareilSimule implements Runnable {
             }
             long fin = System.nanoTime();
             long attente = java.util.Arrays.stream(echeances).map(e -> e - fin).min().orElseThrow();
+            if (courbes != null) attente = Math.min(attente, courbes.attenteNs());
             if (attente > 0) Thread.sleep(Duration.ofNanos(attente));
         }
     }
