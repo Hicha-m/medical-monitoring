@@ -71,6 +71,7 @@ public final class SondeCharge {
         var periodes = Simulateur.periodes(config, Duration.ofMillis(periodeMs));
         List<AppareilSimule> appareils = Simulateur.creerAppareils(id -> tls, hote, config.entier("reception.port"), nombre, 1,
                 periodes, Duration.ofMillis(500), 0.02, new Random(1));
+        Simulateur.activerOndes(config, appareils);   // simulateur.ondes.periodeMs=0 : mesures seules
         for (AppareilSimule a : appareils) Thread.ofVirtual().start(a);
 
         Thread.sleep(chauffeS * 1000L);
