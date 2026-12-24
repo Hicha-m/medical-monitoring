@@ -1,0 +1,27 @@
+# Failles connues dans les dépendances Java et les images Docker (docs/qualite.md). Rapport seulement : une faille
+# trouvée ne bloque rien. Le résultat est dans le résumé de l'exécution, le détail dans l'artefact « failles ».
+# Une fois par semaine (des failles sont publiées sans que le code change) et quand une version change.
+name: Analyse des failles
+
+on:
+  schedule: [{ cron: "23 5 * * 1" }]
+  workflow_dispatch:
+  pull_request:
+    paths: [pom.xml, Dockerfile, docker-compose.yml, scripts/analyser-failles.sh, .github/workflows/analyse-failles.yml]
+
+permissions: { contents: read }
+concurrency: { group: "failles-${{ github.ref }}", cancel-in-progress: true }
+
+jobs:
+  failles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with: { persist-credentials: false }
+      - run: |
+          set -o pipefail
+          scripts/analyser-failles.sh target/failles | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        if: always()
+        with: { name: failles, path: target/failles/*.json, retention-days: 14, if-no-files-found: ignore }
