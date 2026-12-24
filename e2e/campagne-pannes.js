@@ -139,6 +139,10 @@ async function erreursAssociation(alertes) {
     noter('MET-06', 'tous reconnectés après le retour du réseau', revenus === null ? 'NON' : s(revenus));
     noter('MET-06', 'plus aucune perte de signal sur la FC ensuite', plusDAlerte === null ? 'NON' : s(plusDAlerte));
     noter('MET-06', 'doublons / en retard / mauvais patient', `${d.doublonsIgnores - c.doublonsIgnores} / ${d.mesuresTardives - c.mesuresTardives} / ${d.incoherencesPatient - c.incoherencesPatient}`);
+    // Attendu : ce que les moniteurs auraient envoyé pendant leur absence (coupure et reconnexion), au débit de MET-02.
+    const debit = (b.mesuresRecues - a.mesuresRecues) / 30;
+    noter('MET-06', 'mesures perdues comptées / équivalent en secondes de débit normal', `${d.mesuresPerdues - c.mesuresPerdues} / ${s(1000 * (d.mesuresPerdues - c.mesuresPerdues) / debit)}`);
+    noter('MET-02', 'mesures perdues sans incident', b.mesuresPerdues - a.mesuresPerdues);
     await dormir(10000);
 
     etape = 'MET-08'; const e = await sante();

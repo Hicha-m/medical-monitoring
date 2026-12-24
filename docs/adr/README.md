@@ -37,6 +37,7 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0029](0029-reseaux-docker.md) | Deux réseaux Docker, images à version fixe | Acceptée |
 | [0030](0030-lit-deja-occupe.md) | Deuxième patient sur un lit occupé : refusé et mis en attente | Acceptée |
 | [0031](0031-etat-des-moniteurs.md) | État des moniteurs, déduit et non stocké | Acceptée |
+| [0032](0032-numero-de-sequence.md) | Numéro de séquence dans chaque message, pour compter les mesures perdues | Acceptée |
 | [0033](0033-alerte-affichee-avant-la-base.md) | Une alerte s'affiche avant d'être écrite en base | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).

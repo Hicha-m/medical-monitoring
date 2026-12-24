@@ -89,7 +89,7 @@ sequenceDiagram
     participant E as Écrivain par lots
     participant N as Navigateur
 
-    A->>R: ligne MESURE v1 APP-101 PAT-001 FC 72.00
+    A->>R: ligne MESURE v2 APP-101 PAT-001 FC 72.00 n° 4217
     R->>R: décode, vérifie que APP-101 = CN du certificat
     R->>P: consommer(mesure)
     P->>S: publierMesure (file du navigateur)

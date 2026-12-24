@@ -156,6 +156,7 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/sejours/termines", protege(this::sejoursTermines));
         serveur.createContext("/api/sejours/bilan", protege(this::bilanSejour));
         serveur.createContext("/api/sejours/mouvements", protege(this::mouvementsSejour));
+        serveur.createContext("/api/liaison", protege(this::liaison));
         serveur.createContext("/api/alertes/contexte", protege(this::contexteAlerte));
         serveur.createContext("/api/escalades", protege(this::escalades));
         serveur.createContext("/fhir", protege(Droit.EXPORTER, this::fhir));
@@ -270,6 +271,13 @@ public final class ServeurWeb implements AutoCloseable {
     }
 
     private volatile com.medmon.admissions.RegistreSejours registre;
+
+    private volatile com.medmon.reception.SuiviSequences sequences;
+
+    /** Mesures perdues par moniteur, pour {@code /api/liaison}. */
+    public void definirSequences(com.medmon.reception.SuiviSequences sequences) {
+        this.sequences = Objects.requireNonNull(sequences, "sequences");
+    }
 
     /** Branche les séjours en cours : liste, seuils réglés à la main et seuils effectifs d'un séjour. */
     public void definirRegistre(com.medmon.admissions.RegistreSejours registre) {
@@ -521,6 +529,18 @@ public final class ServeurWeb implements AutoCloseable {
             return;
         }
         repondreJson(ex, 200, Json.tableau(depotSejours.mouvements(id), Json::mouvement));
+    }
+
+    /** GET /api/liaison?patient=ID : mesures reçues et perdues par le moniteur du patient ({@code null} : non numérotées). */
+    private void liaison(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        String patient = parametres(ex.getRequestURI().getRawQuery()).get("patient");
+        if (patient == null) {
+            repondreJson(ex, 400, Json.erreur("'patient' est obligatoire"));
+            return;
+        }
+        var s = sequences;
+        repondreJson(ex, 200, s == null ? "null" : s.duPatient(patient).map(Json::liaison).orElse("null"));
     }
 
     /** GET /api/alertes/contexte?id=N : l'alerte et les mesures de tous les paramètres 5 min avant et après. */
