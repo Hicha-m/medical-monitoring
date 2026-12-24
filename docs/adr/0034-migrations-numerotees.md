@@ -1,4 +1,4 @@
-# 0030. Migrations numérotées du schéma
+# 0034. Migrations numérotées du schéma
 
 - Statut : acceptée (à relire par l'équipe avec la PR)
 - Date : 2026-12-24

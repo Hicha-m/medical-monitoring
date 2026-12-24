@@ -41,6 +41,7 @@ Vrai simulateur, vraie connexion TLS mutuelle, certificat commun aux moniteurs. 
 | MET-06, réseau coupé 20 s | patients signalés « signal perdu » | 997 sur 997 |
 | | tous reconnectés, puis plus de perte de signal sur la FC | 1,5 s, puis 0,7 s |
 | | doublons, mesures en retard, mauvais patient | 0 |
+| | mesures perdues comptées (essai du 2026-12-24, protocole v2) | 43 764, soit 18,8 s de débit normal ; 0 en 30 s sans incident |
 | MET-08, base arrêtée 30 s | mesures reçues sans base / abandonnées | 69 884 / 0 |
 | | retard écrit après la reprise | 2,2 s |
 | MET-07, poste redémarré | arrêt propre / le poste répond / tous les moniteurs reconnectés | 0,4 s / 1,2 s / 6,8 s de plus |
@@ -58,14 +59,14 @@ en double : le simulateur a envoyé deux valeurs du même paramètre dans la mê
 | MET-11 Plusieurs services | une seule centrale |
 | MET-12 Sécurité sous charge | refus vérifiés par les tests (`TlsMutuelTest`, DEV-02, DEV-09), pas sous charge |
 
-- Les mesures émises **pendant** une coupure réseau ou un redémarrage sont perdues : le moniteur simulé ne les garde pas, et sans numéro de
-  séquence le poste ne peut pas les compter.
+- Les mesures émises **pendant** une coupure réseau sont perdues : le moniteur simulé ne les garde pas. Le poste les compte grâce aux numéros
+  de séquence ([ADR 0032](../adr/0032-numero-de-sequence.md)), sauf celles d'un redémarrage du poste.
 - Ces chiffres décrivent le logiciel sur cette machine. Ils ne disent rien d'un usage clinique.
 
 ## Suite proposée, par priorité
 1. MET-05 : 24 h à 1 000 patients, mémoire et taille de la base relevées.
 2. Écran à 5 000 appareils : regrouper les envois ou n'envoyer que les patients affichés.
-3. Numéro de séquence dans le protocole (v2), pour compter les pertes.
+3. ~~Numéro de séquence dans le protocole (v2), pour compter les pertes.~~ Fait le 2026-12-24, ADR 0032.
 
 ## Rejouer
 ```bash

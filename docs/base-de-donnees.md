@@ -8,7 +8,7 @@ reprendre les alertes en cours, avec l'acquittement) et le **journal d'audit**. 
 La place des mesures est bornée par des budgets réglables (`conservation.limiteBrutes=1Go`, `limiteTotale=2Go`).
 
 ## Changer le schéma
-Le schéma est une suite de migrations numérotées ([ADR 0030](adr/0030-migrations-numerotees.md)), appliquées au démarrage du poste.
+Le schéma est une suite de migrations numérotées ([ADR 0034](adr/0034-migrations-numerotees.md)), appliquées au démarrage du poste.
 1. Écrire `NNN_nom.sql` dans les dossiers des **deux** SGBD, avec le numéro suivant (un simple commentaire si un SGBD n'a rien à changer).
 2. Ajouter `"NNN_nom"` à la fin de `Migrations.LISTE`.
 3. Lancer `mvn test -Dtest=MigrationsTest`. Ne jamais modifier un fichier déjà livré : le poste refuserait de démarrer.

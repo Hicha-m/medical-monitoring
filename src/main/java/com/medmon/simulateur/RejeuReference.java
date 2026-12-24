@@ -9,6 +9,7 @@ import com.medmon.patients.Pathologie;
 import com.medmon.patients.Patient;
 import com.medmon.patients.Sejour;
 import com.medmon.protocole.CodecMessage;
+import com.medmon.protocole.NumeroMessage;
 import com.medmon.reception.ContexteTls;
 
 import javax.net.ssl.SSLContext;
@@ -51,8 +52,8 @@ public final class RejeuReference {
             "blood-pressure-diastolic", TypeParametre.PRESSION_DIASTOLIQUE,
             "respiratory-rate", TypeParametre.FREQUENCE_RESPIRATOIRE);
 
-    /** Une ligne d'un fichier de mesures. */
-    public record Observation(int seconde, String patient, String appareil, String unite, String chambre, String lit,
+    /** Une ligne d'un fichier de mesures. @param numero numéro de séquence du fichier, continu pour chaque moniteur */
+    public record Observation(int numero, int seconde, String patient, String appareil, String unite, String chambre, String lit,
                               TypeParametre type, double valeur) {}
 
     /** Ce qui a été envoyé. @param sejours numéros des séjours créés pour ce passage */
@@ -146,7 +147,7 @@ public final class RejeuReference {
                     if (!centraleJoignable || coupes.contains(appareil)) {
                         SSLSocket s = liaisons.remove(appareil);
                         if (s != null) s.close();
-                        perdues += envoi.getValue().size();   // le moniteur n'a pas de mémoire : rien n'est renvoyé après
+                        perdues += envoi.getValue().size();   // le moniteur n'a pas de mémoire : rien n'est renvoyé, le trou de numéros le dira
                         continue;
                     }
                     SSLSocket s = liaisons.get(appareil);
@@ -154,7 +155,8 @@ public final class RejeuReference {
                     StringBuilder lot = new StringBuilder();
                     for (Observation o : envoi.getValue()) {
                         if (!lot.isEmpty()) lot.append('\n');
-                        lot.append(CodecMessage.encoder(new Mesure(appareil, o.patient(), o.chambre(), o.type(), o.valeur(), heure)));
+                        lot.append(CodecMessage.encoder(new Mesure(appareil, o.patient(), o.chambre(), o.type(), o.valeur(), heure),
+                                new NumeroMessage(depart.toEpochMilli(), o.numero())));
                     }
                     envoyer(s, lot.toString());
                     envoyees += envoi.getValue().size();
@@ -178,7 +180,7 @@ public final class RejeuReference {
             String lit = l.get("bed_id");
             // Chambres seules de la maquette : REA-BED-03 est dans REA-CH-03. Un flux de charge n'a ni chambre ni lit.
             boolean virtuel = lit.isEmpty();
-            r.add(new Observation(Integer.parseInt(l.get("offset_seconds")), l.get("patient_id"), l.get("device_id"), l.get("unit_id"),
+            r.add(new Observation(Integer.parseInt(l.get("sequence")), Integer.parseInt(l.get("offset_seconds")), l.get("patient_id"), l.get("device_id"), l.get("unit_id"),
                     virtuel ? l.get("virtual_slot_id") : lit.replace("-BED-", "-CH-"), virtuel ? "VIRTUEL" : lit, type,
                     Double.parseDouble(l.get("value"))));
         }

@@ -8,7 +8,7 @@ Les valeurs, leur ordre et leurs écarts viennent des fichiers ; seule la date d
 | --- | --- | --- |
 | REF-REA-6 | 6 moniteurs, 5 paramètres, 60 s | les 1 800 mesures : valeur, ordre, heure à 0,1 s près, bon patient, bon lit ; aucune alerte |
 | LOAD-16 | 16 flux virtuels, en même temps que REF-REA-6 | les 4 800 mesures ; aucune ligne refusée |
-| TECH-01 | REF-REA-6, moniteur 3 coupé de 10 à 20 s, lien avec la centrale coupé de 25 à 35 s | 1 450 mesures reçues, les 350 des coupures absentes ; « signal perdu » pour chaque coupure, refermée au retour |
+| TECH-01 | REF-REA-6, moniteur 3 coupé de 10 à 20 s, lien avec la centrale coupé de 25 à 35 s | 1 450 mesures reçues, les 350 des coupures absentes **et comptées par le poste** (numéros de séquence du jeu) ; « signal perdu » pour chaque coupure, refermée au retour |
 | MAP-01 | parcours MIMIC : urgences, réanimation, médecine, sortie | trois places dans l'ordre, séjour clos, aucun lit à la sortie, numéro de séjour source gardé |
 
 ## Lancer

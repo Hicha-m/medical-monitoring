@@ -21,7 +21,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Migrations numérotées du schéma (ADR 0030). Chaque changement est un fichier {@code NNN_nom.sql}, un par SGBD, appliqué
+ * Migrations numérotées du schéma (ADR 0034). Chaque changement est un fichier {@code NNN_nom.sql}, un par SGBD, appliqué
  * une seule fois et dans l'ordre. La table {@code schema_version} de la base dit lesquels l'ont été.
  * <ul>
  *   <li><b>Tout ou rien</b> : les migrations en attente passent dans une seule transaction. En cas d'erreur, la base

@@ -1,4 +1,4 @@
--- Migration 001 (ADR 0030) : tout le schéma d'avant la numérotation. NE PLUS MODIFIER : ajouter une migration.
+-- Migration 001 (ADR 0034) : tout le schéma d'avant la numérotation. NE PLUS MODIFIER : ajouter une migration.
 -- Seule migration écrite en « IF NOT EXISTS » : une base créée par une version antérieure n'a pas de numéro, on ne sait
 -- pas ce qui lui manque. Ce script crée une base neuve et complète une base ancienne sans toucher à ses données.
 

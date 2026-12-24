@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * Migrations numérotées (ADR 0030), à l'identique sur PostgreSQL et SQLite : base neuve, base de chaque version livrée
+ * Migrations numérotées (ADR 0034), à l'identique sur PostgreSQL et SQLite : base neuve, base de chaque version livrée
  * avant la numérotation et remplie de données, erreurs, démarrages simultanés.
  */
 class MigrationsTest {

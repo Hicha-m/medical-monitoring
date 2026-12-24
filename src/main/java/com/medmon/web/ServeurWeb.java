@@ -156,6 +156,7 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/sejours/termines", protege(this::sejoursTermines));
         serveur.createContext("/api/sejours/bilan", protege(this::bilanSejour));
         serveur.createContext("/api/sejours/mouvements", protege(this::mouvementsSejour));
+        serveur.createContext("/api/liaison", protege(this::liaison));
         serveur.createContext("/api/alertes/contexte", protege(this::contexteAlerte));
         serveur.createContext("/api/escalades", protege(this::escalades));
         serveur.createContext("/fhir", protege(Droit.EXPORTER, this::fhir));
@@ -196,6 +197,11 @@ public final class ServeurWeb implements AutoCloseable {
         new RoutesAdmin(this, authentification, reception, revocations).installer(serveur);
     }
 
+    /** Moniteurs et lits occupés (ADR 0030, ADR 0031). */
+    public void activerLits(com.medmon.admissions.RegistreSejours registre, com.medmon.moniteurs.Moniteurs moniteurs) {
+        new RoutesLits(this, registre, moniteurs).installer(serveur);
+    }
+
     /** Source du JSON renvoyé par /api/sante (compteurs de fonctionnement, pour la supervision et les bancs). */
     public void definirEtatSante(java.util.function.Supplier<String> source) {
         this.etatSante = Objects.requireNonNull(source, "source");
@@ -204,6 +210,38 @@ public final class ServeurWeb implements AutoCloseable {
     /** Branche la source des seuils affichés par le tableau de bord (ex. {@code moteur::seuils}). */
     public void definirSeuils(java.util.function.Supplier<Map<TypeParametre, com.medmon.modele.Seuil>> source) {
         this.seuils = Objects.requireNonNull(source, "source");
+    }
+
+    private volatile java.util.function.Supplier<java.util.List<com.medmon.modele.Alerte>> alertesNonEnregistrees =
+            java.util.List::of;
+
+    /** Alertes affichées avant leur écriture en base (ADR 0033) : ajoutées, sans id, à ce que la base répond. */
+    public void definirAlertesNonEnregistrees(java.util.function.Supplier<java.util.List<com.medmon.modele.Alerte>> source) {
+        this.alertesNonEnregistrees = Objects.requireNonNull(source, "source");
+    }
+
+    /**
+     * Les alertes de la base, précédées de celles qui n'y sont pas encore. La mémoire est lue <b>avant</b> la base :
+     * une alerte enregistrée entre les deux lectures est dans les deux (on garde celle de la base), jamais dans aucune.
+     */
+    private java.util.List<com.medmon.modele.Alerte> avecNonEnregistrees(boolean activesSeulement,
+            java.util.function.Supplier<java.util.List<com.medmon.modele.Alerte>> base) {
+        var enAttente = alertesNonEnregistrees.get();
+        var enBase = base.get();
+        if (enAttente.isEmpty()) return enBase;
+        var connues = new java.util.HashSet<java.util.List<Object>>();
+        for (var a : enBase) connues.add(identite(a));
+        var toutes = new java.util.ArrayList<com.medmon.modele.Alerte>();
+        for (var a : enAttente) {
+            if ((a.estActive() || !activesSeulement) && !connues.contains(identite(a))) toutes.add(a);
+        }
+        toutes.addAll(enBase);
+        return toutes;
+    }
+
+    /** Ce qui reconnaît une alerte avant et après avoir reçu son id (à la milliseconde, comme la page). */
+    private static java.util.List<Object> identite(com.medmon.modele.Alerte a) {
+        return java.util.List.of(a.patientId(), a.type(), a.niveau(), a.gravite(), a.debut().toEpochMilli());
     }
 
     /** Branche les acquittements partagés et le journal d'audit (à appeler avant {@link #demarrer()}). */
@@ -233,6 +271,13 @@ public final class ServeurWeb implements AutoCloseable {
     }
 
     private volatile com.medmon.admissions.RegistreSejours registre;
+
+    private volatile com.medmon.reception.SuiviSequences sequences;
+
+    /** Mesures perdues par moniteur, pour {@code /api/liaison}. */
+    public void definirSequences(com.medmon.reception.SuiviSequences sequences) {
+        this.sequences = Objects.requireNonNull(sequences, "sequences");
+    }
 
     /** Branche les séjours en cours : liste, seuils réglés à la main et seuils effectifs d'un séjour. */
     public void definirRegistre(com.medmon.admissions.RegistreSejours registre) {
@@ -372,7 +417,7 @@ public final class ServeurWeb implements AutoCloseable {
 
     private void alertesActives(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
-        repondreJson(ex, 200, Json.alertes(alertes.actives()));
+        repondreJson(ex, 200, Json.alertes(avecNonEnregistrees(true, alertes::actives)));
     }
 
     /** 503 quand le poste ne remplit plus son rôle : un superviseur externe n'a que le code HTTP à regarder. */
@@ -396,7 +441,8 @@ public final class ServeurWeb implements AutoCloseable {
             repondreJson(ex, 400, Json.erreur("'heures' doit être entre 1 et 168"));
             return;
         }
-        repondreJson(ex, 200, Json.alertes(alertes.recentes(Instant.now().minus(Duration.ofHours(heures)))));
+        Instant depuis = Instant.now().minus(Duration.ofHours(heures));
+        repondreJson(ex, 200, Json.alertes(avecNonEnregistrees(false, () -> alertes.recentes(depuis))));
     }
 
     private void seuilsCourants(HttpExchange ex) throws IOException {
@@ -483,6 +529,18 @@ public final class ServeurWeb implements AutoCloseable {
             return;
         }
         repondreJson(ex, 200, Json.tableau(depotSejours.mouvements(id), Json::mouvement));
+    }
+
+    /** GET /api/liaison?patient=ID : mesures reçues et perdues par le moniteur du patient ({@code null} : non numérotées). */
+    private void liaison(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        String patient = parametres(ex.getRequestURI().getRawQuery()).get("patient");
+        if (patient == null) {
+            repondreJson(ex, 400, Json.erreur("'patient' est obligatoire"));
+            return;
+        }
+        var s = sequences;
+        repondreJson(ex, 200, s == null ? "null" : s.duPatient(patient).map(Json::liaison).orElse("null"));
     }
 
     /** GET /api/alertes/contexte?id=N : l'alerte et les mesures de tous les paramètres 5 min avant et après. */
