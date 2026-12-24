@@ -5,7 +5,7 @@ par sockets TLS à un programme Java unique, installé sur le poste de surveilla
 Ce programme lève les alertes, enregistre l'historique en base et sert le tableau de bord
 (HTML + CSS + JS vanilla, mis à jour en temps réel par SSE).
 
-Java 21, Maven, sans framework. Seule dépendance d'exécution : le pilote JDBC PostgreSQL.
+Java 21, Maven, sans framework. Seules dépendances d'exécution : les pilotes JDBC PostgreSQL et SQLite.
 
 ## Démonstration en une commande
 
@@ -67,6 +67,7 @@ docker compose --profile domaine up -d                # + HTTPS public Let's Enc
 
 Guide complet (pare-feu, certificats, comptes, sauvegardes) : [docs/deploiement.md](docs/deploiement.md).
 Le détail des mesures est gardé pendant le séjour et 48 h après, dans un budget de place, puis résumé (ADR 0016 et 0018).
+Avec Docker, il est en plus limité à 24 h, et le résumé par minute à 30 jours (`MEDMON_CONSERVATION_*`, 0 = sans limite d'âge).
 
 ## Parcours de test de A à Z
 
@@ -105,11 +106,13 @@ node e2e/parcours.js target/parcours   # rapport.md, captures et parcours.mp4 ; 
 | Package | Rôle |
 | --- | --- |
 | `modele` | Mesure, Alerte, Seuil, TypeParametre |
+| `patients`, `admissions` | Patients, séjours et pathologies ; registre des séjours en cours et seuils de chaque patient |
 | `protocole` | Format des messages appareil → serveur ([docs/protocole.md](docs/protocole.md)) |
-| `simulateur` | Appareils simulés : fréquence cardiaque réaliste avec épisodes de tachycardie et bradycardie |
+| `simulateur` | Programme séparé : moniteurs simulés (6 paramètres, 15 pathologies), SIH et régie |
 | `reception` | Serveur `SSLServerSocket`, un thread virtuel par appareil |
 | `traitement` | Moteur d'alertes générique par paramètre, pipeline : diffusion d'abord, puis alertes, puis historique |
-| `persistance` | Interfaces des repositories + implémentation PostgreSQL en JDBC pur (changement de SGBD par `db.type`) |
+| `persistance` | Interfaces des repositories, PostgreSQL et SQLite en JDBC pur (choix par `db.type`), conservation, écriture par lots |
+| `securite` | Comptes, rôles et droits, mots de passe, chiffrement des identités |
 | `interop` | Export en lecture HL7 FHIR R4 et HL7 v2 |
 | `web` | `HttpsServer` du JDK, flux SSE `/events`, API JSON, page du tableau de bord |
 | `app` | `Application` : assemble le tout |
