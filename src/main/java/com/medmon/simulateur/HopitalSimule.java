@@ -240,9 +240,11 @@ public final class HopitalSimule implements AutoCloseable {
         lit.debutDegradation = null;
         lit.prochain = maintenant.plus(echelle(menage()));
         String ligne = CodecAdmission.sortie(s.id(), motif, maintenant);
-        sortiesRecentes.addLast(ligne);
-        while (sortiesRecentes.size() > 500) sortiesRecentes.removeFirst();
-        sih.accept(ligne);
+        if (motif != MotifSortie.SORTIE_NON_TRANSMISE) {   // sinon : le patient part, le SIH oublie de le dire (ADR 0030)
+            sortiesRecentes.addLast(ligne);
+            while (sortiesRecentes.size() > 500) sortiesRecentes.removeFirst();
+            sih.accept(ligne);
+        }
         JOURNAL.info(() -> String.format("Sortie chambre %s : %s (%s)", s.chambre(), s.patient().nomAffiche(), motif.libelle()));
     }
 
@@ -332,7 +334,10 @@ public final class HopitalSimule implements AutoCloseable {
         }
     }
 
-    /** Sortie demandée par la régie (démonstration) : tout de suite, avec ce motif. */
+    /**
+     * Sortie demandée par la régie (démonstration) : tout de suite, avec ce motif. {@code SORTIE_NON_TRANSMISE} : le lit se
+     * vide sans que le poste soit prévenu, et l'admission suivante y sera refusée.
+     */
     public boolean faireSortir(String appareilId, MotifSortie motif) {
         verrou.lock();
         try {

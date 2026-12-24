@@ -259,7 +259,7 @@ class RolesTest {
 
     @Test
     void laSessionDitLeRoleEtLesDroits() throws Exception {
-        assertEquals("{\"identifiant\":\"medecin\",\"role\":\"MEDECIN\",\"droits\":[\"CONSULTER\",\"ACQUITTER\",\"REGLER_SEUILS\",\"EXPORTER\"]}",
+        assertEquals("{\"identifiant\":\"medecin\",\"role\":\"MEDECIN\",\"droits\":[\"CONSULTER\",\"ACQUITTER\",\"LIBERER_LIT\",\"REGLER_SEUILS\",\"EXPORTER\"]}",
                 get("/api/session", connecter(Role.MEDECIN)).body());
         assertFalse(Role.INFIRMIER.peut(Droit.EXPORTER));
         assertEquals(401, get("/api/session", null).statusCode());

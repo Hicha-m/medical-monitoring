@@ -55,6 +55,9 @@
         <button type="button" id="appel-ouvrir" class="bouton">Voir le patient</button>
       </section>
 
+      <!-- Admission refusée, lit déjà occupé (ADR 0030) : visible dans toutes les vues. -->
+      <section id="lits-refus" class="lits-refus" aria-label="Lits à vérifier" hidden></section>
+
       <!-- L'alerte la plus urgente que personne n'a encore prise en compte : visible dans toutes les vues. -->
       <section id="urgence" class="urgence" aria-label="Alerte la plus urgente" hidden>
         <span class="marque-gravite" id="urgence-marque" aria-hidden="true"></span>
@@ -86,6 +89,12 @@
           <a href="#dossiers" data-vue="dossiers">
             <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3.5h8l4 4v9H4z"/><path d="M12 3.5v4h4M7 11h6M7 14h4"/></svg>
             Sortis
+          </a>
+        </li>
+        <li>
+          <a href="#moniteurs" data-vue="moniteurs">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="3.5" width="15" height="10"/><path d="M5 9h2.5L9 6.5l2 4.5 1.3-2H15M7 16.5h6"/></svg>
+            Moniteurs
           </a>
         </li>
         <li>
@@ -217,6 +226,33 @@
           </div>
         </section>
 
+        <!-- ---------------------------- Moniteurs et leur état (F-04, ADR 0031) -->
+        <section id="vue-moniteurs" class="vue" hidden>
+          <div class="panneau">
+            <div class="panneau-entete">
+              <h2>Moniteurs du service</h2>
+              <p class="panneau-note" id="moniteurs-resume"></p>
+            </div>
+            <div class="segments filtres-moniteurs" id="filtres-moniteurs" role="group" aria-label="Filtrer les moniteurs par état"></div>
+            <div class="tableau-defilant">
+              <table class="tableau moniteurs">
+                <thead>
+                  <tr>
+                    <th scope="col">Moniteur</th>
+                    <th scope="col">État</th>
+                    <th scope="col">Chambre</th>
+                    <th scope="col">Patient</th>
+                    <th scope="col">À savoir</th>
+                    <th scope="col">Dernière mesure</th>
+                  </tr>
+                </thead>
+                <tbody id="moniteurs-corps"></tbody>
+              </table>
+            </div>
+            <p id="moniteurs-vide" class="vide" hidden></p>
+          </div>
+        </section>
+
         <!-- ---------------------------- Seuils de tout le service (ADR 0027) -->
         <section id="vue-seuils-service" class="vue vue-seuils" hidden>
           <h2>Seuils d'alerte de tout le service</h2>
@@ -330,6 +366,18 @@
     <div id="revoir-graphes" class="bilan-graphes"></div>
   </dialog>
 
+  <!-- ============================== Confirmer le départ de l'occupant d'un lit (ADR 0030) -->
+  <dialog id="liberer" class="revoir liberer" aria-labelledby="liberer-titre">
+    <form method="dialog">
+      <h2 id="liberer-titre"></h2>
+      <p id="liberer-texte"></p>
+      <div class="reglage-actions">
+        <button value="non" class="bouton secondaire">Annuler</button>
+        <button value="oui" class="bouton" id="liberer-oui"></button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- ============================== Modèles -->
   <template id="modele-seuil">
     <li class="seuil">
@@ -395,6 +443,7 @@
   </template>
 
   <script src="alarme.js"></script>
+  <script src="moniteurs.js"></script>
   <script src="ondes.js"></script>
   <script src="app.js"></script>
 </body>
