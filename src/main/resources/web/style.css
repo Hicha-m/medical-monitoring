@@ -295,6 +295,7 @@ main { padding: 12px 16px 32px; outline: none; }
 .surtitre { color: var(--texte-2); font-size: 13px; }
 .tiroir-entete h2 { font-size: 20px; line-height: 26px; }
 .tiroir-ident { color: var(--texte-3); font-size: 13px; }
+.tiroir-ident.pertes { color: var(--texte); }
 .aller-seuils { display: none; min-height: var(--touche); }
 .colonnes { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .colonne { display: grid; gap: 20px; min-width: 0; }

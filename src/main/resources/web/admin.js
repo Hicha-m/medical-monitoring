@@ -136,7 +136,7 @@
   function afficherAppareils({ connectes, revoques }) {
     $('appareils-note').textContent = connectes.length + (connectes.length > 1 ? ' appareils' : ' appareil');
     $('connectes').replaceChildren(...connectes.map((a) => ligne(a.appareil, cellule(serie(a.serie), 'admin-serie'), jour(a.expiration),
-      a.adresse, cellule(bouton('Révoquer', 'secondaire', () => revoquer(a.appareil, a.serie), 'Révoquer ' + a.appareil)))));
+      a.adresse, a.perdues === null ? '—' : a.perdues.toLocaleString('fr-FR'), cellule(bouton('Révoquer', 'secondaire', () => revoquer(a.appareil, a.serie), 'Révoquer ' + a.appareil)))));
     $('revoques-vide').hidden = revoques.length > 0;
     $('revoques').replaceChildren(...revoques.map((r) => ligne(r.appareil, cellule(serie(r.serie), 'admin-serie'), r.motif, r.par, date(r.le),
       cellule(bouton('Rétablir', 'secondaire', () => executer(

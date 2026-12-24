@@ -95,6 +95,8 @@ public final class ServeurReception implements AutoCloseable {
     private final AtomicLong incoherencesPatient = new AtomicLong();
     private final AtomicLong appareilsRevoquesRefuses = new AtomicLong();
 
+    private final SuiviSequences sequences = new SuiviSequences();
+
     /** Destinataire des messages du SIH (null : ils sont refusés). */
     private volatile com.medmon.patients.ConsommateurAdmissions admissions;
     /** Identités (CN) autorisées à envoyer des messages du SIH quand l'identité est vérifiée. */
@@ -188,6 +190,9 @@ public final class ServeurReception implements AutoCloseable {
 
     /** Mesures refusées : valeur hors plage physiologique ou horodatage trop éloigné de l'horloge du serveur. */
     public long mesuresInvraisemblables() { return mesuresInvraisemblables.get(); }
+
+    /** Mesures perdues en route, comptées d'après les numéros de séquence. */
+    public SuiviSequences sequences() { return sequences; }
 
     /** Mesures jetées parce qu'un appareil dépassait son débit maximal. */
     public long mesuresLimitees() { return mesuresLimitees.get(); }
@@ -323,14 +328,24 @@ public final class ServeurReception implements AutoCloseable {
             return;
         }
         if (ligne.isEmpty()) return; // ligne vide (ex. keep-alive) : ignorée sans compter de rejet
-        Mesure mesure;
+        CodecMessage.Message message;
         try {
-            mesure = CodecMessage.decoder(ligne);
+            message = CodecMessage.decoderMessage(ligne);
         } catch (FormatInvalideException e) {
             lignesRejetees.incrementAndGet();
             JOURNAL.log(System.Logger.Level.WARNING, "Ligne rejetée de " + distante + " : "
                     + com.medmon.securite.PourJournal.nettoyer(e.getMessage()));
             return;
+        }
+        Mesure mesure = message.mesure();
+        boolean numerotee = message.numero() != null && (identite == null || identite.equals(mesure.appareilId()));
+        // Le numéro est noté avant les refus : une mesure reçue puis refusée a son propre compteur, elle n'est pas « perdue ».
+        if (numerotee) {
+            long manquantes = sequences.arrivee(mesure.appareilId(), message.numero(), java.time.Instant.now());
+            if (manquantes > 0) {
+                JOURNAL.log(System.Logger.Level.INFO, mesure.appareilId() + " : " + manquantes + " mesure(s) perdue(s) avant le n° "
+                        + message.numero().sequence());
+            }
         }
         // Le débit est compté avant tout autre contrôle : un flot de lignes refusées coûte aussi.
         if (!debit.accepter()) {
@@ -371,6 +386,7 @@ public final class ServeurReception implements AutoCloseable {
             return;
         }
         mesuresRecues.incrementAndGet();
+        if (numerotee) sequences.acceptee(mesure.appareilId(), mesure.patientId(), java.time.Instant.now());
         try {
             consommateur.consommer(mesure);
         } catch (RuntimeException e) {

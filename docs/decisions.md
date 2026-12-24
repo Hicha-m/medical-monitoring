@@ -57,6 +57,7 @@ pour le serveur. CPU : part des 4 cœurs utilisée par le programme du poste de 
 | D-38 | Régler les seuils de tout le service | fichier de configuration / **écran « Seuils », par le médecin** | L'écran annonce le nombre de patients touchés avant d'enregistrer ; le parcours vérifie que c'est le nombre réel ; un seul événement envoyé aux écrans | **À l'écran**, sans toucher aux seuils d'une maladie ni d'un patient | Testé, ADR 0027 |
 | D-39 | Mesure en double, en retard, ou d'un autre appareil | tout accepter / numéro de séquence / **ordre tenu par le poste, un appareil par patient admis** | Recette DEV rejouée contre le vrai poste : 3 défauts avant, 0 après | **Ordre tenu par le poste**, protocole inchangé | Testé, ADR 0028, [recette.md](recette.md) |
 | D-40 | Réseau des conteneurs | un seul / **base à part, sans sortie** / un par paire | Matrice de 10 accès essayés depuis chaque conteneur : 3 écarts avant, 0 après | **Deux réseaux** | Testé, ADR 0029, `scripts/verifier-reseau.sh` |
+| D-43 | Compter les mesures perdues | heure de mesure seule / **numéro par moniteur** (jusqu'à 2 147 483 647, puis 1) avec l'heure d'allumage | 1000 patients : 0 perte en 30 s de charge normale ; coupure de 20 s : **43 764 mesures comptées**, soit 18,8 s de débit normal, sans doublon | **Protocole v2**, v1 toujours lue | Mesuré, ADR 0032, `SuiviSequencesTest` |
 
 ## 2. Base de données (D-01, D-04, D-05, D-06)
 
