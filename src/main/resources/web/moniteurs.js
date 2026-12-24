@@ -31,7 +31,7 @@
   const ecrire = (e, texte) => { if (e.textContent !== texte) e.textContent = texte; };
 
   // ------------------------------------------------------------------ lit déjà occupé
-  function lieu(r) { return `Chambre ${r.chambre}${r.lit ? ', lit ' + r.lit : ''}`; }
+  function lieu(r) { return `${outils.lieuLong(r)}${r.lit ? ', lit ' + r.lit : ''}`; }
 
   function recevoirRefus(nouveaux) {
     const connus = new Set(refus.map((r) => r.sejour + r.chambre));
@@ -98,16 +98,18 @@
     const l = await outils.lireJson('/api/moniteurs');
     if (!l) { ecrire($('moniteurs-resume'), 'Liste non actualisée : le poste ne répond pas'); return; }
     liste = l;
-    afficher();
+    for (const m of l) outils.noterService(m.chambre, m.unite);
+    if (minuterie) afficher();
   }
 
   function afficher() {
     const comptes = {};
-    for (const m of liste) comptes[m.etat] = (comptes[m.etat] || 0) + 1;
-    majFiltres(comptes);
+    const affiches = liste.filter((m) => outils.dansService(m.unite));
+    for (const m of affiches) comptes[m.etat] = (comptes[m.etat] || 0) + 1;
+    majFiltres(comptes, affiches.length);
     const aVoir = (comptes.DECONNECTE || 0) + (comptes.EN_PANNE || 0);
-    ecrire($('moniteurs-resume'), aVoir ? `${aVoir} à vérifier sur ${liste.length}` : `${liste.length} moniteurs, rien à signaler`);
-    const visibles = liste.filter((m) => !filtre || m.etat === filtre).sort((a, b) => rang[a.etat] - rang[b.etat]);
+    ecrire($('moniteurs-resume'), aVoir ? `${aVoir} à vérifier sur ${affiches.length}` : `${affiches.length} moniteurs, rien à signaler`);
+    const visibles = affiches.filter((m) => !filtre || m.etat === filtre).sort((a, b) => rang[a.etat] - rang[b.etat]);
     const presents = new Set(visibles.map((m) => m.appareil));
     for (const [id, tr] of lignes) if (!presents.has(id)) { tr.remove(); lignes.delete(id); }
     const corps = $('moniteurs-corps');
@@ -119,7 +121,7 @@
     ecrire($('moniteurs-vide'), liste.length ? 'Aucun moniteur dans cet état.' : 'Aucun moniteur connu pour l’instant.');
   }
 
-  function majFiltres(comptes) {
+  function majFiltres(comptes, total) {
     const zone = $('filtres-moniteurs');
     if (!zone.children.length) {
       for (const [etat, nom] of [[null, 'Tous'], ...ETATS]) {
@@ -133,7 +135,7 @@
     }
     for (const b of zone.children) {
       b.setAttribute('aria-pressed', String(b.etat === filtre));
-      ecrire(b.querySelector('.compte'), String(b.etat ? comptes[b.etat] || 0 : liste.length));
+      ecrire(b.querySelector('.compte'), String(b.etat ? comptes[b.etat] || 0 : total));
     }
   }
 
@@ -152,7 +154,7 @@
     const pastille = etat.firstChild;
     if (pastille.dataset.etat !== m.etat) { pastille.className = 'etat-moniteur ' + m.etat; pastille.dataset.etat = m.etat; }
     ecrire(pastille, m.etatLibelle);
-    ecrire(chambre, m.chambre ? m.chambre + (m.lit ? ' ' + m.lit : '') : '—');
+    ecrire(chambre, m.chambre ? m.chambre + (m.lit ? ' ' + m.lit : '') + outils.suffixeService(m.unite) : '—');
     ecrire(patient, m.patient || (m.patientId ? `Non identifié (IPP ${m.patientId})` : '—'));
     const depuis = !m.relie && m.relieDepuis && m.etat === 'DECONNECTE' ? ` depuis ${heure(m.relieDepuis)}` : '';
     ecrire(detail, m.detail ? m.detail + depuis : m.etat === 'DISPONIBLE' ? (m.relie ? 'Allumé, sans patient' : 'En veille, sans patient') : '—');
@@ -163,5 +165,5 @@
 
   const heure = (ms) => (Date.now() - ms > 12 * 3600 * 1000 ? fmtDate : fmtHeure).format(ms);
 
-  window.MedmonMoniteurs = { brancher(o) { outils = o; }, montrer, chargerRefus, recevoirRefus };
+  window.MedmonMoniteurs = { brancher(o) { outils = o; }, montrer, charger, afficher() { if (minuterie) afficher(); }, chargerRefus, recevoirRefus };
 })();
