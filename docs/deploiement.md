@@ -10,7 +10,7 @@ appareils simulés et un HTTPS public avec un vrai certificat. Tout tourne avec 
 | Élément | Minimum conseillé |
 | --- | --- |
 | VPS | Ubuntu 24.04, 2 vCPU, 4 Go de RAM |
-| Disque | 20 Go pour une démo à 20–100 patients ; ≈ 100 Go à 1000 patients (voir ADR 0014) |
+| Disque | 20 Go pour une démo à 20–100 patients ; à 1000 patients, compter `conservation.limiteTotale` (2 Go par défaut, 20 Go conseillés, ADR 0016), plus les alertes et bilans gardés à vie et les 14 sauvegardes |
 | Nom de domaine | Facultatif ; nécessaire pour un certificat Let's Encrypt (sinon : alerte du navigateur) |
 | Ports ouverts | 22 (SSH), 8443 (tableau de bord) ou 80 + 443 (avec un domaine), 9443 seulement si des appareils extérieurs envoient des mesures |
 
@@ -47,7 +47,7 @@ nano .env     # remplir les mots de passe (openssl rand -base64 24) et MEDMON_NO
 | `MEDMON_NOM_PUBLIC` | Domaine (ex. `medmon.mondomaine.fr`) ou IP du VPS ; mis dans le certificat du poste |
 | `MEDMON_COMPTE_INITIAL`, `..._MOTDEPASSE` | Premier compte soignant, créé au premier démarrage (10 caractères minimum) |
 | `MEDMON_SIMULATEUR_NOMBREAPPAREILS` | Nombre d'appareils simulés (un certificat chacun) |
-| `MEDMON_CONSERVATION_*` | Durée des mesures brutes (h) et des résumés par minute (jours) |
+| `MEDMON_CONSERVATION_*` | Âge maximal du détail (24 h ici) et des résumés par minute (30 jours ici), en plus des budgets de place ; 0 = sans limite d'âge, le réglage par défaut du programme (détail gardé pendant le séjour et 48 h après, ADR 0018) |
 
 ## 4. Démarrer
 
@@ -155,7 +155,7 @@ Cloud : « security list » du VCN et iptables de l'image).
    (la longue valeur après `--token`) dans le secret GitHub `TUNNEL_TOKEN`.
 2. Onglet « Public Hostname » du tunnel : sous-domaine `medmon`, votre domaine, service **HTTPS** `127.0.0.1:8443`,
    puis Additional application settings > TLS > **No TLS Verify** activé (le poste a un certificat de
-   l'autorité du déploiement, inconnue de Cloudflare ; le trafic reste chiffré dans le réseau Docker).
+   l'autorité du déploiement, inconnue de Cloudflare ; entre le connecteur et le poste, le trafic reste chiffré et ne quitte pas la machine).
 3. Secret GitHub `MEDMON_DOMAINE` = `medmon.votredomaine.fr`, puis lancer « Déployer sur le VPS » (case
    « tunnel » cochée). Le workflow ajoute le jeton au `.env`, ne publie plus 8443 et 9443 que sur
    `127.0.0.1`, démarre le service `tunnel` et vérifie `https://<domaine>/api/sante`.

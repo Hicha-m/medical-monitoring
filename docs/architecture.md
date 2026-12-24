@@ -53,9 +53,18 @@ flowchart TB
     web["web<br/>ServeurWeb, DiffuseurSse, Json"]
     securite["securite<br/>Authentification, MotsDePasse"]
     modele["modele<br/>Mesure, Alerte, Seuil, Gravite..."]
-    simulateur["simulateur<br/>(programme client séparé)"]
+    admissions["admissions<br/>RegistreSejours : séjours en cours, seuils du patient"]
+    patients["patients<br/>Patient, Sejour, Pathologie, CodecAdmission"]
+    interop["interop<br/>export FHIR R4 et HL7 v2"]
+    diffusion["diffusion<br/>DiffuseurEvenements (interface)"]
+    simulateur["simulateur<br/>appareils, SIH et régie<br/>(programme client séparé)"]
 
-    app --> config & reception & traitement & persistance & web & securite
+    app --> config & reception & traitement & persistance & web & securite & admissions
+    admissions --> patients & persistance & traitement
+    web --> diffusion
+    interop --> web & persistance & patients
+    traitement --> diffusion
+    simulateur --> patients
     reception --> protocole & traitement
     traitement --> persistance & modele
     web --> securite & persistance
@@ -137,13 +146,13 @@ stateDiagram-v2
 flowchart LR
     CA["Autorité du service<br/>autorite.p12"]
     CA -- signe --> SC["Certificat serveur<br/>CN=localhost"]
-    CA -- signe --> DC["Certificats appareils<br/>CN=APP-101, APP-102..."]
+    CA -- signe --> DC["Certificats appareils et SIH<br/>CN=APP-101, APP-102..., CN=SIH"]
     subgraph Appareil
         DC
     end
     subgraph Poste["Poste de surveillance"]
         SC
-        AU["Comptes soignants<br/>PBKDF2"]
+        AU["Comptes et rôles<br/>infirmier, médecin, administrateur<br/>PBKDF2"]
     end
     Appareil -- "TLS mutuel : chacun vérifie l'autre" --> Poste
     Nav["Navigateur"] -- "HTTPS + cookie de session<br/>HttpOnly, Secure, SameSite=Strict" --> Poste
@@ -151,9 +160,11 @@ flowchart LR
 
 | Canal | Protection |
 | --- | --- |
-| Appareil → poste | TLS 1.3/1.2, le serveur exige un certificat d'appareil signé par l'autorité, CN comparé à l'`appareilId` de chaque mesure |
-| Navigateur → poste | HTTPS, connexion obligatoire, session de 12 h, blocage après 5 échecs, en-têtes HSTS, CSP, X-Frame-Options |
-| Poste → base | même machine ; mot de passe hors du code en production (`MEDMON_DB_MOTDEPASSE`) |
+| Appareil → poste | TLS 1.3/1.2, le serveur exige un certificat d'appareil signé par l'autorité, CN comparé à l'`appareilId` de chaque mesure ; certificat révocable sans redémarrage (ADR 0020) |
+| SIH → poste | même liaison, seul le certificat `CN=SIH` peut annoncer une admission ou une sortie (ADR 0017) |
+| Navigateur → poste | HTTPS, connexion obligatoire, session de 12 h, blocage après 5 échecs, en-têtes HSTS, CSP, X-Frame-Options ; droits du rôle vérifiés à chaque requête (ADR 0019) |
+| Poste → base | même machine ; mot de passe hors du code en production (`MEDMON_DB_MOTDEPASSE`) ; en Docker, réseau à part (ADR 0029) |
+| Données stockées | identités chiffrées en AES-256-GCM (ADR 0021), sauvegardes chiffrées et vérifiées (ADR 0022) |
 | Démarrage | `securite.mode=production` refuse les mots de passe par défaut et toute sécurité désactivée |
 
 ## 6. Concurrence

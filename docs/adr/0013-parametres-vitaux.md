@@ -29,5 +29,6 @@ dernière valeur de chaque paramètre depuis la mémoire du serveur, sans attend
 ## Conséquences
 - 1000 patients × 6 paramètres = 2 300 mesures/s, tenues avec une latence p99 de 2 ms et 7 % de CPU (§3 ter).
 - La base grossit d'environ 39 Go par jour à 1000 patients (195 octets par mesure, index compris) : il faudra une
-  durée de conservation ou une agrégation par minute des anciennes mesures (piste ouverte).
+  durée de conservation ou une agrégation par minute des anciennes mesures (fait depuis : ADR 0014, 0016 et 0018 ; une mesure
+  pèse maintenant 6,5 octets).
 - Ajouter un paramètre : une constante dans `TypeParametre`, ses seuils, un profil de simulation.
