@@ -15,4 +15,10 @@ public enum UniteSoins {
     UniteSoins(String libelle) { this.libelle = libelle; }
 
     public String libelle() { return libelle; }
+
+    /** Nom à afficher pour un code reçu du SIH ; le code lui-même s'il est inconnu. */
+    public static String libelle(String code) {
+        for (UniteSoins u : values()) if (u.name().equals(code)) return u.libelle;
+        return code;
+    }
 }

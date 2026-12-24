@@ -47,21 +47,24 @@ flowchart TB
     app["app<br/>Application, PosteSurveillance : assemblage"]
     config["config<br/>Configuration validée au démarrage"]
     reception["reception<br/>ServeurReception, ContexteTls"]
-    protocole["protocole<br/>CodecMessage"]
+    protocole["protocole<br/>CodecMessage, CodecOnde"]
     traitement["traitement<br/>PipelineTraitement, MoteurAlertes, ReglesAlerte"]
     persistance["persistance<br/>interfaces + jdbc, postgres, sqlite, memoire, EcrivainParLots"]
-    web["web<br/>ServeurWeb, DiffuseurSse, Json"]
+    web["web<br/>ServeurWeb, DiffuseurSse, FluxOndes, Json"]
     securite["securite<br/>Authentification, MotsDePasse"]
     modele["modele<br/>Mesure, Alerte, Seuil, Gravite..."]
     admissions["admissions<br/>RegistreSejours : séjours en cours, seuils du patient"]
     patients["patients<br/>Patient, Sejour, Pathologie, CodecAdmission"]
     interop["interop<br/>export FHIR R4 et HL7 v2"]
+    export["export<br/>bilan du séjour en PDF"]
     diffusion["diffusion<br/>DiffuseurEvenements (interface)"]
     simulateur["simulateur<br/>appareils, SIH et régie<br/>(programme client séparé)"]
 
     app --> config & reception & traitement & persistance & web & securite & admissions
     admissions --> patients & persistance & traitement
     web --> diffusion
+    web --> export
+    export --> modele & patients
     interop --> web & persistance & patients
     traitement --> diffusion
     simulateur --> patients

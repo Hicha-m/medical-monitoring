@@ -318,4 +318,49 @@ class RolesTest {
         serveur.definirEtatSante(() -> "{\"statut\":\"DEGRADE\"}");
         assertEquals(200, get("/api/sante", null).statusCode());
     }
+
+    @Test
+    @Timeout(20)
+    void lesCourbesSuiventLaSessionCommeLeFluxPrincipal() throws Exception {
+        String infirmier = connecter(Role.INFIRMIER), admin = connecter(Role.ADMIN);
+        assertEquals(404, get("/api/ondes?patient=800000001", infirmier).statusCode(), "aucune courbe branchée");
+        FluxOndes ondes = new FluxOndes(15, 5);
+        serveur.definirOndes(ondes);
+        assertEquals(401, get("/api/ondes?patient=800000001", null).statusCode());
+        assertEquals(403, get("/api/ondes?patient=800000001", admin).statusCode());
+        assertEquals(400, get("/api/ondes?patient=%3Cb%3E", infirmier).statusCode());
+
+        var flux = client.send(requete("/api/ondes?patient=800000001", infirmier).build(), HttpResponse.BodyHandlers.ofInputStream());
+        while (ondes.ecrans() == 0) Thread.sleep(10);
+        serveur.verifierSessions();
+        assertEquals(1, ondes.ecrans(), "session valable : le flux continue");
+        poster("/api/admin/comptes/supprimer", admin, "identifiant=infirmier");
+        while (ondes.ecrans() > 0) Thread.sleep(10);
+        flux.body().close();
+    }
+
+    @Test
+    void leBilanPdfEstReserveAuMedecinEtTrace() throws Exception {
+        var sejour = new com.medmon.patients.Sejour("S1-1", new com.medmon.patients.Patient("800000001", "Martin", "Anne", "F",
+                java.time.LocalDate.of(1950, 3, 2), "", "A+", 165, 60, "", "", "", "", "", "", "", "", "", "", ""),
+                "USC", "104", "A", "APP-104", "BPCO", "BPCO", "Dr Roux", "Urgences", java.time.Instant.now().minusSeconds(60),
+                null, null, null);
+        var depot = new com.medmon.persistance.memoire.MemoireFabrique().sejours();
+        depot.enregistrer(sejour);
+        serveur.definirDepotSejours(depot);
+        String url = "/api/export/bilan?sejour=S1-1&fuseau=Europe%2FParis", medecin = connecter(Role.MEDECIN);
+        assertEquals(401, get(url, null).statusCode());
+        for (Role r : new Role[]{Role.INFIRMIER, Role.ADMIN}) assertEquals(403, get(url, connecter(r)).statusCode(), r.name());
+        assertEquals(404, get("/api/export/bilan?sejour=INCONNU", medecin).statusCode());
+
+        var pdf = get(url, medecin);
+        assertEquals(200, pdf.statusCode());
+        assertEquals("application/pdf", pdf.headers().firstValue("Content-Type").orElseThrow());
+        assertEquals("attachment; filename=\"bilan-S1-1.pdf\"", pdf.headers().firstValue("Content-Disposition").orElseThrow());
+        assertTrue(pdf.body().startsWith("%PDF-1.4") && pdf.body().contains("MARTIN Anne"));
+        assertEquals("EXPORT_PDF", traces.audit(1).get(0).action());
+        assertEquals("medecin", traces.audit(1).get(0).utilisateur());
+        assertTrue(traces.audit(1).get(0).detail().contains("800000001"));
+        assertEquals(200, get("/api/export/bilan?sejour=S1-1&fuseau=Mars", medecin).statusCode(), "fuseau inconnu : celui du poste");
+    }
 }

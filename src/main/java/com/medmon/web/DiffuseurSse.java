@@ -168,6 +168,8 @@ public final class DiffuseurSse implements DiffuseurEvenements, AutoCloseable {
         private final BlockingQueue<byte[]> file;
         private final DiffuseurSse diffuseur;
         private final Thread ecrivain;
+        /** Dernier événement réellement écrit (voir attendreVidage). */
+        private volatile byte[] dernierEcrit;
         private final java.util.concurrent.atomic.AtomicBoolean tropLent = new java.util.concurrent.atomic.AtomicBoolean();
 
         private Client(OutputStream sortie, int capacite, DiffuseurSse diffuseur) {
@@ -207,6 +209,7 @@ public final class DiffuseurSse implements DiffuseurEvenements, AutoCloseable {
                     } finally {
                         verrou.unlock();
                     }
+                    dernierEcrit = paquet.getLast();
                     paquet.clear();
                 }
             } catch (IOException e) {
@@ -242,12 +245,16 @@ public final class DiffuseurSse implements DiffuseurEvenements, AutoCloseable {
             fin.await();
         }
 
-        /** Pour les tests : attend que la file soit vide (au plus {@code ms}). */
+        /**
+         * Pour les tests : attend que tout ce qui est déposé soit écrit (au plus {@code ms}). Une file vide ne suffit pas :
+         * le dernier paquet peut en être sorti sans être encore écrit. On dépose donc un repère vide et on attend son tour.
+         */
         void attendreVidage(long ms) throws InterruptedException {
+            if (file == null) return;
             long limite = System.currentTimeMillis() + ms;
-            while (file != null && !file.isEmpty() && System.currentTimeMillis() < limite) Thread.sleep(5);
-            verrou.lock();   // l'écriture en cours se termine
-            verrou.unlock();
+            byte[] repere = new byte[0];
+            if (!file.offer(repere, ms, TimeUnit.MILLISECONDS)) return;
+            while (dernierEcrit != repere && fin.getCount() > 0 && System.currentTimeMillis() < limite) Thread.sleep(5);
         }
     }
 }

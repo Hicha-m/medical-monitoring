@@ -15,7 +15,9 @@
  *   - /api/session             : soignant connecté, son rôle et ses droits ;
  *   - /api/lits/refus, /api/moniteurs : lits à vérifier (événement « lits ») et état des moniteurs (moniteurs.js) ;
  *   - /api/seuils/patient      : réglage des seuils d'un patient (médecin) ; tous les écrans le reçoivent par « sejour ».
- * L'alarme sonore est dans alarme.js.
+ *   - /api/ondes               : courbes ECG et pouls du patient dont le dossier est ouvert ;
+ *   - /api/export/bilan        : bilan du séjour en PDF (médecin).
+ * L'alarme sonore est dans alarme.js, les courbes en direct dans ondes.js.
  * Tout est générique par type de paramètre : libellé et unité viennent des événements.
  */
 (() => {
@@ -57,6 +59,8 @@
   const $ = (id) => document.getElementById(id);
 
   const alarme = window.MedmonAlarme.creer({ bouton: $('son'), annoncer: (t) => annoncer('annonce-info', t) });
+
+  const ondes = window.MedmonOndes.creer({ ecg: $('onde-ecg'), pouls: $('onde-pouls') });
 
   // ------------------------------------------------------------------ état
   /** chambre -> { chambre, patientId, appareilId, el, derniere, parametres: Map(type -> p) } */
@@ -1081,9 +1085,12 @@
     $('export-hl7').href = `/hl7/oru?patient=${encodeURIComponent(c.patientId)}`;
     $('export-fhir').download = `fhir-${c.patientId}.json`;
     $('export-hl7').download = `oru-${c.patientId}.hl7`;
+    $('export-pdf').hidden = !sejours.has(c.patientId);
+    $('export-pdf').href = urlBilanPdf(sejours.get(c.patientId)?.sejour);
     $('voile').hidden = false;
     $('detail').hidden = false;
     $('detail-fermer').focus();
+    ondes.ouvrir(c.patientId);
     construireTuiles(c);
     if (reglage?.cible === CIBLE_PATIENT) reglage = null;
     majSeuils();
@@ -1092,6 +1099,10 @@
     chargerLiaison();
     chargerSeriesDetail();
   }
+
+  /** Le fuseau du navigateur : le serveur (en UTC dans un conteneur) écrirait sinon des heures décalées. */
+  const urlBilanPdf = (sejour) => `/api/export/bilan?sejour=${encodeURIComponent(sejour || '')}&fuseau=${
+    encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || '')}`;
 
   /** Mesures perdues entre le moniteur et le poste (trous dans les numéros de séquence), relues tant que le détail est ouvert. */
   async function chargerLiaison() {
@@ -1116,6 +1127,7 @@
     if (reglage?.cible === CIBLE_PATIENT) reglage = null;
     $('voile').hidden = true;
     $('detail').hidden = true;
+    ondes.fermer();
     if (detail.retourFocus && document.contains(detail.retourFocus)) detail.retourFocus.focus();
   }
 
@@ -1906,6 +1918,8 @@
     const s = r.sejour;
     $('dossiers-liste').hidden = true;
     $('bilan').hidden = false;
+    $('bilan-pdf').hidden = !peut('EXPORTER');
+    $('bilan-pdf').href = urlBilanPdf(s.sejour);
     const admission = instantMs(s.admission), sortie = instantMs(s.sortie);
     $('bilan-titre').textContent = `${s.nom} ${s.prenom}`;
     $('bilan-sous-titre').textContent = `${s.age} ans · ${s.sexe === 'F' ? 'femme' : 'homme'} · chambre ${s.chambre} · `

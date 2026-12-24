@@ -92,7 +92,7 @@ de Caddy (`web.proxysDeConfiance`), pour que le blocage après échecs de connex
 | Tâche | Commande |
 | --- | --- |
 | État de fonctionnement | `curl -k https://localhost:8443/api/sante` (compteurs, conservation, écritures) |
-| Mettre à jour | `git pull && docker compose up -d --build` |
+| Mettre à jour | `docker compose exec sauvegarde /sauvegarde.sh sauver`, puis `git pull && docker compose up -d --build`. Le schéma de la base se met à jour seul au démarrage ; un programme plus ancien que la base refuse de démarrer, revenir en arrière demande donc cette sauvegarde |
 | Sauvegardes | automatiques, chaque jour à 3 h UTC ; `docker compose exec sauvegarde /sauvegarde.sh liste` (ou `sauver`, `verifier`) |
 | Révoquer un appareil perdu | page d'administration (compte `admin`), sans redémarrage |
 | Taille de la base | `docker compose exec postgres psql -U medmon -c "select pg_size_pretty(pg_database_size('medmon'))"` |

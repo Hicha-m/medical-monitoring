@@ -218,6 +218,7 @@
                 <h2 id="bilan-titre"></h2>
                 <p class="panneau-note" id="bilan-sous-titre"></p>
               </div>
+              <a id="bilan-pdf" class="bouton-lien" hidden>Exporter en PDF</a>
             </div>
             <dl id="bilan-identite" class="identite"></dl>
             <p class="panneau-note" id="bilan-attente" hidden>Bilan en préparation (quelques minutes après la sortie).</p>
@@ -295,6 +296,19 @@
       <div class="colonne">
         <div id="detail-valeurs" class="detail-valeurs"></div>
 
+        <section id="ondes" class="ondes" aria-labelledby="ondes-titre">
+          <h3 id="ondes-titre" class="lecteur-seul">Courbes en direct</h3>
+          <div class="onde ECG">
+            <p class="onde-nom">ECG <span>dérivation II</span> <span class="onde-etat" role="status"></span></p>
+            <canvas id="onde-ecg" role="img" aria-label="Électrocardiogramme en direct, 6 dernières secondes"></canvas>
+          </div>
+          <div class="onde POULS">
+            <p class="onde-nom">Pouls <span>oxymètre</span> <span class="onde-etat" role="status"></span></p>
+            <canvas id="onde-pouls" role="img" aria-label="Onde de pouls en direct, 6 dernières secondes"></canvas>
+          </div>
+          <p class="panneau-note">Tracé de surveillance sur 6 secondes, non enregistré. Ne remplace pas un ECG 12 dérivations.</p>
+        </section>
+
         <section class="detail-graphe">
           <div class="detail-graphe-entete">
             <h3>Tendance</h3>
@@ -332,7 +346,8 @@
         </section>
 
         <section id="detail-exports" class="detail-exports" aria-labelledby="exports-titre">
-          <h3 id="exports-titre">Transmettre à un autre logiciel</h3>
+          <h3 id="exports-titre">Exporter</h3>
+          <a id="export-pdf" class="bouton-lien" title="Constantes, courbes et alertes depuis l'admission">Bilan (PDF)</a>
           <a id="export-fhir" class="bouton-lien" title="Patient, séjour et dernières constantes, HL7 FHIR R4">FHIR (JSON)</a>
           <a id="export-hl7" class="bouton-lien" title="Dernières constantes, message HL7 v2.6 ORU^R01">HL7 v2</a>
         </section>
@@ -433,6 +448,7 @@
 
   <script src="alarme.js"></script>
   <script src="moniteurs.js"></script>
+  <script src="ondes.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

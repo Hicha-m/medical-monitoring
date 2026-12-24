@@ -26,6 +26,7 @@ public final class BilansSejours {
     static final int[] PAS = {60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400};
     /** Attente après la sortie : les dernières minutes doivent être résumées (Conservation.MARGE + un tour). */
     static final Duration ATTENTE = Duration.ofMinutes(4);
+    private static final Duration DETAIL_MAX = Duration.ofHours(6);
     static final short VIDE = Short.MAX_VALUE;
 
     private final MesureRepository mesures;
@@ -55,13 +56,19 @@ public final class BilansSejours {
     public long calcules() { return calcules.get(); }
 
     /** Bilan de chaque paramètre mesuré pendant le séjour. */
-    public List<BilanParametre> calculer(Sejour s) {
+    public List<BilanParametre> calculer(Sejour s) { return calculer(s, s.sortie(), false); }
+
+    /**
+     * Bilan provisoire d'un patient encore présent, jusqu'à {@code maintenant}. Les dernières minutes ne sont pas encore
+     * résumées : elles sont lues dans le détail, sans quoi un patient admis depuis peu n'aurait aucun bilan.
+     */
+    public List<BilanParametre> provisoire(Sejour s, Instant maintenant) { return calculer(s, maintenant, true); }
+
+    private List<BilanParametre> calculer(Sejour s, Instant fin, boolean avecDetail) {
         Instant debut = BlocMesures.minute(s.admission());
-        Instant fin = s.sortie();
-        int pas = pas(Duration.between(debut, fin));
-        List<BilanParametre> l = new ArrayList<>();
+        String ipp = s.patient().ipp();
+        java.util.Map<TypeParametre, List<AgregatMinute>> parType = new java.util.EnumMap<>(TypeParametre.class);
         for (TypeParametre t : TypeParametre.values()) {
-            String ipp = s.patient().ipp();
             List<AgregatMinute> minutes = mesures.tendance(ipp, t, debut, fin);
             // Minutes déjà supprimées (budget) : les heures complètent le début du séjour.
             Instant premiereMinute = minutes.isEmpty() ? fin : minutes.getFirst().minute();
@@ -71,9 +78,33 @@ public final class BilansSejours {
                 tout.add(h);
             }
             tout.addAll(minutes);
-            BilanParametre b = regrouper(t, debut, fin, pas, tout);
+            if (avecDetail) tout.addAll(resumer(ipp, t, minutes.isEmpty() ? debut : minutes.getLast().minute().plusSeconds(60), fin));
+            parType.put(t, tout);
+        }
+        if (avecDetail) {
+            // Moniteur branché bien après l'admission : commencer à la première mesure, pas par des jours vides.
+            Instant premiere = parType.values().stream().filter(l -> !l.isEmpty()).map(l -> l.getFirst().minute())
+                    .min(java.util.Comparator.naturalOrder()).orElse(debut);
+            if (premiere.isAfter(debut)) debut = premiere;
+        }
+        int pas = pas(Duration.between(debut, fin));
+        List<BilanParametre> l = new ArrayList<>();
+        for (var e : parType.entrySet()) {
+            BilanParametre b = regrouper(e.getKey(), debut, fin, pas, e.getValue());
             if (b != null) l.add(b);
         }
+        return l;
+    }
+
+    /** Minutes pas encore résumées, au plus {@link #DETAIL_MAX} : au-delà, la conservation ne tourne pas. */
+    private List<AgregatMinute> resumer(String ipp, TypeParametre t, Instant depuis, Instant fin) {
+        Instant limite = fin.minus(DETAIL_MAX);
+        java.util.Map<Instant, java.util.DoubleSummaryStatistics> parMinute = new java.util.TreeMap<>();
+        for (var m : mesures.historique(ipp, t, depuis.isBefore(limite) ? limite : depuis, fin)) {
+            parMinute.computeIfAbsent(BlocMesures.minute(m.horodatage()), k -> new java.util.DoubleSummaryStatistics()).accept(m.valeur());
+        }
+        List<AgregatMinute> l = new ArrayList<>();
+        parMinute.forEach((minute, v) -> l.add(new AgregatMinute(ipp, t, minute, v.getMin(), v.getMax(), v.getAverage(), (int) v.getCount())));
         return l;
     }
 

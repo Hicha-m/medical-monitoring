@@ -6,12 +6,24 @@ import java.sql.SQLException;
 import java.time.Instant;
 
 /**
- * Ce qui change d'un SGBD à l'autre pour les repositories JDBC : le script de schéma et le stockage
+ * Ce qui change d'un SGBD à l'autre pour les repositories JDBC : les scripts du schéma et le stockage
  * des instants. Tout le reste (requêtes, lots, pool) est commun.
  */
 public interface Dialecte {
-    /** Chemin du script de schéma dans le classpath (idempotent). */
-    String scriptSchema();
+    /** Dossier des migrations du schéma dans le classpath (voir {@link Migrations}). */
+    String dossierMigrations();
+
+    /**
+     * Ouvre une transaction que deux programmes ne peuvent pas avoir en même temps sur la même base : le second attend
+     * que le premier ait fini de migrer. Rendue par commit ou rollback, puis {@link #finirMigration}.
+     */
+    void commencerMigration(java.sql.Connection c) throws SQLException;
+
+    /** Remet la connexion dans l'état attendu par le pool, après commit ou rollback. */
+    default void finirMigration(java.sql.Connection c) throws SQLException { c.setAutoCommit(true); }
+
+    /** Type SQL d'une colonne d'horodatage. */
+    String typeInstant();
 
     void ecrireInstant(PreparedStatement ps, int index, Instant instant) throws SQLException;
 
