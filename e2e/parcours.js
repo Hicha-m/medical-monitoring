@@ -376,6 +376,15 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
       await med.locator('#detail-canvas').scrollIntoViewIfNeeded();
       await pause(3500);
       await capture(med, 'courbe');
+      montage.antenne(med, 'ECG et pouls en direct, simulés par le moniteur');
+      await med.locator('#ondes').scrollIntoViewIfNeeded();
+      const encre = (id) => med.evaluate((c) => {
+        const t = document.getElementById(c);
+        return t.getContext('2d').getImageData(0, 0, t.width, t.height).data.reduce((n, v, i) => n + (i % 4 === 3 && v > 0 ? 1 : 0), 0);
+      }, id);
+      await attendre(async () => await encre('onde-ecg') > 300 && await encre('onde-pouls') > 300, 'tracés ECG et pouls', 10000);
+      await pause(3000);
+      await capture(med, 'ecg');
       montage.antenne(med, 'Export pour un autre logiciel de l’hôpital : HL7 FHIR ou HL7 v2');
       await med.locator('#detail-exports').scrollIntoViewIfNeeded();
       await pause(1000);
@@ -385,6 +394,10 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
       verifier(fhir.resourceType === 'Bundle' && fhir.entry.length >= 3, 'ressource FHIR inattendue');
       const statut = await inf.evaluate((ipp) => fetch(`/fhir/Patient/${ipp}`).then((r) => r.status), A.patient);
       verifier(statut === 403, `export par l'infirmier : HTTP ${statut}`);
+      const pdf = med.waitForEvent('download');
+      await cliquer(med, '#export-pdf');
+      const bilan = fs.readFileSync(await (await pdf).path());
+      verifier(bilan.subarray(0, 5).toString() === '%PDF-' && bilan.length > 2000, 'bilan PDF inattendu');
       await pause(2000);
       await med.keyboard.press('Escape');
       montage.coupe();

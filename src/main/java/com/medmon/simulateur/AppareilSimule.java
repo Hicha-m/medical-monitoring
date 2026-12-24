@@ -113,7 +113,7 @@ public final class AppareilSimule implements Runnable {
 
     public boolean enVeille() { return enVeille; }
 
-    /** Envoie aussi les courbes ECG et pouls, un morceau de chaque toutes les {@code periode} (ADR 0030). */
+    /** Envoie aussi les courbes ECG et pouls, un morceau de chaque toutes les {@code periode} (ADR 0034). */
     public void activerOndes(Duration periode, java.util.Random aleatoire) {
         ondes = new Ondes(new GenerateurOndes(aleatoire), Math.max(1, (int) (periode.toMillis() / GenerateurOndes.PAS_POULS_MS)));
     }

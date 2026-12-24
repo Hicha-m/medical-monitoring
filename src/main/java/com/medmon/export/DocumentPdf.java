@@ -10,7 +10,7 @@ import java.util.Locale;
 
 /**
  * Écrit un document PDF 1.4 au format A4 : texte, traits, rectangles et courbes, rien de plus. Le format est du texte
- * lisible, une bibliothèque de plusieurs Mo n'est pas nécessaire (ADR 0031). Polices Helvetica et Helvetica gras, que tout
+ * lisible, une bibliothèque de plusieurs Mo n'est pas nécessaire (ADR 0035). Polices Helvetica et Helvetica gras, que tout
  * lecteur PDF possède ; caractères de Windows-1252 (tout le français), les autres deviennent « ? ».
  * <p>Coordonnées en points (1/72 pouce), origine en haut à gauche de la page.</p>
  */
