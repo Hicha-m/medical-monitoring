@@ -58,7 +58,7 @@
 
   const alarme = window.MedmonAlarme.creer({ bouton: $('son'), annoncer: (t) => annoncer('annonce-info', t) });
 
-  const ondes = window.MedmonOndes.creer({ ecg: $('onde-ecg'), pouls: $('onde-pouls'), etat: $('ondes-etat') });
+  const ondes = window.MedmonOndes.creer({ ecg: $('onde-ecg'), pouls: $('onde-pouls') });
 
   // ------------------------------------------------------------------ état
   /** chambre -> { chambre, patientId, appareilId, el, derniere, parametres: Map(type -> p) } */

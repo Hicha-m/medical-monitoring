@@ -21,17 +21,19 @@ window.MedmonOndes = (() => {
   /** Échelle verticale fixe : une onde qui rétrécit doit se voir. min et max en octets (ECG : 128 = 0 mV, 50 par mV). */
   const ECHELLES = { ECG: { min: 98, max: 198 }, POULS: { min: 0, max: 240 } };
 
-  function creer({ ecg, pouls, etat }) {
+  function creer({ ecg, pouls }) {
     const css = getComputedStyle(document.documentElement);
-    const traces = {
-      ECG: { canvas: ecg, couleur: getComputedStyle(ecg.parentElement).getPropertyValue('--couleur-onde').trim(), morceaux: [] },
-      POULS: { canvas: pouls, couleur: getComputedStyle(pouls.parentElement).getPropertyValue('--couleur-onde').trim(), morceaux: [] },
-    };
+    const creerTrace = (canvas) => ({
+      canvas, morceaux: [], derniereReception: 0,
+      etat: canvas.parentElement.querySelector('.onde-etat'),
+      couleur: getComputedStyle(canvas.parentElement).getPropertyValue('--couleur-onde').trim(),
+    });
+    const traces = { ECG: creerTrace(ecg), POULS: creerTrace(pouls) };
     const filet = css.getPropertyValue('--filet').trim();
     let source = null, patient = null, image = 0, derniereImage = 0, reouverture = 0;
     /** Heure du tracé = performance.now() + decalage ; null tant que rien n'est reçu. */
     let decalage = null;
-    let derniereReception = 0, ouvertA = 0;
+    let ouvertA = 0;
 
     function recevoir(e) {
       const o = JSON.parse(e.data);
@@ -47,7 +49,7 @@ window.MedmonOndes = (() => {
       trace.morceaux.push(m);
       while (trace.morceaux[0].fin < m.fin - FENETRE_MS - 2000) trace.morceaux.shift();
       const maintenant = performance.now();
-      derniereReception = maintenant;
+      trace.derniereReception = maintenant;
       // La tête du tracé suit la fin du dernier morceau avec un retard d'un morceau et une marge : elle avance
       // régulièrement au lieu de sauter à chaque réception. Correction lente, sauf écart net (reprise, horloge).
       const vise = m.debut - MARGE_MS - maintenant;
@@ -81,9 +83,7 @@ window.MedmonOndes = (() => {
       clearTimeout(reouverture);
       cancelAnimationFrame(image);
       decalage = null;
-      derniereReception = 0;
-      for (const t of Object.values(traces)) t.morceaux.length = 0;
-      etat.textContent = '';
+      for (const t of Object.values(traces)) { t.morceaux.length = 0; t.derniereReception = 0; t.etat.textContent = ''; }
     }
 
     function boucle(ts) {
@@ -91,10 +91,11 @@ window.MedmonOndes = (() => {
       if (document.hidden || ts - derniereImage < IMAGE_MIN_MS - 2) return;
       derniereImage = ts;
       const maintenant = performance.now();
-      const muet = maintenant - Math.max(derniereReception, ouvertA) > SANS_SIGNAL_MS;
-      const texte = muet ? 'Aucune courbe reçue du moniteur.' : '';
-      if (etat.textContent !== texte) etat.textContent = texte;
-      for (const type of Object.keys(traces)) dessiner(traces[type], ECHELLES[type], decalage === null ? null : maintenant + decalage);
+      for (const [type, t] of Object.entries(traces)) {
+        const texte = maintenant - Math.max(t.derniereReception, ouvertA) > SANS_SIGNAL_MS ? 'Pas de signal' : '';
+        if (t.etat.textContent !== texte) t.etat.textContent = texte;
+        dessiner(t, ECHELLES[type], decalage === null ? null : maintenant + decalage);
+      }
     }
 
     function dessiner(trace, echelle, tete) {

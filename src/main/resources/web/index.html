@@ -259,14 +259,13 @@
         <section id="ondes" class="ondes" aria-labelledby="ondes-titre">
           <h3 id="ondes-titre" class="lecteur-seul">Courbes en direct</h3>
           <div class="onde ECG">
-            <p class="onde-nom">ECG <span>dérivation II</span></p>
+            <p class="onde-nom">ECG <span>dérivation II</span> <span class="onde-etat" role="status"></span></p>
             <canvas id="onde-ecg" role="img" aria-label="Électrocardiogramme en direct, 6 dernières secondes"></canvas>
           </div>
           <div class="onde POULS">
-            <p class="onde-nom">Pouls <span>oxymètre</span></p>
+            <p class="onde-nom">Pouls <span>oxymètre</span> <span class="onde-etat" role="status"></span></p>
             <canvas id="onde-pouls" role="img" aria-label="Onde de pouls en direct, 6 dernières secondes"></canvas>
           </div>
-          <p class="onde-etat" id="ondes-etat" role="status"></p>
           <p class="panneau-note">Tracé de surveillance sur 6 secondes, non enregistré. Ne remplace pas un ECG 12 dérivations.</p>
         </section>
 
