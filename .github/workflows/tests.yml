@@ -37,7 +37,7 @@ jobs:
       - name: Syntaxe du JavaScript
         run: for f in src/main/resources/web/*.js src/main/resources/regie/*.js e2e/*.js; do node --check "$f"; done
       - name: Compilation et tests
-        run: mvn -B -ntp package
+        run: mvn -B -ntp package -Pcouverture
       - name: Bilan, et aucun test sauté
         if: always()
         run: |
@@ -47,6 +47,10 @@ jobs:
               if (match($0, / failures="[0-9]+/)) f += substr($0, RSTART+11, RLENGTH-11)
               if (match($0, / skipped="[0-9]+/)) s += substr($0, RSTART+10, RLENGTH-10) }
             END { printf "%d tests, %d échecs, %d erreurs, %d sautés\n", t, f, e, s; exit (t == 0 || s > 0) }' | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Couverture des tests (information, aucun seuil)
+        run: scripts/couverture.sh | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with: { name: couverture, path: target/site/jacoco/, retention-days: 7 }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         if: failure()
         with: { name: rapports-de-tests, path: target/surefire-reports/, retention-days: 7 }
