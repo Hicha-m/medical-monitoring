@@ -12,6 +12,7 @@ Le fil suit la demande du professeur : **analyse, puis conception, puis choix ju
 | [interoperabilite.md](interoperabilite.md) | Export HL7 FHIR R4 et HL7 v2 : requêtes, codes, vérification de la conformité |
 | [recette.md](recette.md) | Recette DEV-01 à DEV-10 : scénario, résultat avant et après correction, comment la rejouer |
 | [adr/](adr/README.md) | Décisions d'architecture (ADR) : contexte, options, choix, conséquences |
+| [qualite.md](qualite.md) | Couverture des tests et failles connues des dépendances : mesures, comment les relancer |
 | [decisions.md](decisions.md) | Tableau de décision chiffré (bancs de performance), référencé par les ADR |
 | [securite-menaces.md](securite-menaces.md) | Fiche des menaces (STRIDE) : chaque attaque, sa parade, le test qui la prouve, ce qui reste ouvert |
 | [deploiement.md](deploiement.md) | Mise en ligne sur un VPS avec Docker : installation, HTTPS public, comptes, sauvegardes, exploitation |
