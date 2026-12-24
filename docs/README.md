@@ -11,6 +11,7 @@ Le fil suit la demande du professeur : **analyse, puis conception, puis choix ju
 | [protocole.md](protocole.md) | Format des messages appareil → serveur |
 | [interoperabilite.md](interoperabilite.md) | Export HL7 FHIR R4 et HL7 v2 : requêtes, codes, vérification de la conformité |
 | [recette.md](recette.md) | Recette DEV-01 à DEV-10 : scénario, résultat avant et après correction, comment la rejouer |
+| [jeu-de-reference.md](jeu-de-reference.md) | Rejeu du jeu de données des consignes : scénarios, vérifications, limites |
 | [adr/](adr/README.md) | Décisions d'architecture (ADR) : contexte, options, choix, conséquences |
 | [qualite.md](qualite.md) | Couverture des tests et failles connues des dépendances : mesures, comment les relancer |
 | [decisions.md](decisions.md) | Tableau de décision chiffré (bancs de performance), référencé par les ADR |

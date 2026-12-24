@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "1.0",
+  "datasetName": "simulation-remote-medical-monitoring-reference-v1",
+  "created": "2026-12-04",
+  "purpose": "Repeatable, non-clinical fixtures to test ingestion, patient/device association, multi-monitor display, movement handling and technical recovery.",
+  "nonClinical": true,
+  "contents": [
+    {
+      "path": "mimic/map01_movements.csv",
+      "provenance": "Four rows transcribed from MIMIC-IV Demo 2.2 hosp/transfers.csv.gz for subject_id 10019568 and hadm_id 28710730; project target locations are synthetic maquette mappings.",
+      "license": "ODbL-1.0",
+      "source": "https://physionet.org/content/mimic-iv-demo/2.2/hosp/transfers.csv.gz"
+    },
+    {
+      "path": "synthetic/rea_6beds_measurements.csv",
+      "provenance": "Generated deterministic fixture; six synthetic monitors mapped to six fictive REA bed positions; values are not patient data.",
+      "license": "Project fixture; see repository license"
+    },
+    {
+      "path": "synthetic/load_16_monitor_measurements.csv",
+      "provenance": "Generated deterministic fixture; 16 virtual streams without physical bed assignment; values are not patient data.",
+      "license": "Project fixture; see repository license"
+    },
+    {
+      "path": "synthetic/device_events.csv",
+      "provenance": "Generated deterministic technical events; no clinical alarm or medical conclusion.",
+      "license": "Project fixture; see repository license"
+    },
+    {
+      "path": "synthetic/scenarios.json",
+      "provenance": "Scenario metadata.",
+      "license": "Project documentation"
+    },
+    {
+      "path": "barcelona/sample-candidate.json",
+      "provenance": "Metadata-only pointer to a public PhysioNet .vital recording; binary source is not redistributed.",
+      "license": "CC BY 4.0 applies to source dataset; cite source if reused",
+      "source": "https://physionet.org/content/barcelona-sicu-signals/1.0.0/"
+    }
+  ],
+  "sources": [
+    {
+      "name": "MIMIC-IV Clinical Database Demo",
+      "version": "2.2",
+      "doi": "10.13026/dp1f-ex47",
+      "license": "ODbL-1.0",
+      "note": "Public 100-patient de-identified demo; shifted dates. This fixture includes only four movement rows."
+    },
+    {
+      "name": "Barcelona SICU Signals",
+      "version": "1.0.0",
+      "doi": "10.13026/hgz9-s056",
+      "license": "CC BY 4.0",
+      "note": "Public high-resolution signals; one compact recording is referenced for optional local inspection, not bundled."
+    }
+  ],
+  "limitations": [
+    "No relationship exists between the MIMIC subject and any Barcelona recording.",
+    "Barcelona recording identifiers are anonymous recording IDs, not patient IDs.",
+    "The selected Barcelona candidate's track names must be inspected locally before use; the catalogue metadata gives track counts, not exact track names.",
+    "The six-bed integration fixture follows the current fictional facility map. The 16-stream load fixture is intentionally not spatially mapped.",
+    "Synthetic values are for transport/storage/UI tests only; they must never be used to set clinical thresholds, train a clinical model, or demonstrate clinical accuracy."
+  ]
+}
