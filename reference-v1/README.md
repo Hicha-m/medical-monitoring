@@ -1,6 +1,6 @@
 # Jeu de données de référence V1 (copie)
 
-Copie exacte de `data/reference-v1` du dépôt des consignes (`simulation-remote-medical-monitoring`, commit `aaca894`), dont le README
+Copie exacte de `data/reference-v1` du dépôt des consignes (`simulation-remote-medical-monitoring`, commit `7b815d3`), dont le README
 décrit chaque colonne. Ne pas modifier ici : `SHA256SUMS` est vérifié par les tests. Rejeu : [docs/jeu-de-reference.md](../docs/jeu-de-reference.md).
 
 - `synthetic/` : valeurs inventées pour tester le transport et l'affichage. Elles ne servent **jamais** à fixer un seuil.
