@@ -43,5 +43,5 @@ RECENSEMENT|v1|etape=debut;unite=USC      (puis une ADMISSION par séjour en cou
 ```
 
 Une admission d'un séjour déjà connu le met à jour (changement d'appareil ; transfert, noté dans la table `mouvement`) ; un séjour clos n'est
-jamais rouvert. À chaque connexion, le SIH renvoie les sorties récentes puis un recensement : les séjours en
+jamais rouvert. Une admission dans un lit occupé par un autre patient est refusée et mise en attente ([ADR 0030](adr/0030-lit-deja-occupe.md)). À chaque connexion, le SIH renvoie les sorties récentes puis un recensement : les séjours en
 cours absents du recensement sont clos (« sortie non transmise »).
