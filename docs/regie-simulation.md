@@ -105,9 +105,7 @@ SCENARIOS=capteur-deplace,electrode-decollee ...   # seulement certains scénari
 
 ## Avec Docker
 
-Dans `docker compose --profile simulateur`, la régie démarre dans le conteneur du simulateur mais n'écoute que sur
-son 127.0.0.1 : elle n'est pas joignable de l'extérieur, ce qui est le bon défaut sur un VPS. Pour l'utiliser,
-ajouter au service `simulateur` `MEDMON_SIMULATEUR_REGIE_ADRESSE: 0.0.0.0`, un compte (`OutilCompte` dans un volume
-monté sur `config/`) et publier le port 8444 **sur 127.0.0.1 de l'hôte seulement** (`"127.0.0.1:8444:8444"`), puis
-y accéder par un tunnel SSH. Si la régie ne peut pas démarrer (certificat ou comptes absents), le simulateur
-l'écrit dans son journal et continue sans elle.
+Avec `docker compose --profile simulateur`, la régie écoute dans son conteneur et n'est publiée que sur `127.0.0.1:8444` de l'hôte :
+elle n'est pas joignable de l'extérieur, ce qui est le bon défaut sur un VPS. Le compte `admin` est créé au premier lancement
+et gardé dans le volume `regie`. Y accéder par un tunnel SSH, ou par un nom public : [deploiement.md](deploiement.md), section 10.
+Si la régie ne peut pas démarrer (certificat ou comptes absents), le simulateur l'écrit dans son journal et continue sans elle.

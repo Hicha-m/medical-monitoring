@@ -35,9 +35,9 @@ pour le serveur. CPU : part des 4 cœurs utilisée par le programme du poste de 
 | D-16 | Algorithme de Nagle sur le flux SSE | activé (défaut du JDK) / désactivé (`web.tcpNoDelay`) | Latence max 45 → 14 ms à 1000 appareils ; p99 17 → 9 ms et max 55 → 25 ms à 2000 × 4 Hz ; neutre à 5000 | Désactivé | Mesuré (§3 bis) |
 | D-18 | Seuils des 5 nouveaux paramètres | — | Plage normale : fiches-ide.fr ; seuils critiques : note 3 du score NEWS2 (SpO2 ≤ 91 %, PAS ≤ 90, FR ≤ 8 ou ≥ 25, T ≤ 35 °C) | Voir `config.properties` | Sources cliniques, ADR 0013 |
 | D-19 | Fréquence des paramètres | tout à 1 Hz / fréquence propre (FC, SpO2 1 s ; FR 4 s ; PA 30 s ; T 60 s) | 1000 patients : 6 000 contre **2 300 mesures/s** (÷ 2,6), p99 2 ms dans les deux cas, CPU 8,6 contre 6,9 %, base 101 contre 39 Go/jour | Fréquence propre | Mesuré (§3 ter) |
-| D-20 | Conservation des mesures | tout garder / purge seule / brutes 24 h + résumé par minute | 1000 patients : 212 o par mesure, **42 Go/jour** sans limite ; résumé 10 min en 1,2 s, purge 500 000 lignes/s ; régime stable ≈ 90 Go (24 h brutes + 30 j de résumés) | Brutes 24 h + résumés 30 j (`conservation.*`) | Mesuré, ADR 0014 |
+| D-20 | Conservation des mesures | tout garder / purge seule / brutes 24 h + résumé par minute | 1000 patients : 212 o par mesure, **42 Go/jour** sans limite ; résumé 10 min en 1,2 s, purge 500 000 lignes/s ; régime stable ≈ 90 Go (24 h brutes + 30 j de résumés) | Brutes 24 h + résumés 30 j, **remplacé** par des budgets de place (D-23) puis des blocs (D-26) | Mesuré, ADR 0014, 0016 et 0018 |
 | D-17 | Contrôles des mesures | aucun / horloge + plage + débit + attache patient + révocation | Aucun surcoût visible à 5000 appareils (p99 27 ms avant, 29–35 ms après, même machine) | Activés | Mesuré, ADR 0012 |
-| D-21 | Où mettre le panneau de régie | dans le poste (rôle admin) / dans le simulateur (comptes séparés) / fichiers en ligne de commande | Dans le poste, les mesures inventées ne passeraient ni par le TLS mutuel ni par les contrôles, et la porte resterait en production | **Simulateur, port 8444, 127.0.0.1** | Argumenté, ADR 0014 |
+| D-21 | Où mettre le panneau de régie | dans le poste (rôle admin) / dans le simulateur (comptes séparés) / fichiers en ligne de commande | Dans le poste, les mesures inventées ne passeraient ni par le TLS mutuel ni par les contrôles, et la porte resterait en production | **Simulateur, port 8444, 127.0.0.1** | Argumenté, ADR 0015 |
 | D-22 | Valeurs de base des patients simulés | SpO2 95–99 ±0,6, FR 13–18 ±1, PAS 110–132 ±3, FC 65–85 / SpO2 96,5–99 ±0,4, FR 14,5–18 ±0,5, PAS 114–128 ±2, FC 68–85 | Patients **sans épisode**, alertes par patient et par heure : SpO2 **6,7**, FR **3,1**, PAS 0,07, FC 0,02 (plus de 9 000/h à 1000 patients) contre **≤ 0,002** | Nouvelles bases | Mesuré, `PatientsStablesTest` |
 | D-23 | Format de stockage d'une mesure | ligne complète + B-tree (212 o) / ligne compacte + BRIN seul (52 o) | Place ÷ 4 ; historique 10 min : 1,5 ms (B-tree) contre ≈ 100 ms (BRIN), au-delà de 10 min on lit les résumés | **Compact + BRIN**, résumés minute et heure, budgets `limiteBrutes=1Go`, `limiteTotale=2Go` | Mesuré, ADR 0016, `scripts/banc-stockage.sql` |
 | D-24 | D'où viennent l'identité et les séjours | dans chaque mesure / fichier au démarrage / API HTTP / messages SIH sur le TLS mutuel | Seule la dernière garde l'ordre « admission avant mesures » et la sécurité du certificat sans nouvelle porte | **Messages SIH (CN=SIH)** | Argumenté, ADR 0017 |
@@ -48,7 +48,7 @@ pour le serveur. CPU : part des 4 cœurs utilisée par le programme du poste de 
 | D-29 | Bloquer un appareil volé | liste lue au démarrage / CRL / OCSP / **registre en base, modifiable en marche** | Connexion ouverte coupée en 13 ms, aucun autre appareil touché ; avant : redémarrage du poste | **Registre du poste** | Mesuré, ADR 0020, `TlsMutuelTest` |
 | D-30 | Données au repos | en clair / `pgcrypto` / **AES-256-GCM dans le programme** / LUKS | Table lue directement : aucun nom, NIR, adresse ni antécédent lisible, sur PostgreSQL et SQLite | **Identités chiffrées partout**, LUKS en plus sur le serveur | Testé, ADR 0021, `ContratChiffrement` |
 | D-31 | Sauvegarde | `pg_dump` sans contrôle / **`pg_dump` chiffré, restauré et comparé à chaque fois** / WAL continu | Sauvegarde pendant l'écriture : 12 tables, lignes identiques après restauration, 1 s pour une petite base ; fichier modifié d'un octet refusé | **Vérifiée à chaque fois**, 14 gardées | Testé, ADR 0022, `scripts/essai-exploitation.sh` |
-| D-32 | Savoir que le poste est tombé | page d'état locale / **contrôle depuis une autre machine** | Base arrêtée : `/api/sante` passe à 503 en moins de 22 s, revient à 200 après la reprise | **GitHub Actions toutes les 30 min**, script utilisable partout | Testé, ADR 0022, [supervision.md](supervision.md) |
+| D-32 | Savoir que le poste est tombé | page d'état locale / **contrôle depuis une autre machine** | Base arrêtée : `/api/sante` passe à 503 en moins de 22 s, revient à 200 après la reprise | **Une autre machine toutes les 5 min**, GitHub Actions (30 min) en secours | Testé, ADR 0022, [supervision.md](supervision.md) |
 | D-33 | Que faire d'une alerte sans réponse | rien / relance dans chaque navigateur / **escalade sur le poste** (rappel, puis médecin) ; un son par alerte / **un seul motif, le plus grave** | 9 cas dans `EscaladeTest` : un seul passage par niveau, aggravation, base en panne, redémarrage. Démonstration (20 s / 45 s) : voir le rapport du parcours. Délais par défaut 60/180 s et 300/900 s : choisis, pas validés cliniquement | **Escalade sur le poste**, arrêtée par l'acquittement | Testé, ADR 0023 |
 | D-34 | Interopérabilité | bibliothèque HAPI embarquée / serveur FHIR complet / **lecture seule écrite à la main** | Réponses réelles pour 170 patients passées dans le validateur HAPI FHIR et l'analyseur HAPI HL7 v2 ; 2 défauts trouvés et corrigés (appareil vide, même patient dans deux lits du simulateur) | **Lecture seule**, FHIR R4 et ORU^R01 | Vérifié, [interoperabilite.md](interoperabilite.md) |
 | D-35 | Alertes spontanées pendant la démonstration | défaut (0,005) / **réglage « Rares » (0,0002)** / aucune | 169 patients : 54 alertes/min par défaut (81 en 90 s), 1,5/min en « Rares » (4 en 165 s) ; pour 12 lits, environ une toutes les 15 s contre une toutes les 10 min | **Défaut inchangé** ; « Rares » dans `demo.properties` et dans la régie | Mesuré |
@@ -80,8 +80,8 @@ départager. On garde PostgreSQL pour trois raisons :
 
 1. **Accès concurrent** : plusieurs programmes (poste de surveillance, écrans, outils d'analyse) peuvent lire
    et écrire en même temps. SQLite n'accepte qu'un écrivain à la fois, sur la même machine.
-2. **Montée en volume** : 822 Mo par heure, c'est 20 Go par jour pour 1000 patients à 1 Hz. Il faudra purger
-   ou partitionner par jour, ce que PostgreSQL fait nativement (partitionnement, `DROP` d'une partition).
+2. **Montée en volume** : 822 Mo par heure, c'est 20 Go par jour pour 1000 patients à 1 Hz, au format de ce banc. La
+   conservation et les blocs ont réglé ce point depuis (D-23, D-26) ; PostgreSQL garde en réserve le partitionnement par jour.
 3. **Exploitation** : sauvegarde à chaud, réplication et droits par utilisateur, utiles pour des données de santé.
 
 SQLite reste disponible (`db.type=sqlite`) : pas de serveur à installer, idéal pour une démonstration.
@@ -205,14 +205,16 @@ lignes, 1,78 Go), puis les requêtes exactes de la conservation.
 | Supprimer 275 000 mesures par lots de 5000 | 0,55 s |
 | Poids d'un résumé par minute | 184 octets → ≈ 1,6 Go par jour |
 
-Sans conservation, le disque d'un VPS de 100 Go est plein en moins de 3 jours. Avec les valeurs par défaut
-(24 h de brutes, 30 jours de résumés), la base se stabilise vers 90 Go à 1000 patients, 9 Go à 100.
+Sans conservation, le disque d'un VPS de 100 Go est plein en moins de 3 jours. Avec les valeurs de l'époque
+(24 h de brutes, 30 jours de résumés), la base se stabilisait vers 90 Go à 1000 patients, 9 Go à 100. Ces chiffres datent
+d'avant le stockage par blocs : aujourd'hui une mesure pèse 6,5 octets et la place des mesures est bornée à 2 Go par défaut
+([ADR 0016](adr/0016-stockage-compact-et-budgets.md), [ADR 0018](adr/0018-donnees-long-terme.md)).
 
 ## 4. Choix argumentés (non départagés par une mesure)
 
 **D-13, Java sans framework.** C'est la consigne du professeur. Les chiffres montrent qu'elle ne coûte rien
-en performance : démarrage en 0,64 s, 105 Mo au repos, une seule dépendance d'exécution (le pilote
-PostgreSQL, 1,5 Mo). Pour un projet pédagogique, tout le code réseau, TLS, HTTP et SSE est lisible et expliqué.
+en performance : démarrage en 0,64 s, 105 Mo au repos, et pour seules dépendances d'exécution les pilotes JDBC
+(PostgreSQL et SQLite). Pour un projet pédagogique, tout le code réseau, TLS, HTTP et SSE est lisible et expliqué.
 
 **D-14, SSE plutôt que WebSocket ou interrogation périodique.** Le flux va dans un seul sens (serveur → écran),
 ce qui est exactement le cas d'usage de SSE. SSE passe par HTTPS standard, se reconnecte tout seul et ne
@@ -241,9 +243,10 @@ requête HTTPS par mesure : refaire la négociation TLS coûte 600 fois plus de 
 | Configuration erronée | Refus de démarrer, avec la liste de toutes les erreurs | `ConfigurationTest` | tests |
 | Arrêt du programme | Les mesures en attente sont écrites avant de quitter | `EcrivainParLotsTest.closeEcritCeQuiReste` | tests |
 
-**Limite connue.** Une alerte qui s'ouvre pendant une panne de base est bien affichée et diffusée, mais
-elle n'est pas enregistrée en base (l'erreur est journalisée). À traiter si l'on veut un historique des
-alertes complet même en cas de panne : une file de rejeu dédiée aux alertes.
+**Alertes pendant une panne de base.** Une alerte qui s'ouvre ou se ferme pendant la panne est affichée, gardée en
+mémoire, puis réécrite dès que la base répond (essai chaque seconde, ADR 0012,
+`PipelineTraitementTest.alerteOuverteEtFermeePendantUnePanne…`). Limite restante : si le poste s'arrête avant le retour
+de la base, les alertes en attente sont perdues ; `/api/sante` les signale (`ALERTES_NON_ENREGISTREES`).
 
 ## 6. Tout est réglable
 
