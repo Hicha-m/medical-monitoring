@@ -205,7 +205,7 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
   const texte = (p, sel) => p.locator(sel).first().innerText({ timeout: 2000 });
   const carte = (p, x) => p.locator(`.carte[data-chambre="${x.chambre}"]`);
   const classes = (p, x) => carte(p, x).getAttribute('class');
-  const etatRegie = () => etatRegie();
+  const etatRegie = () => reg.evaluate(() => fetch('/api/etat').then((r) => r.json()));
   const sante = () => inf.evaluate(() => fetch('/api/sante').then((r) => r.json()));
   const alertes = (x, suite = '') => Number(sql(`SELECT count(*) FROM alerte WHERE patient_id='${x.patient}' ${suite}`));
   const parametre = (nom) => reg.locator('.param', { hasText: nom });
