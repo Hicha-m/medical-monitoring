@@ -68,12 +68,12 @@ Jouer toute la bibliothèque et comparer à l'attendu : `NODE_TLS_REJECT_UNAUTHO
 ## Tests
 
 ```bash
-mvn -B test                              # 58 tests unitaires (PostgreSQL doit tourner)
-node e2e/parcours.js target/parcours     # parcours A à Z, 19 étapes, ~1 min : rapport.md, captures, vidéo
+mvn -B test                              # tous les tests unitaires (PostgreSQL doit tourner, sinon les siens sont sautés)
+node e2e/parcours.js target/parcours     # parcours A à Z, 23 étapes, ~4 min : rapport.md, captures, vidéo
 ```
 
 Le parcours e2e lance lui-même l'app et le simulateur : faire `node $D down` avant, sinon les ports 8443/9443 sont pris.
-Il vide les tables au départ.
+Il crée sa propre base (`medmon_parcours`) et ses propres comptes, puis les supprime.
 
 ## Chemin humain
 
