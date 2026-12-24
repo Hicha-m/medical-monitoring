@@ -10,7 +10,7 @@ public enum MotifSortie {
     SORTIE_CONTRE_AVIS("Sortie contre avis médical"),
     /**
      * Sortie déduite par le poste, jamais envoyée par le SIH : le séjour n'était plus dans le recensement du SIH
-     * (panne de liaison, SIH redémarré), ou un autre patient a été admis dans le même lit.
+     * (panne de liaison, SIH redémarré), ou un soignant a confirmé le départ parce qu'un autre patient attendait le lit (ADR 0030).
      */
     SORTIE_NON_TRANSMISE("Sortie non transmise par le SIH");
 

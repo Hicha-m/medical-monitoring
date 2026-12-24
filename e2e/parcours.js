@@ -571,6 +571,43 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
       return `chambre ${ancienne} (${ancienAppareil}) vers ${C.chambre} (${C.appareil}), ${ouvertes} alerte(s) ouverte(s) déplacée(s)`;
     });
 
+    await etape('14 ter. Sortie perdue : le deuxième patient est refusé sur le lit occupé, l’infirmier libère le lit ; état des moniteurs', async () => {
+      const e = await etatRegie();
+      const lit = e.patients.find((x) => !x.enVeille && ![A, B, C, D].some((y) => y.appareil === x.appareil));
+      const tuile = reg.locator('.carte-patient', { hasText: lit.appareil });
+      montage.antenne(reg, `Le patient de la chambre ${lit.chambre} part, mais le message de sortie se perd`);
+      await reg.selectOption('#motif-sortie', 'SORTIE_NON_TRANSMISE');
+      await cliquer(reg, tuile.getByRole('button', { name: 'Faire sortir' }));
+      await attendre(() => tuile.getByRole('button', { name: 'Admettre un patient' }).isVisible(), 'lit vide dans la régie');
+      await cliquer(reg, tuile.getByRole('button', { name: 'Admettre un patient' }));
+      await reg.selectOption('#motif-sortie', 'RETOUR_DOMICILE');
+      await attendre(() => inf.locator('#lits-refus').isVisible(), 'bandeau du lit occupé');
+      const bandeau = await texte(inf, '#lits-refus');
+      verifier(bandeau.includes(lit.chambre) && bandeau.includes('déjà occupé'), bandeau);
+      const enCours = () => Number(sql(`SELECT count(*) FROM sejour WHERE chambre='${lit.chambre}' AND sortie IS NULL`));
+      verifier(enCours() === 1, 'un seul séjour en cours dans le lit');
+      montage.antenne(inf, 'Lit déjà occupé : l’admission attend, les deux patients restent surveillés');
+      await pause(3000);
+      await capture(inf, 'lit-occupe');
+      await cliquer(inf, '.menu a[data-vue="moniteurs"]');
+      await attendre(async () => (await inf.locator('.moniteurs tbody tr').count()) >= e.patients.length, 'liste des moniteurs');
+      montage.antenne(inf, 'Chaque moniteur a un état : disponible, associé, connecté, déconnecté ou en panne');
+      await pause(3000);
+      await capture(inf, 'moniteurs');
+      const etats = await inf.locator('.etat-moniteur').allTextContents();
+      verifier(etats.includes('Connecté') && etats.includes('Disponible'), `états : ${etats}`);
+      await cliquer(inf, '.lit-refus .bouton');
+      await cliquer(inf, '#liberer-oui');
+      await attendre(() => inf.locator('#lits-refus').isHidden(), 'bandeau retiré');
+      await cliquer(inf, '.menu a[data-vue="ensemble"]');
+      await attendre(async () => !(await classes(inf, lit)).includes('non-identifie'), 'nouveau patient identifié');
+      await pause(1500);
+      montage.coupe();
+      verifier(enCours() === 1, 'un seul séjour après libération');
+      verifier(Number(sql("SELECT count(*) FROM journal_audit WHERE action='LIT_LIBERE' AND utilisateur='infirmier'")) === 1, 'audit LIT_LIBERE');
+      return `chambre ${lit.chambre} : refusé, libéré par l’infirmier ; moniteurs : ${etats.join(', ')}`;
+    });
+
     await etape('15. Administrateur : comptes, appareils et journal d’audit, mais aucun patient', async () => {
       adm = await ecran(POSTE);
       await connecter(adm, 'admin', mdp['comptes.admin']);

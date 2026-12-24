@@ -17,7 +17,7 @@
     <dependency>
       <groupId>org.postgresql</groupId>
       <artifactId>postgresql</artifactId>
-      <version>42.7.4</version>
+      <version>42.7.15</version>
     </dependency>
     <dependency>
       <groupId>org.xerial</groupId>
@@ -56,4 +56,25 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <!-- Couverture des tests : mvn package -Pcouverture, puis target/site/jacoco/index.html (docs/qualite.md).
+         Dans un profil : la compilation normale et l'image Docker n'en dépendent pas. -->
+    <profile>
+      <id>couverture</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.jacoco</groupId>
+            <artifactId>jacoco-maven-plugin</artifactId>
+            <version>0.8.16</version>
+            <executions>
+              <execution><id>agent</id><goals><goal>prepare-agent</goal></goals></execution>
+              <execution><id>rapport</id><phase>package</phase><goals><goal>report</goal></goals></execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
