@@ -50,12 +50,23 @@ Vrai simulateur, vraie connexion TLS mutuelle, certificat commun aux moniteurs. 
 Trois patients sont sortis normalement pendant l'essai. Un passage précédent, le même jour, a donné des valeurs proches pour MET-10. Au démarrage, 158 mesures sont comptées
 en double : le simulateur a envoyé deux valeurs du même paramètre dans la même milliseconde.
 
+## Courbes ECG et pouls (MET-09, D-45)
+1 000 patients, 25 s par essai, sans TLS mutuel ni connexion, 4 cœurs. Latence d'une mesure, du moniteur à l'écran.
+
+| Un morceau toutes les | p95 | p99 | max | CPU | Mémoire |
+| --- | --- | --- | --- | --- | --- |
+| sans courbes | 1 ms | 1 ms | 7 ms | 6,1 % | 175 Mo |
+| 512 ms | 1 ms | 1 ms | 14 ms | 9,7 % | 205 Mo |
+| **256 ms (retenu)** | 1 ms | 1 ms | 16 ms | 11,3 % | 237 Mo |
+| 128 ms | 1 ms | 3 ms | 19 ms | 16,1 % | 239 Mo |
+
+Les courbes de 1 000 moniteurs arrivent au poste ; un écran ne reçoit que celles du dossier ouvert.
+
 ## Ce qui n'est pas mesuré
 | Campagne | Pourquoi |
 | --- | --- |
 | MET-04 Pic d'activité | couvert en partie : 1 000 moniteurs branchés en 3,5 s et 1 000 alarmes à la fois |
 | MET-05 Longue durée | **à faire** : rien au-delà de quelques minutes ici. |
-| MET-09 Courbes | le poste ne reçoit pas de signaux ECG ou PPG |
 | MET-11 Plusieurs services | une seule centrale |
 | MET-12 Sécurité sous charge | refus vérifiés par les tests (`TlsMutuelTest`, DEV-02, DEV-09), pas sous charge |
 

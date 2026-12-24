@@ -223,4 +223,49 @@ class ServeurReceptionTest {
             attendre(() -> recues.size() == 1, "mesure non reçue");
         }
     }
+
+    @Test
+    void uneCourbeNEstPasUneMesureEtNePeutPasViserUnAutrePatient() throws Exception {
+        Queue<Mesure> mesures = new ConcurrentLinkedQueue<>();
+        Queue<com.medmon.modele.Onde> ondes = new ConcurrentLinkedQueue<>();
+        serveur = new ServeurReception(0, contexteServeur, mesures::add);
+        serveur.definirOndes(ondes::add);
+        serveur.attaches().attacher("A", "PAT-A", "101");
+        serveur.demarrer();
+        Instant t = Instant.now();
+        try (SSLSocket s = connecter(); Writer w = new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8)) {
+            w.write(onde("PAT-A", t) + "\n");
+            w.write(onde("PAT-B", t) + "\n");                       // patient d'un autre moniteur
+            w.write(onde("PAT-A", t.minusSeconds(600)) + "\n");     // horloge fausse
+            w.write("ONDE|v1|A|PAT-A|101|ECG|8|x|AAAA\n");
+            w.write(ligne("A", 0) + "\n");
+            w.flush();
+            attendre(() -> mesures.size() == 1, "la mesure passe après des courbes refusées");
+        }
+        assertEquals(1, ondes.size());
+        assertEquals("PAT-A", ondes.peek().patientId());
+        assertEquals(3, serveur.ondesRefusees());
+        assertEquals(1, serveur.mesuresRecues(), "une courbe ne compte pas comme une mesure");
+    }
+
+    @Test
+    void tropDeCourbesNeFaitPasJeterLesMesures() throws Exception {
+        Queue<Mesure> mesures = new ConcurrentLinkedQueue<>();
+        serveur = new ServeurReception(0, contexteServeur, mesures::add);
+        serveur.definirOndes(o -> { });
+        serveur.demarrer();
+        try (SSLSocket s = connecter(); Writer w = new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8)) {
+            for (int i = 0; i < 500; i++) w.write(onde("PAT-A", Instant.now()) + "\n");
+            for (int i = 0; i < 10; i++) w.write(ligne("A", i) + "\n");
+            w.flush();
+            attendre(() -> mesures.size() == 10, "mesures reçues : " + mesures.size());
+        }
+        assertTrue(serveur.ondesRefusees() > 300);
+        assertEquals(0, serveur.mesuresLimitees());
+    }
+
+    private static String onde(String patient, Instant debut) {
+        return com.medmon.protocole.CodecOnde.encoder(new com.medmon.modele.Onde("A", patient, "101", com.medmon.modele.TypeOnde.ECG,
+                debut, 8, new byte[32]));
+    }
 }

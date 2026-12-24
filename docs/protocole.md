@@ -27,6 +27,20 @@ Un trou dans les numéros = autant de mesures perdues. Un nouveau démarrage veu
 ([ADR 0032](adr/0032-numero-de-sequence.md)).
 Encodage et décodage : `com.medmon.protocole.CodecMessage`.
 
+## Courbes ECG et pouls
+
+Même connexion, mêmes contrôles qu'une mesure, mais un entête à part ([ADR 0035](adr/0035-courbes-en-direct.md)) :
+
+```
+ONDE|v1|<appareilId>|<patientId>|<chambre>|<ECG ou POULS>|<pasMs>|<horodatageEpochMillis>|<échantillons en base64>
+```
+
+- `pasMs` : durée entre deux points, de 2 à 40 ms (8 pour l'ECG, 16 pour le pouls). L'horodatage est celui du premier point.
+- Un octet par point, 500 points au plus, base64 sans `=`. ECG : 128 vaut 0 mV, un pas vaut 0,02 mV. Pouls : 0 à 255, sans unité.
+- 40 morceaux par seconde et par connexion au plus. Affichés en direct, jamais enregistrés, sans effet sur les alertes.
+
+Encodage et décodage : `com.medmon.protocole.CodecOnde`.
+
 ## Pourquoi ce format plutôt que JSON ou HTTP
 
 - Une ligne texte se lit avec un `BufferedReader` : aucun parseur ni dépendance.

@@ -210,4 +210,43 @@ class AppareilSimuleTest {
             }
         }
     }
+
+    @Test
+    void lesCourbesSeSuiventSansTrouEtSArretentAvecLeurCapteur() throws Exception {
+        try (SSLServerSocket serveur = serveur()) {
+            AppareilSimule a = appareil(serveur.getLocalPort());   // FC seule : ECG sans onde de pouls
+            a.activerOndes(Duration.ofMillis(64), new Random(2));
+            Thread t = Thread.ofVirtual().start(a);
+            try (SSLSocket connexion = (SSLSocket) serveur.accept();
+                 BufferedReader lignes = new BufferedReader(new InputStreamReader(connexion.getInputStream(), StandardCharsets.UTF_8))) {
+                List<com.medmon.modele.Onde> ondes = new java.util.ArrayList<>();
+                int mesures = 0;
+                while (ondes.size() < 20) {
+                    String l = lignes.readLine();
+                    if (com.medmon.protocole.CodecOnde.estOnde(l)) ondes.add(com.medmon.protocole.CodecOnde.decoder(l));
+                    else mesures++;
+                }
+                for (int i = 0; i < ondes.size(); i++) {
+                    var o = ondes.get(i);
+                    assertEquals(com.medmon.modele.TypeOnde.ECG, o.type(), "pas d'oxymètre, pas d'onde de pouls");
+                    assertEquals(8, o.echantillons().length);
+                    if (i == 0) continue;
+                    long trou = Duration.between(ondes.get(i - 1).debut(), o.debut()).toMillis() - 64;
+                    assertTrue(Math.abs(trou) <= 8, "écart de " + trou + " ms entre deux morceaux");
+                }
+                assertTrue(a.mesuresEnvoyees() >= mesures && a.mesuresEnvoyees() < mesures + 10, "les courbes ne sont pas des mesures");
+
+                a.couper(TypeParametre.FREQUENCE_CARDIAQUE, true);
+                Thread.sleep(100);
+                a.injecter("REPERE");
+                while (!lignes.readLine().equals("REPERE")) { /* déjà en route */ }
+                Thread.sleep(200);
+                a.injecter("FIN");
+                assertEquals("FIN", lignes.readLine(), "électrodes débranchées : plus de courbe");
+            } finally {
+                a.arreter();
+                t.join();
+            }
+        }
+    }
 }

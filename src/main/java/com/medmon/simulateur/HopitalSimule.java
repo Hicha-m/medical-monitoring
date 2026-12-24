@@ -215,6 +215,7 @@ public final class HopitalSimule implements AutoCloseable {
         // Le SIH d'abord, puis le moniteur : le poste sait qui est branché avant la première mesure.
         sih.accept(CodecAdmission.admission(s));
         a.brancher(s.patient().ipp(), lit.physiologie.voies());
+        a.rythmeIrregulier(ad.pathologie() == com.medmon.patients.Pathologie.FIBRILLATION_ATRIALE);
         JOURNAL.info(() -> String.format("Admission chambre %s : %s, %s (séjour %s, fin prévue %s)", a.chambre(),
                 s.patient().nomAffiche(), ad.motif(), s.id(), ad.issue()));
     }
@@ -379,6 +380,7 @@ public final class HopitalSimule implements AutoCloseable {
             de.prochain = horloge.instant().plus(echelle(menage()));
             sih.accept(CodecAdmission.admission(s));
             vers.appareil.brancher(s.patient().ipp(), vers.physiologie.voies());
+            vers.appareil.rythmeIrregulier(vers.physiologie.pathologie() == com.medmon.patients.Pathologie.FIBRILLATION_ATRIALE);
             JOURNAL.info(() -> "Transfert de " + s.patient().nomAffiche() + " : " + deAppareil + " → " + versAppareil);
             return true;
         } finally {
