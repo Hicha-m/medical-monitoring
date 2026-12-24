@@ -163,6 +163,24 @@ public final class ServeurReception implements AutoCloseable {
         return liaisons.values().stream().sorted(java.util.Comparator.comparing(Liaison::appareilId)).toList();
     }
 
+    /**
+     * Connexion d'un moniteur, connecté ou non (ADR 0031).
+     *
+     * @param depuis         connecté (ou déconnecté) depuis
+     * @param derniereMesure dernière mesure acceptée, null si aucune depuis le démarrage du poste
+     * @param dernierPatient patient (IPP) de cette mesure
+     */
+    public record EtatLiaison(boolean connecte, java.time.Instant depuis, java.time.Instant derniereMesure,
+                              String dernierPatient) {}
+
+    private final SuiviMoniteurs suivi = new SuiviMoniteurs();
+
+    /** Tous les moniteurs vus depuis le démarrage, par identifiant. */
+    public java.util.Map<String, EtatLiaison> etatsLiaisons() { return suivi.etats(); }
+
+    /** Tous les certificats de cet appareil sont-ils refusés ? */
+    public boolean estRevoque(String appareilId) { return estRevoque(controles, appareilId, null); }
+
     private boolean estRevoque(ControlesMesures c, String appareilId, String serie) {
         RegistreRevocations r = revocations;
         return c.estRevoque(appareilId) || r != null && r.estRevoque(appareilId, serie);
@@ -260,7 +278,7 @@ public final class ServeurReception implements AutoCloseable {
         SocketAddress distante = socket.getRemoteSocketAddress();
         connexions.add(socket);
         JOURNAL.log(System.Logger.Level.DEBUG, "Appareil connecté : {0}", distante);
-        try (socket; Reader lecteur = new BufferedReader(
+        try (socket; SuiviMoniteurs.Connexion moniteur = suivi.connexion(); Reader lecteur = new BufferedReader(
                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
             // Délai d'inactivité : read() lève SocketTimeoutException si l'appareil ne dit plus rien.
             socket.setSoTimeout(reglages.delaiInactiviteMs());
@@ -286,6 +304,7 @@ public final class ServeurReception implements AutoCloseable {
                 }
                 return;
             }
+            if (identite != null && !sourcesAdmission.contains(identite)) moniteur.identifier(identite);
             ControlesMesures.Debit debit = new ControlesMesures.Debit(c.mesuresMaxParSeconde());
             // Le SIH envoie tout son recensement d'un coup à la connexion (1000 lits = 1000 lignes) : débit à part.
             ControlesMesures.Debit debitSih = new ControlesMesures.Debit(DEBIT_SIH);
@@ -295,7 +314,7 @@ public final class ServeurReception implements AutoCloseable {
                 if (!lignes.derniereTropLongue() && com.medmon.patients.CodecAdmission.estMessageSih(ligne)) {
                     traiterMessageSih(ligne, distante, identite, debitSih);
                 } else {
-                    traiterLigne(ligne, lignes.derniereTropLongue(), distante, identite, c, debit);
+                    traiterLigne(ligne, lignes.derniereTropLongue(), distante, identite, c, debit, moniteur);
                 }
             }
         } catch (java.net.SocketTimeoutException e) {
@@ -315,7 +334,7 @@ public final class ServeurReception implements AutoCloseable {
     }
 
     private void traiterLigne(String ligne, boolean tropLongue, SocketAddress distante, String identite,
-                              ControlesMesures c, ControlesMesures.Debit debit) {
+                              ControlesMesures c, ControlesMesures.Debit debit, SuiviMoniteurs.Connexion moniteur) {
         if (tropLongue) {
             lignesRejetees.incrementAndGet();
             JOURNAL.log(System.Logger.Level.WARNING,
@@ -371,6 +390,7 @@ public final class ServeurReception implements AutoCloseable {
             return;
         }
         mesuresRecues.incrementAndGet();
+        moniteur.mesure(mesure.appareilId(), mesure.patientId());
         try {
             consommateur.consommer(mesure);
         } catch (RuntimeException e) {

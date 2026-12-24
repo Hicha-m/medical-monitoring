@@ -107,6 +107,7 @@ public final class PosteSurveillance implements AutoCloseable {
         pipeline.definirSignalAttendu(registre::signalAttendu);
         reception.accepterAdmissions(registre, listeTexte(config.texte("reception.sourcesAdmission", "SIH")));
         web.definirRegistre(registre);
+        web.activerLits(registre, new com.medmon.moniteurs.Moniteurs(registre, reception, moteur, java.time.Clock.systemUTC()));
         web.definirDepotSejours(repositories.sejours());
         if (tlsMutuel) reception.exigerCertificatClient(config.booleen("reception.verifierIdentiteAppareil", true));
         revocations = new com.medmon.reception.RegistreRevocations(repositories.revocations());
@@ -262,6 +263,7 @@ public final class PosteSurveillance implements AutoCloseable {
         champ(sb, "alertesEnAttenteBase", pipeline.alertesEnAttenteBase());
         champ(sb, "alertesEscaladees", escalade.enCours().size());
         champ(sb, "sejoursEnCours", registre.enCours().size());
+        champ(sb, "admissionsRefusees", registre.enAttenteDeLit().size());
         champ(sb, "messagesSih", reception.messagesSih());
         champ(sb, "messagesSihRefuses", reception.messagesSihRefuses());
         champ(sb, "navigateursConnectes", diffuseur.nombreClients());
