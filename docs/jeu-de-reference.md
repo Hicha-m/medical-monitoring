@@ -24,5 +24,3 @@ La vitesse est limitée à 4 : au-delà, un moniteur dépasserait les 20 mesures
 - Pendant une coupure, le moniteur rejoué ne garde rien : les mesures sont perdues, pas renvoyées.
 - Ces valeurs sont inventées pour tester le transport. Elles ne justifient **aucun seuil**.
 - L'enregistrement Barcelona SICU n'est pas rejoué : le jeu n'en contient que la référence.
-- Deux défauts du jeu d'origine sont contournés : `device_events.csv` écrit `SYN-REA-MON-03` pour `SYN-REA-MON-003`, et la ligne de sortie
-  de `map01_movements.csv` a une colonne de moins que l'en-tête.

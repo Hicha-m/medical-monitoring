@@ -193,13 +193,9 @@ public final class RejeuReference {
         return r;
     }
 
-    /** Les événements écrivent « SYN-REA-MON-03 » là où les mesures écrivent « SYN-REA-MON-003 » : même moniteur. */
     private static String moniteur(String nom, Map<String, Observation> moniteurs) throws IOException {
-        if (moniteurs.containsKey(nom)) return nom;
-        int i = nom.lastIndexOf('-') + 1;
-        String complet = nom.substring(0, i) + String.format("%03d", Integer.parseInt(nom.substring(i)));
-        if (!moniteurs.containsKey(complet)) throw new IOException("moniteur inconnu : " + nom);
-        return complet;
+        if (!moniteurs.containsKey(nom)) throw new IOException("moniteur inconnu : " + nom);
+        return nom;
     }
 
     // ------------------------------------------------------------------ parcours MIMIC
@@ -249,9 +245,7 @@ public final class RejeuReference {
         List<Map<String, String>> r = new ArrayList<>();
         for (String ligne : lignes.subList(1, lignes.size())) {
             String[] v = ligne.split(",", -1);
-            // La ligne de sortie de map01_movements.csv a une colonne de moins que l'en-tête (défaut du jeu d'origine) ; seules
-            // ses premières colonnes, bien placées, sont lues.
-            if (v.length != noms.length && !ligne.endsWith(",no_bed_on_discharge")) throw new IOException(fichier + " : " + noms.length + " colonnes attendues : " + ligne);
+            if (v.length != noms.length) throw new IOException(fichier + " : " + noms.length + " colonnes attendues : " + ligne);
             Map<String, String> l = new HashMap<>();
             for (int i = 0; i < v.length; i++) l.put(noms[i], v[i]);
             r.add(l);
