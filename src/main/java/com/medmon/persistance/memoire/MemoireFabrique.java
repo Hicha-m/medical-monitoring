@@ -109,6 +109,15 @@ public final class MemoireFabrique implements FabriqueRepositories {
         public List<com.medmon.patients.Mouvement> mouvements(String id) { return List.copyOf(parcours.getOrDefault(id, List.of())); }
 
         @Override
+        public synchronized List<com.medmon.patients.Mouvement> dernieresPlacesDesAppareils() {
+            Map<String, com.medmon.patients.Mouvement> r = new java.util.HashMap<>();
+            for (var l : parcours.values()) {
+                for (var m : l) if (m.appareilId() != null) r.merge(m.appareilId(), m, (a, b) -> b.debut().isBefore(a.debut()) ? a : b);
+            }
+            return List.copyOf(r.values());
+        }
+
+        @Override
         public synchronized boolean cloturer(String id, Instant sortie, com.medmon.patients.MotifSortie motif) {
             var s = sejoursParId.get(id);
             if (s == null || !s.enCours()) return false;

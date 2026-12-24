@@ -38,6 +38,10 @@ public final class ContratSejours {
         assertEquals(t, parcours.get(0).debut(), "le premier mouvement commence à l'admission");
         assertEquals(t.plusSeconds(1800), parcours.get(1).debut());
 
+        assertTrue(depot.noterMouvement(s.vers("REA", "202", "B", "APP-201"), t.plusSeconds(3000)));
+        assertEquals(java.util.List.of("202"), depot.dernieresPlacesDesAppareils().stream()
+                .filter(m -> "APP-201".equals(m.appareilId())).map(m -> m.chambre()).toList(), "une seule place par appareil, la dernière");
+
         assertTrue(depot.cloturer(id, t.plusSeconds(3600), MotifSortie.TRANSFERT_SSR));
         assertFalse(depot.cloturer(id, t.plusSeconds(7200), MotifSortie.DECES), "la première sortie fait foi");
         assertFalse(depot.enregistrer(s), "un séjour clos n'est jamais rouvert");
