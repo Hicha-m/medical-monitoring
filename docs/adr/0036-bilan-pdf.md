@@ -1,4 +1,4 @@
-# 0035. Bilan du séjour en PDF, écrit sans bibliothèque
+# 0036. Bilan du séjour en PDF, écrit sans bibliothèque
 
 - Statut : acceptée (demande de hicham, 2026-12-24 : « CSV ou PDF »)
 - Date : 2026-12-24
@@ -25,7 +25,7 @@ Le médecin doit pouvoir sortir le bilan d'un patient pour le dossier ou une tra
 ## Conséquences
 - Un caractère hors windows-1252 est remplacé par « ? » : à revoir si des noms dans d'autres alphabets arrivent.
 - Le fichier n'est ni signé ni chiffré : une fois téléchargé, le poste ne le protège plus.
-- Les courbes ECG et pouls n'y sont pas, elles ne sont pas enregistrées ([ADR 0034](0034-courbes-en-direct.md)).
+- Les courbes ECG et pouls n'y sont pas, elles ne sont pas enregistrées ([ADR 0035](0035-courbes-en-direct.md)).
 
 ## Mesures
 D-46. `BilanPdfTest`, `BilanProvisoireTest`, `RolesTest`.

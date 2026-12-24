@@ -5,9 +5,6 @@ import com.medmon.persistance.FabriqueRepositories;
 import com.medmon.persistance.MesureRepository;
 import com.medmon.persistance.PersistanceException;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.sql.Statement;
 
 /**
@@ -41,24 +38,11 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
         sejours.utiliserChiffrement(chiffreur);
     }
 
-    /** Exécute le script de schéma, instruction par instruction (idempotent : CREATE ... IF NOT EXISTS). */
+    /** Amène le schéma à la dernière version (ADR 0034), sans rien faire s'il y est déjà. */
     @Override
     public void initialiserSchema() {
-        String script = lireScript(dialecte.scriptSchema());
-        pool.avecConnexion("initialiser le schéma", c -> {
-            migrerFormatCompact(c);
-            try (Statement st = c.createStatement()) {
-                for (String instruction : instructions(script)) {
-                    try {
-                        st.execute(instruction);
-                    } catch (java.sql.SQLException e) {
-                        // Migration d'une base existante : SQLite n'a pas « ADD COLUMN IF NOT EXISTS ».
-                        boolean dejaFaite = instruction.startsWith("ALTER TABLE")
-                                && String.valueOf(e.getMessage()).toLowerCase(java.util.Locale.ROOT).contains("duplicate column");
-                        if (!dejaFaite) throw e;
-                    }
-                }
-            }
+        new Migrations(dialecte.dossierMigrations(), Migrations.LISTE).appliquer(pool, dialecte);
+        pool.avecConnexion("écrire les libellés des paramètres", c -> {
             // Libellés des codes de paramètres (table de référence pour lire la base à la main).
             try (java.sql.PreparedStatement ps = c.prepareStatement(
                     "INSERT INTO type_parametre (code, nom, unite) VALUES (?, ?, ?) ON CONFLICT (code) DO NOTHING")) {
@@ -79,54 +63,7 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
         }
     }
 
-    /**
-     * Bases créées avant le format compact (ADR 0016) : les tables {@code mesure} et {@code mesure_minute} avaient une
-     * colonne {@code chambre}. Elles sont renommées en {@code *_v1} (rien n'est supprimé) et le script recrée les
-     * nouvelles. Les anciennes se suppriment à la main une fois vérifiées : {@code DROP TABLE mesure_v1}.
-     */
-    static void migrerFormatCompact(java.sql.Connection c) throws java.sql.SQLException {
-        for (String table : new String[]{"mesure", "mesure_minute"}) {
-            boolean ancienFormat;
-            try (java.sql.ResultSet rs = c.getMetaData().getColumns(null, null, table, "chambre")) {
-                ancienFormat = rs.next();
-            }
-            if (!ancienFormat) continue;
-            try (Statement st = c.createStatement()) {
-                st.execute("ALTER TABLE " + table + " RENAME TO " + table + "_v1");
-                if (c.getMetaData().getDatabaseProductName().toLowerCase(java.util.Locale.ROOT).contains("postgres")
-                        && table.equals("mesure_minute")) {
-                    // Le nom de la clé primaire resterait pris par l'ancienne table.
-                    st.execute("ALTER TABLE mesure_minute_v1 RENAME CONSTRAINT mesure_minute_pkey TO mesure_minute_v1_pkey");
-                }
-            }
-            System.getLogger(FabriqueJdbc.class.getName()).log(System.Logger.Level.WARNING,
-                    "Ancien format de la table " + table + " : renommée en " + table + "_v1 (données conservées, "
-                            + "à supprimer avec DROP TABLE " + table + "_v1 une fois vérifiées)");
-        }
-    }
-
-    /** Découpe un script SQL simple (sans ';' dans les chaînes) et retire les commentaires « -- ». */
-    static java.util.List<String> instructions(String script) {
-        StringBuilder sansCommentaires = new StringBuilder();
-        for (String ligne : script.split("\n")) {
-            int i = ligne.indexOf("--");
-            sansCommentaires.append(i >= 0 ? ligne.substring(0, i) : ligne).append('\n');
-        }
-        java.util.List<String> resultat = new java.util.ArrayList<>();
-        for (String s : sansCommentaires.toString().split(";")) {
-            if (!s.isBlank()) resultat.add(s.strip());
-        }
-        return resultat;
-    }
-
-    private static String lireScript(String chemin) {
-        try (InputStream in = FabriqueJdbc.class.getResourceAsStream(chemin)) {
-            if (in == null) throw new PersistanceException("script introuvable dans le classpath : " + chemin);
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new PersistanceException("script illisible : " + chemin, e);
-        }
-    }
+    Dialecte dialecte() { return dialecte; }
 
     /** Accès direct au pool (bancs d'essai, maintenance). */
     public PoolConnexions pool() { return pool; }

@@ -10,7 +10,7 @@ import java.util.Base64;
  * Morceau de courbe (ECG, pouls) sur la même connexion que les mesures, une ligne par morceau :
  * <pre>ONDE|v1|appareilId|patientId|chambre|TYPE|pasMs|horodatageEpochMillis|échantillons en base64</pre>
  * Entête à part : une courbe ne compte ni comme une mesure ni dans leur numérotation. Un morceau perdu se voit à
- * l'horodatage : le suivant ne commence pas là où le précédent finit. Voir docs/protocole.md et l'ADR 0034.
+ * l'horodatage : le suivant ne commence pas là où le précédent finit. Voir docs/protocole.md et l'ADR 0035.
  */
 public final class CodecOnde {
     public static final String ENTETE = "ONDE";

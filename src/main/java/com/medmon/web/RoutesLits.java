@@ -59,6 +59,6 @@ final class RoutesLits {
                 + ",\"unite\":" + Json.texte(m.unite()) + ",\"chambre\":" + Json.texte(m.chambre()) + ",\"lit\":" + Json.texte(m.lit())
                 + ",\"patientId\":" + Json.texte(m.patientId()) + ",\"patient\":" + Json.texte(m.patient())
                 + ",\"relie\":" + m.relie() + ",\"relieDepuis\":" + Json.instant(m.relieDepuis())
-                + ",\"derniereMesure\":" + Json.instant(m.derniereMesure()) + "}";
+                + ",\"derniereMesure\":" + Json.instant(m.derniereMesure()) + ",\"perdues\":" + m.perdues() + "}";
     }
 }

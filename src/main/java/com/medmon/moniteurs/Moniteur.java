@@ -11,6 +11,7 @@ import java.time.Instant;
  * @param relie          relié au poste en ce moment
  * @param relieDepuis    relié, ou coupé, depuis ; null s'il ne s'est jamais relié depuis le démarrage du poste
  * @param derniereMesure dernière mesure acceptée depuis le démarrage du poste, ou null
+ * @param perdues        mesures de ce patient perdues en route (ADR 0032) ; null si le moniteur est libre ou ne numérote pas
  */
 public record Moniteur(String appareilId, EtatMoniteur etat, String detail, String unite, String chambre, String lit,
-                       String patientId, String patient, boolean relie, Instant relieDepuis, Instant derniereMesure) {}
+                       String patientId, String patient, boolean relie, Instant relieDepuis, Instant derniereMesure, Long perdues) {}

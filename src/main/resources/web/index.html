@@ -244,6 +244,7 @@
                     <th scope="col">Patient</th>
                     <th scope="col">À savoir</th>
                     <th scope="col">Dernière mesure</th>
+                    <th scope="col" title="Mesures de ce patient perdues entre le moniteur et le poste">Perdues</th>
                   </tr>
                 </thead>
                 <tbody id="moniteurs-corps"></tbody>
@@ -273,6 +274,7 @@
         <p class="surtitre">Chambre <span id="detail-chambre"></span></p>
         <h2 id="detail-titre"></h2>
         <p class="tiroir-ident" id="detail-appareil"></p>
+        <p class="tiroir-ident" id="detail-liaison" hidden></p>
       </div>
       <button type="button" id="aller-seuils" class="bouton-lien aller-seuils">Seuils d'alerte</button>
       <button type="button" id="detail-fermer" class="bouton-icone" aria-label="Fermer le détail">

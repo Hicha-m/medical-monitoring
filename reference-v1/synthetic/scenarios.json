@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "1.0",
+  "datasetVersion": "1.0",
+  "timezone": "relative_seconds_only_for_synthetic_fixtures",
+  "scenarios": [
+    {
+      "scenarioId": "REF-REA-6",
+      "kind": "integration_fixture",
+      "durationSeconds": 60,
+      "patientCount": 6,
+      "measurementRows": 1800,
+      "source": "synthetic_load_fixture",
+      "physicalMapping": true,
+      "unitId": "UNIT-REA-ADU",
+      "bedIds": [
+        "REA-BED-01",
+        "REA-BED-02",
+        "REA-BED-03",
+        "REA-BED-04",
+        "REA-BED-05",
+        "REA-BED-06"
+      ],
+      "expected": "Six synthetic bedside-device streams mapped to the six real positions currently defined in the fictional facility map.",
+      "clinicalValidity": false
+    },
+    {
+      "scenarioId": "LOAD-16",
+      "kind": "abstract_load_fixture",
+      "durationSeconds": 60,
+      "patientCount": 16,
+      "measurementRows": 4800,
+      "source": "synthetic_load_fixture",
+      "physicalMapping": false,
+      "unitId": "UNIT-REA-ADU",
+      "virtualSlots": "LOAD-SLOT-001..LOAD-SLOT-016",
+      "expected": "Sixteen virtual monitor streams for central-station ingestion/load testing. These virtual slots are not beds in facility-map-v1.json.",
+      "clinicalValidity": false
+    },
+    {
+      "scenarioId": "MAP-01",
+      "kind": "research_movement_fixture",
+      "sourceDataset": "MIMIC-IV Demo 2.2",
+      "sourcePatient": {
+        "subjectId": 10019568,
+        "hadmId": 28710730
+      },
+      "sourceFile": "hosp/transfers.csv.gz",
+      "sourceUrl": "https://physionet.org/content/mimic-iv-demo/2.2/hosp/transfers.csv.gz",
+      "movementsFile": "mimic/map01_movements.csv",
+      "syntheticMapping": "The target unit/room/bed fields are project maquette assignments, not fields present in the MIMIC source.",
+      "note": "The source dates are shifted for de-identification. No physiological measurements or device identity are linked to this MIMIC subject in this fixture."
+    },
+    {
+      "scenarioId": "TECH-01",
+      "kind": "synthetic_technical_events",
+      "durationSeconds": 60,
+      "eventsFile": "synthetic/device_events.csv",
+      "expected": "One device disconnection/reconnection and one central-link interruption/recovery. No clinical alarm thresholds or medical event are simulated."
+    }
+  ]
+}

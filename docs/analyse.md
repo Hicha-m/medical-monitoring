@@ -52,8 +52,8 @@ Chaque exigence a un identifiant pour être citée dans les ADR, les tests et la
 | F14 | Régler les seuils d'alerte d'un patient | hicham | fait, par le médecin ([ADR 0025](adr/0025-seuils-reglables.md)) |
 | F15 | Régler les seuils d'alerte de tout le service | hicham | fait, par le médecin ([ADR 0027](adr/0027-seuils-du-service.md)) |
 | F16 | Transférer un patient sans perdre alertes ni historique | consignes de l'équipe | fait dans un même poste ([ADR 0028](adr/0028-ordre-des-mesures-et-transferts.md)) |
-| F17 | Voir l'ECG et l'onde de pouls en direct | consignes de l'équipe | fait, simulé et non enregistré ([ADR 0034](adr/0034-courbes-en-direct.md)) |
-| F18 | Exporter le bilan d'un patient | consignes de l'équipe | fait, en PDF, par le médecin ([ADR 0035](adr/0035-bilan-pdf.md)) |
+| F17 | Voir l'ECG et l'onde de pouls en direct | consignes de l'équipe | fait, simulé et non enregistré ([ADR 0035](adr/0035-courbes-en-direct.md)) |
+| F18 | Exporter le bilan d'un patient | consignes de l'équipe | fait, en PDF, par le médecin ([ADR 0036](adr/0036-bilan-pdf.md)) |
 
 ### Non fonctionnelles
 

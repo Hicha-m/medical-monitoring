@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
- * Courbes ECG et pouls en direct (ADR 0034). Un écran ne reçoit que les courbes du patient dont le dossier est ouvert :
+ * Courbes ECG et pouls en direct (ADR 0035). Un écran ne reçoit que les courbes du patient dont le dossier est ouvert :
  * les envoyer toutes à tous les écrans multiplierait leur trafic sans que personne ne puisse les regarder.
  * <p>
  * Les dernières secondes de chaque patient restent en mémoire, pour que le tracé soit déjà rempli à l'ouverture.

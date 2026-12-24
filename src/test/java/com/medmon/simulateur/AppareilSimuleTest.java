@@ -126,6 +126,40 @@ class AppareilSimuleTest {
         }
     }
 
+    /** Le numéro continue pendant la coupure (mesures manquées) ; un moniteur rallumé repart de 1. */
+    @Test
+    void numeroteAussiLesMesuresManqueesPendantUneCoupure() throws Exception {
+        try (SSLServerSocket serveur = serveur()) {
+            AppareilSimule a = appareil(serveur.getLocalPort());   // une mesure toutes les 20 ms
+            Thread t = Thread.ofVirtual().start(a);
+            com.medmon.protocole.NumeroMessage dernier = null;
+            try {
+                try (SSLSocket premiere = (SSLSocket) serveur.accept()) {
+                    var lecteur = new BufferedReader(new InputStreamReader(premiere.getInputStream(), StandardCharsets.UTF_8));
+                    dernier = CodecMessage.decoderMessage(lecteur.readLine()).numero();
+                    for (int i = 0; i < 5; i++) {
+                        var suivant = CodecMessage.decoderMessage(lecteur.readLine()).numero();
+                        assertEquals(dernier.plus(1), suivant);
+                        dernier = suivant;
+                    }
+                    a.couperReseau(Duration.ofMillis(1000));
+                    for (String ligne; (ligne = lecteur.readLine()) != null; ) dernier = CodecMessage.decoderMessage(ligne).numero();
+                } catch (java.io.IOException coupee) { /* la coupure peut arriver au milieu d'une lecture */ }
+                try (SSLSocket seconde = (SSLSocket) serveur.accept()) {
+                    var lecteur = new BufferedReader(new InputStreamReader(seconde.getInputStream(), StandardCharsets.UTF_8));
+                    var reprise = CodecMessage.decoderMessage(lecteur.readLine()).numero();
+                    assertEquals(dernier.demarrage(), reprise.demarrage(), "même allumage");
+                    long perdues = reprise.ecartDepuis(dernier) - 1;
+                    assertTrue(perdues >= 45 && perdues <= 150, "au moins 1 s à 50 mesures/s : " + perdues);
+                    assertEquals(reprise.plus(1), CodecMessage.decoderMessage(lecteur.readLine()).numero());
+                }
+            } finally {
+                a.arreter();
+                t.join();
+            }
+        }
+    }
+
     @Test
     void attendQueLeServeurSoitLance() throws Exception {
         int port;

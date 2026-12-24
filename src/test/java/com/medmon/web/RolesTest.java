@@ -29,7 +29,7 @@ class RolesTest {
     private static final char[] MDP = "secret-test".toCharArray();
     private static final String[] CLINIQUE = {"/api/alertes/actives", "/api/alertes/recentes", "/api/sejours", "/api/dernieres",
             "/api/recentes", "/api/historique?patient=PAT-001", "/api/tendance?patient=PAT-001", "/api/sejours/termines",
-            "/api/sejours/bilan?sejour=X", "/api/alertes/contexte?id=1", "/api/acquittements", "/api/seuils", "/api/seuils/service", "/events"};
+            "/api/sejours/bilan?sejour=X", "/api/liaison?patient=X", "/api/alertes/contexte?id=1", "/api/acquittements", "/api/seuils", "/api/seuils/service", "/events"};
 
     @TempDir
     Path dossier;

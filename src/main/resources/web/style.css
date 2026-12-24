@@ -314,6 +314,7 @@ main { padding: 12px 16px 32px; outline: none; }
 .surtitre { color: var(--texte-2); font-size: 13px; }
 .tiroir-entete h2 { font-size: 20px; line-height: 26px; }
 .tiroir-ident { color: var(--texte-3); font-size: 13px; }
+.tiroir-ident.pertes { color: var(--texte); }
 .aller-seuils { display: none; min-height: var(--touche); }
 .colonnes { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .colonne { display: grid; gap: 20px; min-width: 0; }
@@ -496,7 +497,7 @@ main { padding: 12px 16px 32px; outline: none; }
   .tableau.moniteurs tbody th { grid-area: appareil; color: var(--texte-3); font-weight: 400; font-size: 13px; }
   .moniteurs td:nth-child(2) { grid-area: etat; } .moniteurs td:nth-child(3) { grid-area: chambre; font-weight: 600; }
   .moniteurs td:nth-child(4) { grid-area: patient; } .moniteurs td:nth-child(5) { grid-area: detail; color: var(--texte-2); }
-  .moniteurs td:nth-child(6) { display: none; }
+  .moniteurs td:nth-child(n+6) { display: none; }
   .filtres-moniteurs { padding: 10px 12px; }
   .lit-refus { padding: 8px 12px; gap: 10px; }
   .journal tr, .sortis tr { display: grid; gap: 2px 10px; align-items: baseline; padding: 10px 12px; border-bottom: 1px solid var(--filet); }
