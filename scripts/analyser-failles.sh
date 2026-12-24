@@ -13,7 +13,7 @@ POSTE=${IMAGE_POSTE:-medical-monitoring:analyse}
 grype() { docker run --rm -v grype-base:/base -e GRYPE_DB_CACHE_DIR=/base "$@"; }
 rapport() { echo "$SORTIE/$(echo "$1" | tr '/:' '--')"; }
 
-[ -n "${IMAGE_POSTE:-}" ] || docker build -q -t "$POSTE" . >&2
+[ -n "${IMAGE_POSTE:-}" ] || docker build --progress=plain -t "$POSTE" . >&2   # sortie complète : sinon la cause d'un échec est cachée
 mapfile -t images < <(echo "$POSTE"; sed -nE 's/^ *image: ([a-z/]+:[0-9][^ ]*).*/\1/p' docker-compose.yml | sort -u)
 grype "$GRYPE" -q db update >&2
 
