@@ -396,7 +396,7 @@ public final class ServeurReception implements AutoCloseable {
     static final int DEBIT_ONDES = 40;
 
     /**
-     * Courbe ECG ou pouls (ADR 0030). Mêmes contrôles qu'une mesure (certificat, horloge, patient), mais un chemin à
+     * Courbe ECG ou pouls (ADR 0034). Mêmes contrôles qu'une mesure (certificat, horloge, patient), mais un chemin à
      * part : elle ne passe ni par les alertes ni par la base.
      */
     private void traiterOnde(String ligne, SocketAddress distante, String identite, ControlesMesures c,

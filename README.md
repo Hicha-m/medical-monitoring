@@ -98,6 +98,8 @@ node e2e/parcours.js target/parcours   # rapport.md, captures et parcours.mp4 ; 
 - **Sortis** : patients sortis et bilan de leur séjour, avec recherche.
 - **Alarme sonore et escalade** : une alerte non acquittée sonne, est rappelée, puis appelle le médecin
   ([ADR 0023](docs/adr/0023-alarme-sonore-escalade.md)). L'acquittement est enregistré en base et partagé par tous les écrans.
+- **Courbes ECG et pouls** (dans le détail) : en direct, simulées, jamais enregistrées ([ADR 0034](docs/adr/0034-courbes-en-direct.md)).
+- **Bilan en PDF** (médecin) : séjour en cours ou terminé ([ADR 0035](docs/adr/0035-bilan-pdf.md)).
 - **Exports** (médecin) : HL7 FHIR R4 et HL7 v2 ([docs/interoperabilite.md](docs/interoperabilite.md)).
 - **Administration** (compte `admin`) : comptes et rôles, révocation d'un appareil sans redémarrage, journal d'audit.
 
@@ -114,6 +116,7 @@ node e2e/parcours.js target/parcours   # rapport.md, captures et parcours.mp4 ; 
 | `persistance` | Interfaces des repositories, PostgreSQL et SQLite en JDBC pur (choix par `db.type`), conservation, écriture par lots |
 | `securite` | Comptes, rôles et droits, mots de passe, chiffrement des identités |
 | `interop` | Export en lecture HL7 FHIR R4 et HL7 v2 |
+| `export` | Bilan du séjour en PDF |
 | `web` | `HttpsServer` du JDK, flux SSE `/events`, API JSON, page du tableau de bord |
 | `app` | `Application` : assemble le tout |
 
@@ -133,4 +136,6 @@ résultats bruts dans `docs/bancs/`. État du programme en marche : `https://loc
   hébergeur certifié HDS ([déploiement, section 11](docs/deploiement.md)).
 - Pas de double authentification, ni de traçage des consultations de dossiers.
 - L'escalade n'appelle que les écrans ouverts : ni téléphone, ni bip hors du poste ([ADR 0023](docs/adr/0023-alarme-sonore-escalade.md)).
+- Courbes ECG et pouls simulées, sans valeur diagnostique : les alertes viennent des mesures, et la fibrillation ventriculaire n'est pas
+  dessinée ([ADR 0034](docs/adr/0034-courbes-en-direct.md)).
 - Exports FHIR et HL7 en lecture seule, sans OAuth2 ni envoi automatique ([ADR 0024](docs/adr/0024-interoperabilite-fhir-hl7.md)).

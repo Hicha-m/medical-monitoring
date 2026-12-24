@@ -23,6 +23,20 @@ Deux lignes de même patient, type et horodatage sont un doublon : la seconde es
 dernière reçue est gardée dans l'historique sans changer la valeur actuelle ([ADR 0028](adr/0028-ordre-des-mesures-et-transferts.md)).
 Encodage et décodage : `com.medmon.protocole.CodecMessage`.
 
+## Courbes ECG et pouls
+
+Même connexion, mêmes contrôles qu'une mesure, mais un entête à part ([ADR 0034](adr/0034-courbes-en-direct.md)) :
+
+```
+ONDE|v1|<appareilId>|<patientId>|<chambre>|<ECG ou POULS>|<pasMs>|<horodatageEpochMillis>|<échantillons en base64>
+```
+
+- `pasMs` : durée entre deux points, de 2 à 40 ms (8 pour l'ECG, 16 pour le pouls). L'horodatage est celui du premier point.
+- Un octet par point, 500 points au plus, base64 sans `=`. ECG : 128 vaut 0 mV, un pas vaut 0,02 mV. Pouls : 0 à 255, sans unité.
+- 40 morceaux par seconde et par connexion au plus. Affichés en direct, jamais enregistrés, sans effet sur les alertes.
+
+Encodage et décodage : `com.medmon.protocole.CodecOnde`.
+
 ## Pourquoi ce format plutôt que JSON ou HTTP
 
 - Une ligne texte se lit avec un `BufferedReader` : aucun parseur ni dépendance.

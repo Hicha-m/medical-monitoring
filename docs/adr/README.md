@@ -35,5 +35,7 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0027](0027-seuils-du-service.md) | Seuils d'alerte de tout le service, réglables à l'écran | Acceptée |
 | [0028](0028-ordre-des-mesures-et-transferts.md) | Doublons, mesures en retard, un appareil par patient, transferts | Acceptée |
 | [0029](0029-reseaux-docker.md) | Deux réseaux Docker, images à version fixe | Acceptée |
+| [0034](0034-courbes-en-direct.md) | Courbes ECG et pouls en direct, à la demande, jamais enregistrées | Acceptée |
+| [0035](0035-bilan-pdf.md) | Bilan du séjour en PDF, écrit sans bibliothèque | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).

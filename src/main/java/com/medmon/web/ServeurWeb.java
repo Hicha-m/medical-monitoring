@@ -42,7 +42,7 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>{@code GET /} et fichiers statiques du classpath {@code /web/}</li>
  *   <li>{@code GET /events} : flux SSE (mesures et alertes)</li>
- *   <li>{@code GET /api/ondes?patient=...} : courbes ECG et pouls d'un patient en direct (SSE, ADR 0030)</li>
+ *   <li>{@code GET /api/ondes?patient=...} : courbes ECG et pouls d'un patient en direct (SSE, ADR 0034)</li>
  *   <li>{@code GET /api/alertes/actives} : alertes en cours (JSON)</li>
  *   <li>{@code GET /api/historique?patient=PAT-001&type=FREQUENCE_CARDIAQUE&minutes=10} : mesures (JSON)</li>
  *   <li>{@code GET /api/tendance?patient=PAT-001&type=SATURATION_OXYGENE&heures=48} : résumés par minute
@@ -52,7 +52,7 @@ import java.util.regex.Pattern;
  *   <li>{@code GET /api/seuils/service} : seuils de tout le service ; {@code /effet} : patients qu'un changement
  *       toucherait ; {@code POST .../regler} : les règle (ADR 0027)</li>
  *   <li>{@code GET /api/escalades} : alertes restées sans réponse (ADR 0023)</li>
- *   <li>{@code GET /api/export/bilan?sejour=ID} : bilan du séjour en PDF, réservé au médecin (ADR 0031)</li>
+ *   <li>{@code GET /api/export/bilan?sejour=ID} : bilan du séjour en PDF, réservé au médecin (ADR 0035)</li>
  *   <li>{@code GET /fhir/...} et {@code GET /hl7/oru?patient=...} : export aux formats standard (ADR 0024)</li>
  * </ul>
  * Une requête = un thread virtuel : les connexions SSE, qui restent ouvertes, ne coûtent presque rien.
@@ -336,7 +336,7 @@ public final class ServeurWeb implements AutoCloseable {
         tenirFlux(ex, diffuseur::inscrire, diffuseur::retirer);
     }
 
-    /** GET /api/ondes?patient=IPP : courbes ECG et pouls de ce patient en direct (événements « onde », ADR 0030). */
+    /** GET /api/ondes?patient=IPP : courbes ECG et pouls de ce patient en direct (événements « onde », ADR 0034). */
     private void ondes(HttpExchange ex) throws IOException {
         FluxOndes flux = fluxOndes;
         String patient = parametres(ex.getRequestURI().getRawQuery()).get("patient");
