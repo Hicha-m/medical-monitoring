@@ -1,4 +1,4 @@
--- Migration 001 (ADR 0030), équivalente à sql/postgres/migrations/001_socle.sql. NE PLUS MODIFIER : ajouter une migration.
+-- Migration 001 (ADR 0034), équivalente à sql/postgres/migrations/001_socle.sql. NE PLUS MODIFIER : ajouter une migration.
 -- SQLite n'a pas « ADD COLUMN IF NOT EXISTS » : pour cette migration seulement, une colonne déjà présente est ignorée.
 -- Instants en microsecondes depuis 1970 (INTEGER).
 

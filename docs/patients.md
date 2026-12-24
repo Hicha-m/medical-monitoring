@@ -21,7 +21,7 @@ réadmissions d'un patient déjà venu (même IPP, même identité).
 
 ## Pathologies, durées, issues et seuils
 
-Seuils par défaut (configuration, fiches-ide.fr et NEWS2) :
+Seuils par défaut (configuration ; origine de chaque valeur, et de celles par maladie : [seuils.md](seuils.md)) :
 
 | Paramètre | Plage normale | Critique bas / haut |
 | --- | --- | --- |
@@ -89,7 +89,8 @@ Depuis la régie (port 8444) : « Faire sortir » (avec le motif choisi) et « A
 | Capteur débranché quelques minutes (patient qui bouge) | perte de signal sur ce paramètre après le délai, fermée seule au retour des mesures | `PipelineTraitementTest`, pannes au hasard du simulateur (`simulateur.pannesParLitEtParJour`) |
 | Moniteur qui redémarre (connexion coupée 45 s à 2 min) | perte de signal, reconnexion automatique, l'attache appareil→patient survit | `AppareilSimuleTest`, régie `reseau coupe` |
 | Patient sorti : plus aucune mesure | ses alertes sont fermées, **pas** de perte de signal ; l'appareil est libéré | `RegistreSejoursTest.laSortieFermeLesAlertes…` |
-| Message de sortie perdu, nouveau patient dans le même lit | l'ancien séjour est clos (« sortie non transmise ») | `RegistreSejoursTest.unNouveauPatientDansUnLitOccupe…` |
+| Nouveau patient dans un lit occupé (erreur de lit, ou message de sortie perdu) | admission refusée et en attente, bandeau sur tous les écrans ; un soignant confirme le départ, ou la sortie arrive. Les deux patients restent surveillés ([ADR 0030](adr/0030-lit-deja-occupe.md)) | `RegistreSejoursTest.unDeuxiemePatientEstRefuse…` |
+| Transfert vers un lit occupé | en attente, le patient garde sa place ; deux patients peuvent échanger leurs lits | `RegistreSejoursTest.unTransfertVersUnLitOccupe…` |
 | Le SIH se reconnecte / le poste redémarre | le SIH renvoie les sorties récentes puis un recensement complet ; les séjours absents du recensement sont clos | `RegistreSejoursTest.leRecensement…`, `HopitalSimuleTest.sortieDemandeeParLaRegie` |
 | Fin de recensement sans début (message perdu) | on ne déduit rien, aucun séjour n'est clos | `RegistreSejoursTest.leRecensement…` |
 | Message rejoué (admission ou sortie déjà traitée) | ignoré : un séjour clos n'est jamais rouvert, la première sortie fait foi | `ContratSejours`, `RegistreSejoursTest` |

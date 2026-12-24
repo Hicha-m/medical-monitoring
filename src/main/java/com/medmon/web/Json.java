@@ -170,6 +170,11 @@ public final class Json {
         return sejour(s, seuils, java.util.Map.of(), List.of(), maintenant);
     }
 
+    public static String liaison(com.medmon.reception.SuiviSequences.Liaison l) {
+        return "{\"appareilId\":" + texte(l.appareilId()) + ",\"recues\":" + l.recues() + ",\"perdues\":" + l.perdues()
+                + ",\"dernierePerte\":" + (l.dernierePerte() == null ? "null" : instant(l.dernierePerte())) + "}";
+    }
+
     public static String mouvement(com.medmon.patients.Mouvement m) {
         return "{\"debut\":" + instant(m.debut()) + ",\"unite\":" + texte(m.unite()) + ",\"chambre\":" + texte(m.chambre())
                 + ",\"lit\":" + texte(m.lit()) + ",\"appareilId\":" + texte(m.appareilId()) + "}";

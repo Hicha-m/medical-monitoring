@@ -29,6 +29,8 @@ import java.util.concurrent.TimeUnit;
  * Utilisé par {@link Application} et par les bancs d'essai (même code, mêmes réglages).
  */
 public final class PosteSurveillance implements AutoCloseable {
+    /** Au-delà, une alerte qui attend la base est signalée par /api/sante (quelques millisecondes en temps normal). */
+    private static final java.time.Duration RETARD_ECRITURE_ALERTES = java.time.Duration.ofSeconds(2);
     private final Configuration config;
     private final FabriqueRepositories repositories;
     private final MesureRepository ecritureMesures;
@@ -42,6 +44,9 @@ public final class PosteSurveillance implements AutoCloseable {
     /** Vérifie chaque seconde qu'aucun appareil n'est devenu muet (alerte SIGNAL_PERDU). */
     private final ScheduledExecutorService veilleSignaux = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().name("veille-signaux").daemon(true).factory());
+    /** Écrit les alertes en base après leur affichage (ADR 0033). Un seul thread : elles restent dans l'ordre. */
+    private final java.util.concurrent.ExecutorService ecrivainAlertes = Executors.newSingleThreadExecutor(
+            Thread.ofPlatform().name("ecrivain-alertes").daemon(true).factory());
     private final Instant demarrage = Instant.now();
     private final com.medmon.reception.RegistreRevocations revocations;
     /** Ce qui ne va pas, pour /api/sante et la supervision externe. */
@@ -85,7 +90,8 @@ public final class PosteSurveillance implements AutoCloseable {
             repositories.alertes().fermer(doublon.fermee(Instant.now()));
         }
         web.definirSeuils(moteur::seuils);
-        pipeline = new PipelineTraitement(moteur, ecritureMesures, repositories.alertes(), diffuseur);
+        pipeline = new PipelineTraitement(moteur, ecritureMesures, repositories.alertes(), diffuseur, ecrivainAlertes);
+        web.definirAlertesNonEnregistrees(pipeline::alertesNonEnregistrees);
 
         reception = new ServeurReception(config.entier("reception.port", 0, 65535), tls, pipeline,
                 new ServeurReception.Reglages(
@@ -107,6 +113,8 @@ public final class PosteSurveillance implements AutoCloseable {
         pipeline.definirSignalAttendu(registre::signalAttendu);
         reception.accepterAdmissions(registre, listeTexte(config.texte("reception.sourcesAdmission", "SIH")));
         web.definirRegistre(registre);
+        web.definirSequences(reception.sequences());
+        web.activerLits(registre, new com.medmon.moniteurs.Moniteurs(registre, reception, moteur, java.time.Clock.systemUTC()));
         web.definirDepotSejours(repositories.sejours());
         if (tlsMutuel) reception.exigerCertificatClient(config.booleen("reception.verifierIdentiteAppareil", true));
         revocations = new com.medmon.reception.RegistreRevocations(repositories.revocations());
@@ -115,7 +123,8 @@ public final class PosteSurveillance implements AutoCloseable {
             web.exigerConnexion(authentification(config));
             web.activerAdministration(reception, revocations);
         }
-        diagnostic = new Diagnostic(repositories::joignable, reception::connexionsActives, pipeline::alertesEnAttenteBase,
+        diagnostic = new Diagnostic(repositories::joignable, reception::connexionsActives,
+                () -> pipeline.ecritureEnRetard(RETARD_ECRITURE_ALERTES) ? pipeline.alertesEnAttenteBase() : 0,
                 () -> ecritureMesures instanceof EcrivainParLots e ? e.enAttente() : 0,
                 config.entier("db.lots.capaciteFile", 300_000, 1, 10_000_000) / 2,
                 ContexteTls.expiration(Path.of(config.texte("tls.keystore")), config.texte("tls.keystore.motdepasse").toCharArray()),
@@ -203,7 +212,7 @@ public final class PosteSurveillance implements AutoCloseable {
             try {
                 pipeline.verifierSignaux(Instant.now());
                 escalade.verifier(Instant.now());
-                pipeline.rattraperAlertes();
+                pipeline.demanderEcriture();
                 web.verifierSessions();
             } catch (RuntimeException e) {
                 System.getLogger(PosteSurveillance.class.getName())
@@ -255,6 +264,7 @@ public final class PosteSurveillance implements AutoCloseable {
         champ(sb, "mesuresInvraisemblables", reception.mesuresInvraisemblables());
         champ(sb, "mesuresLimitees", reception.mesuresLimitees());
         champ(sb, "incoherencesPatient", reception.incoherencesPatient());
+        champ(sb, "mesuresPerdues", reception.sequences().totalPerdues());
         champ(sb, "mesuresTardives", pipeline.mesuresTardives());
         champ(sb, "doublonsIgnores", pipeline.doublons());
         champ(sb, "appareilsRevoquesRefuses", reception.appareilsRevoquesRefuses());
@@ -262,6 +272,7 @@ public final class PosteSurveillance implements AutoCloseable {
         champ(sb, "alertesEnAttenteBase", pipeline.alertesEnAttenteBase());
         champ(sb, "alertesEscaladees", escalade.enCours().size());
         champ(sb, "sejoursEnCours", registre.enCours().size());
+        champ(sb, "admissionsRefusees", registre.enAttenteDeLit().size());
         champ(sb, "messagesSih", reception.messagesSih());
         champ(sb, "messagesSihRefuses", reception.messagesSihRefuses());
         champ(sb, "navigateursConnectes", diffuseur.nombreClients());
@@ -322,6 +333,16 @@ public final class PosteSurveillance implements AutoCloseable {
         tacheDiagnostic.shutdownNow();
         reception.close();
         web.close();
+        ecrivainAlertes.shutdown();
+        try {
+            if (ecrivainAlertes.awaitTermination(10, TimeUnit.SECONDS)) pipeline.ecrireAlertes();   // ce qui reste
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        if (pipeline.alertesEnAttenteBase() > 0) {
+            System.getLogger(PosteSurveillance.class.getName()).log(System.Logger.Level.ERROR,
+                    "arrêt : " + pipeline.alertesEnAttenteBase() + " écritures d'alertes non faites (base injoignable)");
+        }
         if (ecritureMesures instanceof EcrivainParLots e) e.close();
         repositories.close();
     }

@@ -38,7 +38,7 @@ public abstract class FabriqueJdbc implements FabriqueRepositories {
         sejours.utiliserChiffrement(chiffreur);
     }
 
-    /** Amène le schéma à la dernière version (ADR 0030), sans rien faire s'il y est déjà. */
+    /** Amène le schéma à la dernière version (ADR 0034), sans rien faire s'il y est déjà. */
     @Override
     public void initialiserSchema() {
         new Migrations(dialecte.dossierMigrations(), Migrations.LISTE).appliquer(pool, dialecte);

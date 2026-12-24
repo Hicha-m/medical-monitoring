@@ -27,7 +27,7 @@ import java.util.logging.Logger;
  * <b>Base en panne</b> : le paquet en cours est réessayé (attente croissante, jusqu'à 5 s) et rien n'est perdu
  * tant que la file a de la place. File pleine : la mesure la plus ancienne est abandonnée et comptée
  * ({@link #abandonnees()}), car la plus récente compte davantage pour la surveillance.
- * Les alertes ne passent pas par ici : elles sont écrites immédiatement.
+ * Les alertes ne passent pas par ici : elles ont leur propre file (ADR 0033).
  */
 public final class EcrivainParLots implements MesureRepository, AutoCloseable {
     private static final Logger LOG = Logger.getLogger(EcrivainParLots.class.getName());

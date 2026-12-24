@@ -157,8 +157,10 @@ class RejeuReferenceTest {
     @Test
     void tech01_coupures() throws Exception {
         IntPredicate centrale = s -> s >= 25 && s < 35, moniteur3 = s -> s >= 10 && s < 20;
+        long perduesAvant = poste.reception().sequences().totalPerdues();
         Bilan b = rejeu.rejouer("TECH-01");
         assertEquals(1450, b.envoyees());
+        assertEquals(350, poste.reception().sequences().totalPerdues() - perduesAvant, "le poste compte lui-même les mesures perdues");
         comparer(b, "rea_6beds_measurements.csv",
                 (appareil, s) -> !centrale.test(s) && !(appareil.equals("SYN-REA-MON-003") && moniteur3.test(s)));
         sejoursClos(b);

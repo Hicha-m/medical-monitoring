@@ -221,6 +221,22 @@ final class JdbcSejourRepository implements SejourRepository {
     }
 
     @Override
+    public List<Mouvement> dernieresPlacesDesAppareils() {
+        return pool.avecConnexion("lire la dernière place des appareils", c -> {
+            try (PreparedStatement ps = c.prepareStatement("SELECT sejour_id, debut, unite, chambre, lit, appareil_id FROM mouvement "
+                    + "WHERE numero IN (SELECT MAX(numero) FROM mouvement WHERE appareil_id IS NOT NULL GROUP BY appareil_id)");
+                 ResultSet rs = ps.executeQuery()) {
+                List<Mouvement> r = new ArrayList<>();
+                while (rs.next()) {
+                    r.add(new Mouvement(rs.getString("sejour_id"), dialecte.lireInstant(rs, "debut"), rs.getString("unite"),
+                            rs.getString("chambre"), rs.getString("lit"), rs.getString("appareil_id")));
+                }
+                return r;
+            }
+        });
+    }
+
+    @Override
     public boolean cloturer(String sejourId, Instant sortie, MotifSortie motif) {
         return pool.avecConnexion("clore un séjour", c -> {
             try (PreparedStatement ps = c.prepareStatement(CLOTURER)) {

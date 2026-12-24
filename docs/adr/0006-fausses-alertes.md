@@ -33,7 +33,7 @@ navigateur ouvert. Toutes les clés à 0 redonnent le comportement du MVP.
 
 ## Conséquences
 - Un avertissement apparaît 10 s après le début de l'épisode, une urgence critique 3 s après.
-- Les valeurs par défaut sont à faire valider ; elles sont dans la configuration, pas dans le code.
+- Les valeurs par défaut sont à faire valider ([origine de chacune](../seuils.md)) ; elles sont dans la configuration, pas dans le code.
 - L'acquittement (ADR 0012) et la relance si personne ne répond ([ADR 0023](0023-alarme-sonore-escalade.md)) ont suivi.
 
 ## Mesures

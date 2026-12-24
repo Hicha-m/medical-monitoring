@@ -36,6 +36,9 @@ public interface SejourRepository {
     /** Parcours du séjour (services, chambres, appareils), dans l'ordre. */
     List<com.medmon.patients.Mouvement> mouvements(String sejourId);
 
+    /** Dernière place de chaque appareil déjà affecté à un patient (liste des moniteurs, ADR 0031). */
+    default List<com.medmon.patients.Mouvement> dernieresPlacesDesAppareils() { return List.of(); }
+
     /** Séjours terminés, les plus récentes sorties d'abord. */
     default List<Sejour> termines(int max) { return List.of(); }
 }
