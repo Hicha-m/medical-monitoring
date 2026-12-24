@@ -35,7 +35,7 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880   # v6.3.0
         with: { distribution: temurin, java-version: 21, cache: maven }
       - name: Syntaxe du JavaScript
-        run: for f in src/main/resources/web/*.js src/main/resources/regie/*.js e2e/*.js; do node --check "$f"; done
+        run: for f in src/main/resources/web/*.js src/main/resources/regie/*.js e2e/*.js e2e/*/*.js; do node --check "$f"; done
       - name: Compilation et tests
         run: mvn -B -ntp package
       - name: Bilan, et aucun test sauté

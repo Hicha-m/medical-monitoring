@@ -1,0 +1,78 @@
+# Essai de longue durée (MET-05) et refus de sécurité sous charge (MET-12). Se pose sur docker-compose.yml : même image,
+# même base, mêmes certificats individuels et même mode production qu'en exploitation, mais aucun port publié et des
+# volumes à part (projet « medmon-essai »). Lancé par lancer.sh.
+services:
+  certificats:
+    environment:
+      MEDMON_APPAREILS: ${ESSAI_CERTIFICATS:?}   # les lits, plus deux certificats pour l'intrus
+
+  # Une autre autorité, inconnue du poste, qui signe elle aussi un « APP-101 ».
+  fausse-autorite:
+    image: medical-monitoring:${MEDMON_VERSION:-local}
+    command: ["certificats"]
+    healthcheck: { disable: true }
+    user: "0"
+    environment:
+      MEDMON_TLS_MOTDEPASSE: ${MEDMON_TLS_MOTDEPASSE}
+      MEDMON_APPAREILS: 1
+      AUTORITE: /faux/autorite
+      CERTS: /faux/certs
+      APPAREILS: /faux/appareils
+    volumes: ["faux:/faux"]
+    restart: "no"
+
+  postgres:
+    cpus: 2
+    mem_limit: 2g
+
+  poste:
+    ports: !reset []
+    cpus: 2            # comme le VPS
+    mem_limit: 2g
+    environment:
+      JAVA_OPTS: -Xmx1g -XX:+ExitOnOutOfMemoryError
+    logging: &journal { driver: json-file, options: { max-size: 20m, max-file: "5" } }
+
+  simulateur:
+    ports: !reset []
+    cpus: 3
+    mem_limit: 3g
+    environment:
+      JAVA_OPTS: -Xmx2g -XX:+ExitOnOutOfMemoryError
+      MEDMON_SIMULATEUR_SEJOURS_TAUXOCCUPATION: 1
+    logging: *journal
+
+  # Un écran de surveillance ouvert en permanence, qui mesure ce qu'il reçoit.
+  observateur: &outil
+    image: node:22-bookworm-slim
+    command: ["node", "/outils/observateur.js"]
+    init: true
+    cpus: 2
+    mem_limit: 1g
+    depends_on:
+      poste: { condition: service_healthy }
+      fausse-autorite: { condition: service_completed_successfully }
+    environment: &reglages
+      MOTDEPASSE: ${ESSAI_MOTDEPASSE:?}
+      MEDMON_TLS_MOTDEPASSE: ${MEDMON_TLS_MOTDEPASSE}
+      APPAREIL_INTRUS: ${ESSAI_APPAREIL_INTRUS:?}
+      APPAREIL_REVOQUE: ${ESSAI_APPAREIL_REVOQUE:?}
+      ATTAQUE_PERIODE_S: ${ESSAI_ATTAQUE_PERIODE_S:-3600}
+      ATTAQUE_DUREE_S: ${ESSAI_ATTAQUE_DUREE_S:-600}
+    volumes:
+      - ./e2e/longue-duree:/outils:ro
+      - ${ESSAI_RESULTATS:?}:/resultats
+      - certs:/certs:ro
+      - appareils:/appareils:ro
+      - faux:/faux:ro
+    restart: unless-stopped
+    networks: [interne]
+
+  # L'intrus : autre machine (autre adresse IP), accès interdits par périodes, le reste du temps rien.
+  intrus:
+    <<: *outil
+    command: ["node", "/outils/intrus.js"]
+    cpus: 1
+
+volumes:
+  faux:
