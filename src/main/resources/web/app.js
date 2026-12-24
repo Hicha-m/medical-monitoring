@@ -139,9 +139,18 @@
   const activeDe = (patientId, type) => activesDe(patientId).find((a) => a.type === type);
   const toutesActives = () => [...alertes.values()].filter(estActive).sort((a, b) => a.debut - b.debut);
 
-  /** Une alerte pas encore enregistrée en base (panne) arrive sans id : clé provisoire, remplacée au rattrapage. */
-  const cleProvisoire = (a) => `p:${a.patientId}|${a.type}|${a.niveau}|${a.debut}`;
+  /**
+   * Une alerte est affichée avant d'être écrite en base (ADR 0033) : elle arrive d'abord sans id, puis une seconde fois
+   * avec, quelques millisecondes plus tard (davantage si la base est en panne). D'ici là, elle porte une clé provisoire.
+   * La gravité en fait partie : une alerte aggravée garde le début de l'avertissement qu'elle remplace.
+   */
+  const cleProvisoire = (a) => `p:${a.patientId}|${a.type}|${a.niveau}|${a.gravite}|${a.debut}`;
   const cleAlerte = (a) => (a.id == null ? cleProvisoire(a) : a.id);
+  /** clé provisoire -> id : alertes dont le numéro est connu. */
+  const numeros = new Map();
+  /** Clés provisoires des alertes acquittées avant d'avoir un numéro : envoyées au serveur dès qu'il arrive. */
+  const aAcquitter = new Set();
+  const acquittementDemande = (a) => a.id == null && aAcquitter.has(cleProvisoire(a));
 
   const estClinique = (a) => a.niveau === 'HAUTE' || a.niveau === 'BASSE';
   /** Libellé d'une alerte : « Critique · haute », « Basse », « Signal perdu »... */
@@ -692,13 +701,17 @@
 
   function recevoirAlerte(a, enDirect) {
     const cle = cleAlerte(a);
+    if (a.id == null && numeros.has(cle)) return;   // photo serveur prise juste avant que le numéro arrive
     if (a.fin == null && fermees.has(cle)) return;
     if (a.fin != null) fermees.add(cle);
     if (recuesPendantChargement && enDirect) recuesPendantChargement.add(cle);
-    // Alerte rattrapée en base après une panne : elle remplace sa version provisoire (sans id).
-    const provisoire = a.id != null ? alertes.get(cleProvisoire(a)) : undefined;
+    // Alerte enregistrée en base : elle remplace sa version provisoire (sans id).
+    const k = cleProvisoire(a);
+    const provisoire = a.id != null ? alertes.get(k) : undefined;
+    if (a.id != null) numeros.set(k, a.id);
+    if (a.id != null && aAcquitter.delete(k) && a.fin == null) acquitter([a], a.chambre);
+    if (a.fin != null) aAcquitter.delete(k);
     if (provisoire) {
-      const k = cleProvisoire(a);
       alertes.delete(k);
       if (escalades.has(k)) { escalades.set(cle, escalades.get(k)); escalades.delete(k); }
     }
@@ -762,8 +775,9 @@
   }
   let sonPrevu = false;
   function majSon(initial = false) {
-    alarme.mettreAJour([...alertes].filter(([, a]) => estActive(a) && !acquittees.has(a.id)).map(([cle, a]) => ({
-      cle, motif: estCritique(a) ? 'critique' : estClinique(a) ? 'avertissement' : 'technique', escalade: niveauEscalade(a),
+    alarme.mettreAJour([...alertes].filter(([, a]) => estActive(a) && !acquittees.has(a.id)).map(([, a]) => ({
+      cle: cleProvisoire(a),   // la même avec et sans id : l'alerte ne sonne pas deux fois
+      motif: estCritique(a) ? 'critique' : estClinique(a) ? 'avertissement' : 'technique', escalade: niveauEscalade(a),
     })), initial);
   }
   function appliquerAlertesGlobales() {
@@ -794,7 +808,8 @@
         : `${abreviation(a.type, a.libelle)} ${a.niveau === 'HAUTE' ? 'trop haute' : 'trop basse'} : ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`;
     $('urgence-detail').textContent = `Ch. ${a.chambre}${s ? ` · ${s.nom.toLocaleUpperCase('fr-FR')} ${s.prenom}` : ''} · depuis ${
       duree(Date.now() - a.debut)}${niveauEscalade(a) ? ' · sans réponse' : ''}`;
-    $('urgence-acquitter').disabled = a.id == null;   // pas encore enregistrée en base
+    $('urgence-acquitter').disabled = acquittementDemande(a);
+    $('urgence-acquitter').textContent = acquittementDemande(a) ? 'Envoi…' : 'Acquitter';
   }
 
   /**
@@ -1076,8 +1091,9 @@
           + (niveauEscalade(a) === ESCALADE_MEDECIN ? ' · médecin appelé' : niveauEscalade(a) ? ' · sans réponse, rappel envoyé' : '');
       const bouton = $('detail-acquitter');
       const deja = actives.every((x) => acquittees.has(x.id));
-      bouton.disabled = deja || actives.every((x) => x.id == null);
-      bouton.textContent = deja ? 'Acquittée' : 'Acquitter';
+      const envoi = !deja && actives.every((x) => acquittees.has(x.id) || acquittementDemande(x));
+      bouton.disabled = deja || envoi;
+      bouton.textContent = deja ? 'Acquittée' : envoi ? 'Envoi…' : 'Acquitter';
     }
     const liste = [...alertes.values()].filter((x) => x.patientId === c.patientId).sort((x, y) => y.debut - x.debut);
     const ul = $('detail-alertes');
@@ -1177,17 +1193,24 @@
   /**
    * Acquittement enregistré par le serveur (qui, quand), noté au journal d'audit et diffusé à tous les écrans :
    * l'infirmière du poste voisin voit tout de suite que l'alerte est prise en compte.
+   * Une alerte qui n'a pas encore son numéro est retenue, et acquittée dès qu'il arrive (recevoirAlerte). D'ici là elle
+   * continue de sonner : les autres écrans ne savent pas encore que quelqu'un s'en occupe.
    */
   async function acquitter(liste, chambre) {
     let ok = 0;
+    let retenues = 0;
     for (const a of liste) {
-      if (a.id == null || acquittees.has(a.id)) continue;
+      const id = a.id ?? numeros.get(cleProvisoire(a));   // numéro arrivé entre l'appui et le relâchement
+      if (id == null) { aAcquitter.add(cleProvisoire(a)); retenues++; continue; }
+      if (acquittees.has(id)) continue;
       try {
-        const r = await poster('/api/alertes/acquitter', { id: a.id });
+        const r = await poster('/api/alertes/acquitter', { id });
         if (!r) return;
         if (r.ok) { recevoirAcquittement(await r.json()); ok++; }
       } catch (e) { console.error('acquittement impossible', e); }
     }
+    if (retenues) majAlertesGlobales();
+    if (retenues && !ok) return;   // le résultat sera annoncé à l'envoi
     annoncer('annonce-info', ok ? `Alerte acquittée, chambre ${chambre}` : `Acquittement impossible, chambre ${chambre}`);
   }
 
