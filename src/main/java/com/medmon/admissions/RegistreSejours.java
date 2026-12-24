@@ -319,8 +319,12 @@ public final class RegistreSejours implements ConsommateurAdmissions {
                 + ",\"patient\":" + com.medmon.web.Json.texte(s.patient().nomAffiche());
     }
 
+    /** La liste a changé pendant un recensement : les écrans l'apprennent à la fin du dernier. */
+    private boolean refuseesAPublier;
+
     private void publierRefusees() {
         if (recensements.isEmpty()) publier("lits", jsonRefusees());
+        else refuseesAPublier = true;
     }
 
     /** Séjours en attente d'un lit occupé. */
@@ -631,7 +635,8 @@ public final class RegistreSejours implements ConsommateurAdmissions {
             for (Sejour s : enAttenteDeLit()) if (s.unite().equals(unite) && !vus.contains(s.id())) abandonnerRefusee(s.id(), maintenant);
             int clos = 0;
             for (Sejour s : List.copyOf(parId.values())) {
-                if (s.unite().equals(unite) && !vus.contains(s.id())) {
+                // Absent d'ici mais annoncé dans un autre service dont le lit est encore occupé : il n'est pas parti.
+                if (s.unite().equals(unite) && !vus.contains(s.id()) && refusees.de(s.id()) == null) {
                     clore(s, MotifSortie.SORTIE_NON_TRANSMISE, maintenant);
                     clos++;
                 }
@@ -649,6 +654,9 @@ public final class RegistreSejours implements ConsommateurAdmissions {
                     noterRefus(r.sejour(), occupant(r.sejour()));
                     refusees.ajouter(new AdmissionsRefusees.Refus(r.sejour(), r.depuis(), true));
                 }
+            }
+            if (attente || refuseesAPublier) {
+                refuseesAPublier = false;
                 publierRefusees();
             }
         } finally {

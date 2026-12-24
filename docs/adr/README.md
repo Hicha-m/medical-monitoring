@@ -39,5 +39,6 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0031](0031-etat-des-moniteurs.md) | État des moniteurs, déduit et non stocké | Acceptée |
 | [0032](0032-numero-de-sequence.md) | Numéro de séquence dans chaque message, pour compter les mesures perdues | Acceptée |
 | [0033](0033-alerte-affichee-avant-la-base.md) | Une alerte s'affiche avant d'être écrite en base | Acceptée |
+| [0037](0037-deux-services.md) | Deux services, réanimation adulte et USC, et transfert de l'un à l'autre | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).

@@ -180,15 +180,44 @@ public final class ServeurRegie implements AutoCloseable {
         repondreJson(ex, ok ? 200 : 404, ok ? "{\"ok\":true}" : Json.erreur("lit inconnu ou déjà occupé"));
     }
 
-    /** POST /api/transferer : appareil=APP-101, vers=APP-104 (lit vide) : le patient change de lit et de moniteur. */
+    /**
+     * POST /api/transferer : appareil=APP-101 et vers=APP-104 (lit vide), ou service=REA (le poste choisit le lit) : le
+     * patient change de lit et de moniteur.
+     */
     private void transferer(HttpExchange ex) throws IOException {
         Map<String, String> f = formulaireCommande(ex);
         if (f == null) return;
         var h = hopital;
         String de = f.getOrDefault("appareil", ""), vers = f.getOrDefault("vers", "");
+        if (f.containsKey("service")) {
+            transfererVersService(ex, h, de, f.get("service"));
+            return;
+        }
         boolean ok = h != null && h.transferer(de, vers);
         if (ok) journal.noter(utilisateur(ex), de, "transfert vers " + vers);
         repondreJson(ex, ok ? 200 : 404, ok ? "{\"ok\":true}" : Json.erreur("il faut un patient et un lit d'arrivée vide"));
+    }
+
+    private void transfererVersService(HttpExchange ex, com.medmon.simulateur.HopitalSimule h, String de, String service)
+            throws IOException {
+        com.medmon.patients.UniteSoins unite;
+        try {
+            unite = com.medmon.patients.UniteSoins.valueOf(service);
+        } catch (IllegalArgumentException e) {
+            repondreJson(ex, 400, Json.erreur("service inconnu"));
+            return;
+        }
+        if (h == null || h.sejourDe(de).isEmpty()) {
+            repondreJson(ex, 404, Json.erreur("aucun patient dans ce lit"));
+            return;
+        }
+        var place = h.transfererVers(de, unite);
+        if (place.isEmpty()) {
+            repondreJson(ex, 409, Json.erreur(unite.libelle() + " : aucun lit libre"));
+            return;
+        }
+        journal.noter(utilisateur(ex), de, "transfert vers " + unite + ", chambre " + place.get().chambre());
+        repondreJson(ex, 200, "{\"ok\":true,\"chambre\":" + Json.texte(place.get().chambre()) + "}");
     }
 
     // ------------------------------------------------------------------ lecture
@@ -246,6 +275,8 @@ public final class ServeurRegie implements AutoCloseable {
         sb.append("{\"patient\":").append(Json.texte(a.patientId()))
           .append(",\"enVeille\":").append(a.enVeille());
         if (h != null) {
+            h.uniteDe(a.appareilId()).ifPresent(u -> sb.append(",\"unite\":").append(Json.texte(u.name()))
+                    .append(",\"uniteLibelle\":").append(Json.texte(u.libelle())));
             var s = h.sejourDe(a.appareilId());
             if (s.isPresent()) {
                 var p = s.get().patient();

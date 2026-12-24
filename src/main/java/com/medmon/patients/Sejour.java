@@ -46,6 +46,12 @@ public record Sejour(String id, Patient patient, String unite, String chambre, S
                 modeEntree, admission, sortiePrevue, sortie, motifSortie);
     }
 
+    /** Même séjour, suivi par un autre médecin jusqu'à une nouvelle date de sortie prévue (changement de service). */
+    public Sejour avecSuite(String autreMedecin, Instant nouvelleSortiePrevue) {
+        return new Sejour(id, patient, unite, chambre, lit, appareilId, pathologie, motif, autreMedecin, modeEntree,
+                admission, nouvelleSortiePrevue, sortie, motifSortie);
+    }
+
     /** Jour d'hospitalisation : J0 le jour de l'admission. */
     public long jour(Instant maintenant) { return Duration.between(admission, maintenant).toDays(); }
 
