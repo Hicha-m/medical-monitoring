@@ -42,7 +42,7 @@ import java.util.regex.Pattern;
  * <ul>
  *   <li>{@code GET /} et fichiers statiques du classpath {@code /web/}</li>
  *   <li>{@code GET /events} : flux SSE (mesures et alertes)</li>
- *   <li>{@code GET /api/ondes?patient=...} : courbes ECG et pouls d'un patient en direct (SSE, ADR 0034)</li>
+ *   <li>{@code GET /api/ondes?patient=...} : courbes ECG et pouls d'un patient en direct (SSE, ADR 0035)</li>
  *   <li>{@code GET /api/alertes/actives} : alertes en cours (JSON)</li>
  *   <li>{@code GET /api/historique?patient=PAT-001&type=FREQUENCE_CARDIAQUE&minutes=10} : mesures (JSON)</li>
  *   <li>{@code GET /api/tendance?patient=PAT-001&type=SATURATION_OXYGENE&heures=48} : résumés par minute
@@ -52,7 +52,7 @@ import java.util.regex.Pattern;
  *   <li>{@code GET /api/seuils/service} : seuils de tout le service ; {@code /effet} : patients qu'un changement
  *       toucherait ; {@code POST .../regler} : les règle (ADR 0027)</li>
  *   <li>{@code GET /api/escalades} : alertes restées sans réponse (ADR 0023)</li>
- *   <li>{@code GET /api/export/bilan?sejour=ID} : bilan du séjour en PDF, réservé au médecin (ADR 0035)</li>
+ *   <li>{@code GET /api/export/bilan?sejour=ID} : bilan du séjour en PDF, réservé au médecin (ADR 0036)</li>
  *   <li>{@code GET /fhir/...} et {@code GET /hl7/oru?patient=...} : export aux formats standard (ADR 0024)</li>
  * </ul>
  * Une requête = un thread virtuel : les connexions SSE, qui restent ouvertes, ne coûtent presque rien.
@@ -159,6 +159,7 @@ public final class ServeurWeb implements AutoCloseable {
         serveur.createContext("/api/sejours/termines", protege(this::sejoursTermines));
         serveur.createContext("/api/sejours/bilan", protege(this::bilanSejour));
         serveur.createContext("/api/sejours/mouvements", protege(this::mouvementsSejour));
+        serveur.createContext("/api/liaison", protege(this::liaison));
         serveur.createContext("/api/alertes/contexte", protege(this::contexteAlerte));
         serveur.createContext("/api/escalades", protege(this::escalades));
         serveur.createContext("/api/export/bilan", protege(Droit.EXPORTER, this::exporterBilan));
@@ -215,6 +216,38 @@ public final class ServeurWeb implements AutoCloseable {
         this.seuils = Objects.requireNonNull(source, "source");
     }
 
+    private volatile java.util.function.Supplier<java.util.List<com.medmon.modele.Alerte>> alertesNonEnregistrees =
+            java.util.List::of;
+
+    /** Alertes affichées avant leur écriture en base (ADR 0033) : ajoutées, sans id, à ce que la base répond. */
+    public void definirAlertesNonEnregistrees(java.util.function.Supplier<java.util.List<com.medmon.modele.Alerte>> source) {
+        this.alertesNonEnregistrees = Objects.requireNonNull(source, "source");
+    }
+
+    /**
+     * Les alertes de la base, précédées de celles qui n'y sont pas encore. La mémoire est lue <b>avant</b> la base :
+     * une alerte enregistrée entre les deux lectures est dans les deux (on garde celle de la base), jamais dans aucune.
+     */
+    private java.util.List<com.medmon.modele.Alerte> avecNonEnregistrees(boolean activesSeulement,
+            java.util.function.Supplier<java.util.List<com.medmon.modele.Alerte>> base) {
+        var enAttente = alertesNonEnregistrees.get();
+        var enBase = base.get();
+        if (enAttente.isEmpty()) return enBase;
+        var connues = new java.util.HashSet<java.util.List<Object>>();
+        for (var a : enBase) connues.add(identite(a));
+        var toutes = new java.util.ArrayList<com.medmon.modele.Alerte>();
+        for (var a : enAttente) {
+            if ((a.estActive() || !activesSeulement) && !connues.contains(identite(a))) toutes.add(a);
+        }
+        toutes.addAll(enBase);
+        return toutes;
+    }
+
+    /** Ce qui reconnaît une alerte avant et après avoir reçu son id (à la milliseconde, comme la page). */
+    private static java.util.List<Object> identite(com.medmon.modele.Alerte a) {
+        return java.util.List.of(a.patientId(), a.type(), a.niveau(), a.gravite(), a.debut().toEpochMilli());
+    }
+
     /** Branche les acquittements partagés et le journal d'audit (à appeler avant {@link #demarrer()}). */
     public void definirTraces(com.medmon.persistance.TraceRepository traces) {
         this.traces = Objects.requireNonNull(traces, "traces");
@@ -247,6 +280,13 @@ public final class ServeurWeb implements AutoCloseable {
     public void definirOndes(FluxOndes flux) { this.fluxOndes = Objects.requireNonNull(flux, "flux"); }
 
     private volatile com.medmon.admissions.RegistreSejours registre;
+
+    private volatile com.medmon.reception.SuiviSequences sequences;
+
+    /** Mesures perdues par moniteur, pour {@code /api/liaison}. */
+    public void definirSequences(com.medmon.reception.SuiviSequences sequences) {
+        this.sequences = Objects.requireNonNull(sequences, "sequences");
+    }
 
     /** Branche les séjours en cours : liste, seuils réglés à la main et seuils effectifs d'un séjour. */
     public void definirRegistre(com.medmon.admissions.RegistreSejours registre) {
@@ -341,7 +381,7 @@ public final class ServeurWeb implements AutoCloseable {
         tenirFlux(ex, diffuseur::inscrire, diffuseur::retirer);
     }
 
-    /** GET /api/ondes?patient=IPP : courbes ECG et pouls de ce patient en direct (événements « onde », ADR 0034). */
+    /** GET /api/ondes?patient=IPP : courbes ECG et pouls de ce patient en direct (événements « onde », ADR 0035). */
     private void ondes(HttpExchange ex) throws IOException {
         FluxOndes flux = fluxOndes;
         String patient = parametres(ex.getRequestURI().getRawQuery()).get("patient");
@@ -404,7 +444,7 @@ public final class ServeurWeb implements AutoCloseable {
 
     private void alertesActives(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
-        repondreJson(ex, 200, Json.alertes(alertes.actives()));
+        repondreJson(ex, 200, Json.alertes(avecNonEnregistrees(true, alertes::actives)));
     }
 
     /** 503 quand le poste ne remplit plus son rôle : un superviseur externe n'a que le code HTTP à regarder. */
@@ -428,7 +468,8 @@ public final class ServeurWeb implements AutoCloseable {
             repondreJson(ex, 400, Json.erreur("'heures' doit être entre 1 et 168"));
             return;
         }
-        repondreJson(ex, 200, Json.alertes(alertes.recentes(Instant.now().minus(Duration.ofHours(heures)))));
+        Instant depuis = Instant.now().minus(Duration.ofHours(heures));
+        repondreJson(ex, 200, Json.alertes(avecNonEnregistrees(false, () -> alertes.recentes(depuis))));
     }
 
     private void seuilsCourants(HttpExchange ex) throws IOException {
@@ -561,6 +602,18 @@ public final class ServeurWeb implements AutoCloseable {
             return;
         }
         repondreJson(ex, 200, Json.tableau(depotSejours.mouvements(id), Json::mouvement));
+    }
+
+    /** GET /api/liaison?patient=ID : mesures reçues et perdues par le moniteur du patient ({@code null} : non numérotées). */
+    private void liaison(HttpExchange ex) throws IOException {
+        if (!methodeLecture(ex)) return;
+        String patient = parametres(ex.getRequestURI().getRawQuery()).get("patient");
+        if (patient == null) {
+            repondreJson(ex, 400, Json.erreur("'patient' est obligatoire"));
+            return;
+        }
+        var s = sequences;
+        repondreJson(ex, 200, s == null ? "null" : s.duPatient(patient).map(Json::liaison).orElse("null"));
     }
 
     /** GET /api/alertes/contexte?id=N : l'alerte et les mesures de tous les paramètres 5 min avant et après. */

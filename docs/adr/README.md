@@ -37,7 +37,10 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0029](0029-reseaux-docker.md) | Deux réseaux Docker, images à version fixe | Acceptée |
 | [0030](0030-lit-deja-occupe.md) | Deuxième patient sur un lit occupé : refusé et mis en attente | Acceptée |
 | [0031](0031-etat-des-moniteurs.md) | État des moniteurs, déduit et non stocké | Acceptée |
-| [0034](0034-courbes-en-direct.md) | Courbes ECG et pouls en direct, à la demande, jamais enregistrées | Acceptée |
-| [0035](0035-bilan-pdf.md) | Bilan du séjour en PDF, écrit sans bibliothèque | Acceptée |
+| [0032](0032-numero-de-sequence.md) | Numéro de séquence dans chaque message, pour compter les mesures perdues | Acceptée |
+| [0033](0033-alerte-affichee-avant-la-base.md) | Une alerte s'affiche avant d'être écrite en base | Acceptée |
+| [0034](0034-migrations-numerotees.md) | Migrations numérotées du schéma, sans dépendance | Acceptée |
+| [0035](0035-courbes-en-direct.md) | Courbes ECG et pouls en direct, à la demande, jamais enregistrées | Acceptée |
+| [0036](0036-bilan-pdf.md) | Bilan du séjour en PDF, écrit sans bibliothèque | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).

@@ -105,6 +105,8 @@ final class RoutesAdmin {
 
     private String appareils() {
         return "{\"connectes\":" + Json.tableau(reception.liaisons(), l -> "{\"appareil\":" + Json.texte(l.appareilId())
+                + ",\"perdues\":" + reception.sequences().deLAppareil(l.appareilId())
+                        .map(s -> Long.toString(s.perdues())).orElse("null")
                 + ",\"serie\":" + Json.texte(l.serie()) + ",\"expiration\":" + Json.instant(l.expiration())
                 + ",\"depuis\":" + Json.instant(l.depuis()) + ",\"adresse\":" + Json.texte(l.adresse()) + "}")
                 + ",\"revoques\":" + Json.tableau(revocations.liste(), r -> "{\"appareil\":" + Json.texte(r.appareilId())
