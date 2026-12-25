@@ -107,9 +107,24 @@ public final class Simulateur {
         hopital.relierSih(liaison::envoyer);
         Thread.ofVirtual().name("liaison-sih").start(liaison);
         hopital.demarrer();
+        laisserPasserLesAdmissions(liaison, appareils.size());
         JOURNAL.info(() -> String.format("Hôpital simulé : %d lits, occupés %s, durées de séjour accélérées x%s",
                 appareils.size(), hopital.occupation(), reglages.acceleration()));
         return hopital;
+    }
+
+    /**
+     * Comme à l'hôpital, le patient est admis avant que son moniteur soit branché. Les deux ont leur propre connexion :
+     * sans cette pause, au lancement, une première mesure peut dépasser l'admission et être jugée avec les seuils par
+     * défaut. Poste injoignable : les moniteurs démarrent quand même au bout de 5 s.
+     */
+    private static void laisserPasserLesAdmissions(LiaisonSih liaison, int lits) {
+        try {
+            for (int i = 0; i < 50 && !liaison.connectee(); i++) Thread.sleep(100);
+            if (liaison.connectee()) Thread.sleep(Math.min(3000, 1000 + 10L * lits));   // le poste enregistre chaque admission en base
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**
