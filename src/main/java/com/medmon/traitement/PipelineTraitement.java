@@ -433,6 +433,34 @@ public final class PipelineTraitement implements ConsommateurMesures {
     }
 
     /**
+     * Change les seuils d'un patient (admission, réglage d'un médecin) et juge tout de suite ses dernières mesures avec
+     * eux. Le moniteur et le SIH ont chacun leur connexion : une première tension peut arriver juste avant l'admission et
+     * lever une alerte avec les seuils par défaut. Sans cela, l'alerte fausse resterait jusqu'à la tension suivante (30 s),
+     * et une valeur anormale pour ce patient seulement attendrait autant. Rien n'est retenu en attendant l'admission :
+     * une alerte réelle n'est ni retardée ni masquée (ADR 0017).
+     */
+    public void definirSeuilsPatient(String patientId, Map<com.medmon.modele.TypeParametre, com.medmon.modele.Seuil> seuils) {
+        java.util.List<ReentrantLock> verrous = new java.util.ArrayList<>();
+        for (var t : com.medmon.modele.TypeParametre.values()) verrous.add(verrou(patientId + "|" + t.name()));
+        verrous.forEach(ReentrantLock::lock);
+        try {
+            var avant = moteur.seuilsPour(patientId);
+            moteur.definirSeuilsPatient(patientId, seuils);
+            for (var t : com.medmon.modele.TypeParametre.values()) {
+                DernierSignal d = derniersSignaux.get(patientId + "|" + t.name());
+                // Seuil inchangé : l'alerte garde ses délais. Signal perdu : la valeur est trop vieille pour juger.
+                if (d == null || Objects.equals(avant.get(t), seuils.get(t)) || moteur.signalEstPerdu(patientId, t)) continue;
+                ResultatEvaluation r = moteur.reevaluer(d.mesure(), Instant.now());
+                r.alerteFermee().ifPresent(this::traiterFermeture);
+                r.alerteOuverte().ifPresent(this::traiterOuverture);
+            }
+        } finally {
+            verrous.forEach(ReentrantLock::unlock);
+        }
+        demanderEcriture();
+    }
+
+    /**
      * Le patient a changé de lit (transfert) : ses alertes en cours et ses dernières valeurs le suivent, sur les écrans
      * et en base.
      */

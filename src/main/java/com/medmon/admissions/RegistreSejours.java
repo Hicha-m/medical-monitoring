@@ -354,7 +354,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
         }
         sortis.remove(ipp);
         chargerReglages(s);
-        moteur.definirSeuilsPatient(ipp, seuilsDe(s));
+        pipeline.definirSeuilsPatient(ipp, seuilsDe(s));
         if (s.appareilId() != null) attacherLiberer(s.appareilId(), ipp, s.chambre());
     }
 
@@ -407,7 +407,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
 
     /**
      * Règle à la main les seuils d'un paramètre (ADR 0025). Écrit en base d'abord : un réglage qui ne survivrait pas
-     * à un redémarrage est refusé plutôt qu'appliqué. Vaut dès la prochaine mesure, sur tous les écrans.
+     * à un redémarrage est refusé plutôt qu'appliqué. Vaut tout de suite, sur tous les écrans.
      *
      * @throws IllegalArgumentException patient sans séjour, paramètre non surveillé ou seuils refusés
      */
@@ -513,7 +513,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
 
     /** Un seul événement pour tout le service : à 1 000 patients, un par séjour ferait plusieurs Mo par écran. */
     private void appliquerSeuilsService() {
-        for (Sejour s : parId.values()) moteur.definirSeuilsPatient(s.patient().ipp(), seuilsDe(s));
+        for (Sejour s : parId.values()) pipeline.definirSeuilsPatient(s.patient().ipp(), seuilsDe(s));
         publier("seuils", jsonSeuilsService());
     }
 
@@ -572,7 +572,7 @@ public final class RegistreSejours implements ConsommateurAdmissions {
     }
 
     private void appliquerSeuils(Sejour s) {
-        moteur.definirSeuilsPatient(s.patient().ipp(), seuilsDe(s));
+        pipeline.definirSeuilsPatient(s.patient().ipp(), seuilsDe(s));
         publier("sejour", json(s, horloge.instant()));
     }
 

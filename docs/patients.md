@@ -122,7 +122,7 @@ Depuis la régie (port 8444) : « En réanimation » ou « Vers l'USC », « Fai
 | Mesures d'un appareil affecté à personne, ou de l'ancien moniteur après un transfert | refusées : seul l'appareil du séjour parle pour le patient ([ADR 0028](adr/0028-ordre-des-mesures-et-transferts.md)) | `RecetteDevTest` DEV-02, DEV-06 |
 | Transfert dans une autre chambre ou un autre service | même séjour : alertes, valeurs et courbes suivent, les places successives sont gardées, audit `TRANSFERT` | `RecetteDevTest` DEV-06, `e2e/parcours.js` 14 bis |
 | Mesure reçue deux fois, ou après une plus récente | doublon ignoré ; mesure en retard gardée dans la courbe, sans effet sur la valeur actuelle ni les alertes | `RecetteDevTest` DEV-03, `PipelineTraitementTest` |
-| Mesures d'un patient sans admission | surveillé avec les seuils par défaut, carte « non identifié » | `RegistreSejours.signalAttendu` |
+| Mesures d'un patient sans admission | surveillé avec les seuils par défaut, carte « non identifié » ; à l'admission, ses dernières valeurs sont jugées de nouveau avec ses seuils | `RegistreSejoursTest.uneAlerteLeveeAvantLAdmission…` |
 | Un moniteur envoie `SORTIE` ou `ADMISSION` | refusé : seul le certificat `CN=SIH` le peut (`messagesSihRefuses`) | `TlsMutuelTest.seulLeCertificatDuSih…` |
 | Texte piégé dans un nom (balise, caractère de contrôle, `;`, `|`) | ligne refusée en entier | `CodecAdmissionTest` |
 | Base de données en panne pendant une admission ou une sortie | le patient est surveillé quand même avec ses seuils ; le prochain recensement réécrit la base | `RegistreSejoursTest.baseEnPanne…` |

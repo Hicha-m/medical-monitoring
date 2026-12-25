@@ -49,15 +49,20 @@ class RegistreSejoursTest {
     private ControlesMesures.Attaches attaches;
     private RegistreSejours registre;
 
+    /** Comme au démarrage du poste : chaque moteur a son pipeline. */
+    private PipelineTraitement pipelineDe(MoteurAlertes m) {
+        return new PipelineTraitement(m, base.mesures(), base.alertes(), new DiffuseurEvenements() {
+            @Override public void publierMesure(Mesure mesure) { }
+            @Override public void publierAlerte(Alerte a) { }
+        });
+    }
+
     @BeforeEach
     void preparer() {
         Configuration config = Configuration.charger(null);
         base = new MemoireFabrique();
         moteur = new MoteurAlertes(config.seuils(), config.reglesAlerte());
-        pipeline = new PipelineTraitement(moteur, base.mesures(), base.alertes(), new DiffuseurEvenements() {
-            @Override public void publierMesure(Mesure m) { }
-            @Override public void publierAlerte(Alerte a) { }
-        });
+        pipeline = pipelineDe(moteur);
         attaches = new ControlesMesures.Attaches();
         registre = new RegistreSejours(base.sejours(), base.reglagesSeuils(), moteur, pipeline, attaches, base.traces(), horloge);
         registre.definirPublication((nom, json) -> publies.add(nom));
@@ -79,6 +84,42 @@ class RegistreSejoursTest {
 
     private long alertesDe(Sejour s) {
         return moteur.alertesActives().stream().filter(a -> a.patientId().equals(s.patient().ipp())).count();
+    }
+
+    private void tension(Sejour s, double valeur) {
+        pipeline.consommer(new Mesure(s.appareilId(), s.patient().ipp(), s.chambre(), TypeParametre.PRESSION_SYSTOLIQUE,
+                valeur, horloge.instant()));
+    }
+
+    /** Vu au démarrage : la première tension dépasse l'admission et est jugée avec les seuils par défaut (100–140). */
+    @Test
+    void uneAlerteLeveeAvantLAdmissionSeFermeAvecLesSeuilsDuPatient() {
+        Sejour s = sejour("S-1", "101", "APP-101", Pathologie.INSUFFISANCE_RENALE);   // tension normale jusqu'à 165
+        tension(s, 140.15);
+        assertEquals(1, alertesDe(s), "patient inconnu : on alerte sans attendre");
+        registre.admettre(s);
+        assertEquals(0, alertesDe(s), "normale pour lui : fermée dès l'admission, sans attendre la tension suivante");
+        assertTrue(base.alertes().actives().isEmpty());
+    }
+
+    @Test
+    void uneAlerteReelleSurvitALAdmission() {
+        Sejour s = sejour("S-1", "101", "APP-101", Pathologie.INSUFFISANCE_RENALE);
+        tension(s, 195);
+        registre.admettre(s);
+        assertEquals(1, alertesDe(s), "195 est aussi trop haut avec ses seuils");
+        Alerte a = moteur.alertesActives().get(0);
+        registre.admettre(s);   // recensement : mêmes seuils
+        assertEquals(List.of(a), moteur.alertesActives(), "ni fermée ni rouverte");
+    }
+
+    @Test
+    void uneValeurAnormalePourCePatientSeulementAlerteDesLAdmission() {
+        Sejour s = sejour("S-1", "101", "APP-101", Pathologie.SEPSIS);   // tension basse dès 105
+        tension(s, 102);
+        assertEquals(0, alertesDe(s), "normale avec les seuils par défaut");
+        registre.admettre(s);
+        assertEquals(1, alertesDe(s), "sans attendre la tension suivante");
     }
 
     @Test
@@ -325,7 +366,7 @@ class RegistreSejoursTest {
         Sejour s = sejour("S-1", "101", "APP-101", Pathologie.FIBRILLATION_ATRIALE);
         registre.admettre(s);
         MoteurAlertes neuf = new MoteurAlertes(moteur.seuils(), moteur.regles());
-        RegistreSejours apres = new RegistreSejours(base.sejours(), base.reglagesSeuils(), neuf, pipeline, attaches, base.traces(), horloge);
+        RegistreSejours apres = new RegistreSejours(base.sejours(), base.reglagesSeuils(), neuf, pipelineDe(neuf), attaches, base.traces(), horloge);
         assertEquals(1, apres.charger());
         assertEquals(120, neuf.seuilsPour(s.patient().ipp()).get(FC).max());
     }
@@ -344,7 +385,7 @@ class RegistreSejoursTest {
         registre.admettre(s);
         assertEquals(130, moteur.seuilsPour(ipp).get(FC).max(), "un message du SIH n'efface pas le réglage");
         MoteurAlertes neuf = new MoteurAlertes(moteur.seuils(), moteur.regles());
-        new RegistreSejours(base.sejours(), base.reglagesSeuils(), neuf, pipeline, attaches, base.traces(), horloge).charger();
+        new RegistreSejours(base.sejours(), base.reglagesSeuils(), neuf, pipelineDe(neuf), attaches, base.traces(), horloge).charger();
         assertEquals(130, neuf.seuilsPour(ipp).get(FC).max(), "gardé après un redémarrage");
 
         assertTrue(registre.retablirSeuil(ipp, FC));
@@ -433,7 +474,7 @@ class RegistreSejoursTest {
         assertTrue(registre.jsonSeuilsService().contains("\"FREQUENCE_CARDIAQUE\":{\"par\":\"medecin\""));
 
         MoteurAlertes neuf = new MoteurAlertes(configuration, moteur.regles());
-        RegistreSejours apres = new RegistreSejours(base.sejours(), base.reglagesSeuils(), neuf, pipeline, attaches, base.traces(), horloge);
+        RegistreSejours apres = new RegistreSejours(base.sejours(), base.reglagesSeuils(), neuf, pipelineDe(neuf), attaches, base.traces(), horloge);
         apres.charger();
         assertEquals(110, neuf.seuilsPour(ipp).get(FC).max(), "gardé après un redémarrage");
         apres.reglerSeuilService(configuration.get(FC), "medecin");
