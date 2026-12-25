@@ -37,8 +37,8 @@ flowchart LR
     W --> DB
 ```
 
-Règle centrale : **l'écran d'abord**. Une mesure part vers les navigateurs avant toute écriture en base, et une
-alerte n'attend jamais la file d'écriture des mesures.
+Règle centrale : **l'écran d'abord**. Une mesure ou une alerte part vers les navigateurs avant toute écriture en
+base, et les alertes ont leur propre file d'écriture ([ADR 0033](adr/0033-alerte-affichee-avant-la-base.md)).
 
 ## 2. Paquets Java
 
@@ -47,21 +47,24 @@ flowchart TB
     app["app<br/>Application, PosteSurveillance : assemblage"]
     config["config<br/>Configuration validée au démarrage"]
     reception["reception<br/>ServeurReception, ContexteTls"]
-    protocole["protocole<br/>CodecMessage"]
+    protocole["protocole<br/>CodecMessage, CodecOnde"]
     traitement["traitement<br/>PipelineTraitement, MoteurAlertes, ReglesAlerte"]
     persistance["persistance<br/>interfaces + jdbc, postgres, sqlite, memoire, EcrivainParLots"]
-    web["web<br/>ServeurWeb, DiffuseurSse, Json"]
+    web["web<br/>ServeurWeb, Acces, Routes…, DiffuseurSse, Json"]
     securite["securite<br/>Authentification, MotsDePasse"]
     modele["modele<br/>Mesure, Alerte, Seuil, Gravite..."]
     admissions["admissions<br/>RegistreSejours : séjours en cours, seuils du patient"]
     patients["patients<br/>Patient, Sejour, Pathologie, CodecAdmission"]
     interop["interop<br/>export FHIR R4 et HL7 v2"]
+    export["export<br/>bilan du séjour en PDF"]
     diffusion["diffusion<br/>DiffuseurEvenements (interface)"]
     simulateur["simulateur<br/>appareils, SIH et régie<br/>(programme client séparé)"]
 
     app --> config & reception & traitement & persistance & web & securite & admissions
     admissions --> patients & persistance & traitement
     web --> diffusion
+    web --> export
+    export --> modele & patients
     interop --> web & persistance & patients
     traitement --> diffusion
     simulateur --> patients
@@ -74,6 +77,53 @@ flowchart TB
 
 Le traitement ne dépend que d'interfaces (`MesureRepository`, `AlerteRepository`, `DiffuseurEvenements`) :
 on change de base ou de mode de diffusion sans toucher au moteur d'alertes, et les tests utilisent des faux en mémoire.
+
+### Le serveur web, une classe par sujet
+
+Une requête suit toujours le même chemin, du haut vers le bas ([ADR 0038](adr/0038-decoupage-serveur-web-et-page.md)) :
+
+```mermaid
+flowchart TB
+    SW["ServeurWeb<br/>ouvre le port HTTPS, installe les routes"]
+    AC["Acces<br/>session valable ? le rôle a-t-il ce droit ?<br/>note au journal d'audit"]
+    subgraph routes["Routes : une classe par sujet"]
+        RF["RoutesFlux<br/>/events, /api/ondes"]
+        RM["RoutesMesures<br/>historique, tendance"]
+        RA["RoutesAlertes<br/>alertes, acquittement"]
+        RJ["RoutesSejours<br/>présents, sortis, bilan"]
+        RS["RoutesSeuils<br/>patient, service"]
+        RE["RoutesExport<br/>PDF, FHIR, HL7"]
+        RC["RoutesSession, RoutesAdmin,<br/>RoutesLits, PagesStatiques"]
+    end
+    SO["SourcesWeb<br/>ce que les routes lisent : dépôts, seuils, séjours"]
+    H["Http<br/>lire la requête, répondre en JSON"]
+    SW --> AC --> routes
+    routes --> SO
+    routes --> H
+```
+
+### La page du tableau de bord, un module par sujet
+
+`app.js` branche les boutons et démarre ; le reste est dans `web/tableau/` (modules JavaScript du navigateur, sans outil de
+construction).
+
+```mermaid
+flowchart LR
+    EV["/events"] --> FL["flux.js<br/>connexion, aiguillage"]
+    FL --> REC["mesures.js, alertes.js,<br/>sejours.js, seuils.js"]
+    REC -- "modifient" --> ET["etat.js<br/>chambres, alertes, séjours"]
+    ET -- "lu 30 fois par seconde au plus" --> RE["rendu.js<br/>redessine ce qui a changé"]
+    RE --> VUES["cartes.js, bandeau.js,<br/>journal.js, detail.js"]
+    REC --> SON["son.js<br/>alarme"]
+```
+
+| Question du jury | Fichier à ouvrir |
+| --- | --- |
+| Qui a le droit de voir un patient ? | `Acces.java`, méthode `protege` |
+| Comment une mesure arrive à l'écran ? | `RoutesFlux.java`, puis `flux.js`, `mesures.js`, `rendu.js` |
+| Que se passe-t-il quand on acquitte ? | `alertes.js` (`acquitter`), puis `RoutesAlertes.java` (`acquitter`) |
+| Comment la courbe est dessinée ? | `courbes.js`, fonction `tracerSerie` |
+| Comment un médecin règle un seuil ? | `seuils.js`, puis `RoutesSeuils.java` |
 
 ## 3. Parcours d'une mesure
 
@@ -89,7 +139,7 @@ sequenceDiagram
     participant E as Écrivain par lots
     participant N as Navigateur
 
-    A->>R: ligne MESURE v1 APP-101 PAT-001 FC 72.00
+    A->>R: ligne MESURE v2 APP-101 PAT-001 FC 72.00 n° 4217
     R->>R: décode, vérifie que APP-101 = CN du certificat
     R->>P: consommer(mesure)
     P->>S: publierMesure (file du navigateur)
@@ -97,9 +147,11 @@ sequenceDiagram
     P->>M: evaluer(mesure), sous verrou (patient, type)
     alt alerte ouverte ou fermée
         M-->>P: ResultatEvaluation
-        P->>BA: ouvrir / fermer (immédiat)
-        P->>S: publierAlerte
+        P->>S: publierAlerte (sans numéro)
         S-->>N: event: alerte
+        P-)BA: file des alertes, thread ecrivain-alertes
+        BA-->>S: numéro de l'alerte
+        S-->>N: event: alerte (avec son numéro)
     end
     P->>E: enregistrer (file bornée)
     E->>E: paquet de 500 mesures ou 200 ms

@@ -10,8 +10,9 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Motifs d'hospitalisation de l'unité surveillée (une unité de surveillance continue reçoit des patients de
- * plusieurs spécialités). Chaque pathologie décide de trois choses :
+ * Motifs d'hospitalisation des deux services surveillés ({@link UniteSoins}, ADR 0037) : une unité de surveillance
+ * continue reçoit des patients de plusieurs spécialités, une réanimation ceux dont un organe est défaillant. Un patient
+ * de l'USC transféré en réanimation garde sa pathologie. Chaque pathologie décide de trois choses :
  * <ul>
  *   <li><b>la physiologie simulée</b> : valeurs de base des constantes à l'admission (un patient BPCO vit à 90 % de
  *       SpO2, un patient septique a de la fièvre et une fréquence cardiaque élevée), qui reviennent vers la normale
@@ -110,7 +111,47 @@ public enum Pathologie {
             physio("PAS 128 140", "FC 70 84"),
             seuils("PAS _ 165 _ 190", "PAD _ 100 _ 120"), 1.1, 0.02, 0.04),
     /** Code inconnu du poste (SIH plus récent) : seuils par défaut, rien de particulier. */
-    AUTRE("Autre motif", "Médecine", 3, 7, 18, 95, 0.5, 0, "", "", physio(), seuils(), 1.0, 0, 0);
+    AUTRE("Autre motif", "Médecine", 3, 7, 18, 95, 0.5, 0, "", "", physio(), seuils(), 1.0, 0, 0),
+
+    // ---- Réanimation : sources des seuils dans docs/seuils.md
+    CHOC_SEPTIQUE(UniteSoins.REA, "Choc septique", "Réanimation", 6, 12, 35, 90, 0.42, 10,
+            "Diabète de type 2;Cancer en cours de traitement;Cirrhose;Aucun antécédent notable",
+            "Noradrénaline, remplissage vasculaire, pipéracilline-tazobactam",
+            physio("FC 94 104", "PAS 106 114", "T 37.4 38.0", "FR 17 20", "SPO2 97 98.5"),
+            // Sous noradrénaline, l'objectif est une pression moyenne de 65 : 90/52 y correspond.
+            seuils("PAS 90 140 80 _", "PAD 52 _ 40 _", "FC _ 120 _ 140", "T _ 38.8 _ 40.5", "FR _ 25 _ 30"), 1.5, 0.25, 0),
+    SDRA(UniteSoins.REA, "Syndrome de détresse respiratoire aiguë, ventilation invasive", "Réanimation", 8, 15, 30, 85, 0.4, 8,
+            "Pneumopathie virale;Tabagisme;Obésité;Aucun antécédent notable",
+            "Ventilation protectrice, curarisation, décubitus ventral",
+            physio("SPO2 91.5 93.5", "FR 22 26", "FC 84 96"),
+            // Ventilation protectrice : saturation visée 88–95 %, fréquence du respirateur jusqu'à 35/min.
+            seuils("SPO2 88 100 85 _", "FR 12 30 9 35", "FC _ 115 _ 140"), 1.4, 0.25, 0),
+    ARRET_CARDIAQUE_RECUPERE(UniteSoins.REA, "Suites d'arrêt cardiaque réanimé", "Réanimation", 4, 9, 40, 85, 0.35, 6,
+            "Cardiopathie ischémique;Hypertension artérielle;Tabagisme",
+            "Sédation, contrôle de la température, noradrénaline",
+            physio("T 36.5 36.8", "SPO2 97 98.5", "PAS 112 122", "FC 70 82", "FR 15 17"),
+            // Le cerveau qui vient de souffrir ne supporte pas la fièvre : 37,5 °C au plus.
+            seuils("T _ 37.5 _ _", "SPO2 94 100 _ _"), 1.3, 0.35, 0),
+    CHOC_CARDIOGENIQUE(UniteSoins.REA, "Choc cardiogénique", "Réanimation", 5, 10, 50, 88, 0.35, 6,
+            "Infarctus du myocarde;Insuffisance cardiaque chronique;Diabète de type 2",
+            "Dobutamine, noradrénaline, furosémide",
+            physio("PAS 104 112", "FC 88 100", "SPO2 94 96", "FR 17 20"),
+            seuils("PAS 90 140 80 _", "PAD 52 _ 40 _", "FC _ 115 _ 140", "SPO2 92 100 88 _", "FR _ 25 _ 30"), 1.5, 0.3, 0),
+    TRAUMATISME_CRANIEN_GRAVE(UniteSoins.REA, "Traumatisme crânien grave", "Réanimation", 7, 14, 18, 80, 0.28, 6,
+            "Accident de la voie publique;Chute;Aucun antécédent notable",
+            "Sédation, osmothérapie, noradrénaline",
+            physio("PAS 134 142", "FC 66 78"),
+            // Une tension trop basse prive le cerveau de sang : on alerte dès 110, plus tôt que chez les autres.
+            seuils("PAS 110 160 100 180", "PAD _ 105 _ 120", "FC 55 _ 45 _"), 1.2, 0.15, 0),
+    BPCO_VENTILEE(UniteSoins.REA, "Décompensation de BPCO sous ventilation", "Réanimation", 5, 11, 55, 85, 0.4, 7,
+            "BPCO stade IV;Tabagisme ancien (50 paquets-années);Oxygène à domicile",
+            "Ventilation non invasive, salbutamol, corticoïdes",
+            physio("SPO2 90.5 92", "FR 18 21", "FC 84 95"),
+            seuils("SPO2 88 100 85 _", "FR 12 25 9 30", "FC _ 110 _ 140"), 1.3, 0.12, 0),
+    INTOXICATION(UniteSoins.REA, "Intoxication médicamenteuse avec coma", "Réanimation", 2, 4, 18, 65, 0.6, 6,
+            "Dépression;Aucun antécédent notable",
+            "Ventilation, surveillance de l'éveil",
+            physio("FC 70 82", "PAS 112 122", "FR 15 17"), seuils(), 1.0, 0.02, 0);
 
     /** Base d'une constante à l'admission : tirée entre {@code min} et {@code max}. */
     public record Base(double min, double max) {}
@@ -121,6 +162,7 @@ public enum Pathologie {
     /** Valeur spéciale : supprimer le seuil critique de ce côté. */
     static final double AUCUN = Double.NEGATIVE_INFINITY;
 
+    private final UniteSoins unite;
     private final String libelle;
     private final String service;
     private final int joursMin, joursMax, ageMin, ageMax;
@@ -138,6 +180,15 @@ public enum Pathologie {
                int frequence, String antecedents, String traitement, Map<TypeParametre, Base> physiologie,
                Map<TypeParametre, Ajustement> ajustements, double instabilite, double risqueDeces,
                double risqueReanimation) {
+        this(UniteSoins.USC, libelle, service, joursMin, joursMax, ageMin, ageMax, partFemmes, frequence, antecedents,
+                traitement, physiologie, ajustements, instabilite, risqueDeces, risqueReanimation);
+    }
+
+    Pathologie(UniteSoins unite, String libelle, String service, int joursMin, int joursMax, int ageMin, int ageMax,
+               double partFemmes, int frequence, String antecedents, String traitement, Map<TypeParametre, Base> physiologie,
+               Map<TypeParametre, Ajustement> ajustements, double instabilite, double risqueDeces,
+               double risqueReanimation) {
+        this.unite = unite;
         this.libelle = libelle;
         this.service = service;
         this.joursMin = joursMin;
@@ -155,6 +206,8 @@ public enum Pathologie {
         this.risqueReanimation = risqueReanimation;
     }
 
+    /** Service où ces patients sont admis directement. */
+    public UniteSoins unite() { return unite; }
     public String libelle() { return libelle; }
     public String service() { return service; }
     public int joursMin() { return joursMin; }

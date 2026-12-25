@@ -111,6 +111,10 @@ main { padding: 12px 16px 32px; outline: none; }
 }
 .segments button:hover { border-color: var(--texte-3); }
 .segments button[aria-pressed="true"] { background: var(--texte); border-color: var(--texte); color: var(--fond); }
+#filtres-service { gap: 0; }
+#filtres-service button { border-radius: 0; margin-left: -1px; }
+#filtres-service button:first-child { border-radius: var(--rayon) 0 0 var(--rayon); margin-left: 0; }
+#filtres-service button:last-child { border-radius: 0 var(--rayon) var(--rayon) 0; }
 .compte { font-variant-numeric: tabular-nums; }
 .recherche input, .reglage input {
   height: var(--touche); padding: 0 12px; border: 1px solid var(--filet-fort); border-radius: var(--rayon);
@@ -171,6 +175,25 @@ main { padding: 12px 16px 32px; outline: none; }
 .urgence :focus-visible, .appel-medecin :focus-visible { outline-color: currentColor; }
 @keyframes clignote { 50% { opacity: 0.25; } }
 
+/* ------------------------------------------------------------ lit déjà occupé (ADR 0030), moniteurs (ADR 0031) */
+.lits-refus { background: var(--panneau); border-bottom: 1px solid var(--signal); }
+.lit-refus { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 16px; }
+.lit-refus p { min-width: 0; color: var(--texte-2); }
+.lit-refus strong { color: var(--signal); }
+.lit-reste { padding: 0 16px 8px; color: var(--texte-3); font-size: 13px; }
+.revoir.liberer { width: min(520px, 94vw); }
+.liberer h2 { font-size: 18px; line-height: 24px; }
+.liberer p { margin: 10px 0 18px; color: var(--texte-2); }
+.filtres-moniteurs { display: flex; flex-wrap: wrap; padding: 12px 16px; }
+.tableau.moniteurs tbody tr { cursor: default; }
+.tableau.moniteurs tbody th { color: var(--texte); font-weight: 600; font-size: 14px; }
+.etat-moniteur { display: inline-block; min-width: 92px; padding: 1px 6px; border: 1px solid var(--filet-fort); border-radius: 2px; text-align: center; font-size: 12px; line-height: 18px; font-weight: 600; }
+.etat-moniteur.DECONNECTE { background: var(--signal); border-color: var(--signal); color: #00222b; }
+.etat-moniteur.EN_PANNE { border-color: var(--signal); background: var(--signal-fond); color: var(--signal); }
+.etat-moniteur.CONNECTE { color: var(--vital); }
+.etat-moniteur.ASSOCIE { color: var(--texte); }
+.etat-moniteur.DISPONIBLE { color: var(--texte-3); border-style: dashed; }
+
 /* ------------------------------------------------------------ autres alertes en cours */
 .bandeau { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .bandeau-titre { font-size: 14px; }
@@ -219,6 +242,7 @@ main { padding: 12px 16px 32px; outline: none; }
 .carte:hover { border-color: var(--filet-fort); }
 .carte-entete { display: flex; align-items: center; gap: 10px; }
 .carte-chambre { font: 600 18px/24px var(--police-chiffres); }
+.carte-service { display: block; font: 600 12px/14px var(--police); color: var(--texte-2); }
 .carte-ident { flex: 1; min-width: 0; display: grid; line-height: 18px; }
 .carte-ident span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .carte-ident .patient { font-weight: 600; }
@@ -276,7 +300,7 @@ main { padding: 12px 16px 32px; outline: none; }
 .tableau td { padding: 8px 16px; border-bottom: 1px solid var(--filet); white-space: nowrap; }
 .tableau tbody tr { cursor: pointer; }
 .tableau tbody tr:hover { background: var(--panneau-2); }
-.tableau tbody tr:last-child td { border-bottom: 0; }
+.tableau tbody tr:last-child :is(td, th) { border-bottom: 0; }
 .tableau .num { text-align: right; font-variant-numeric: tabular-nums; }
 .tableau .heure { font-variant-numeric: tabular-nums; color: var(--texte-2); }
 .statut.active { font-weight: 600; }
@@ -295,6 +319,7 @@ main { padding: 12px 16px 32px; outline: none; }
 .surtitre { color: var(--texte-2); font-size: 13px; }
 .tiroir-entete h2 { font-size: 20px; line-height: 26px; }
 .tiroir-ident { color: var(--texte-3); font-size: 13px; }
+.tiroir-ident.pertes { color: var(--texte); }
 .aller-seuils { display: none; min-height: var(--touche); }
 .colonnes { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .colonne { display: grid; gap: 20px; min-width: 0; }
@@ -315,6 +340,16 @@ main { padding: 12px 16px 32px; outline: none; }
 .detail-graphe-entete { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .segments.petits { gap: 4px; flex-wrap: wrap; }
 .segments.petits button { min-height: 36px; padding: 0 10px; font-size: 13px; }
+/* Courbes en direct : la hauteur est fixe, l'ouverture du dossier ne fait rien bouger. */
+.ondes { display: grid; gap: 4px; }
+.onde { position: relative; background: var(--panneau); border: 1px solid var(--filet); border-radius: var(--rayon); padding-top: 26px; }
+.onde canvas { display: block; width: 100%; height: 90px; }
+.onde.POULS canvas { height: 56px; }
+.onde-nom { position: absolute; left: 10px; top: 6px; font-weight: 600; font-size: 13px; color: var(--couleur-onde); }
+.onde-nom span { color: var(--texte-3); font-weight: 400; }
+.onde.ECG { --couleur-onde: var(--vital); }
+.onde.POULS { --couleur-onde: #3cc8f0; }
+.onde-nom .onde-etat { color: var(--signal); font-weight: 600; margin-left: 6px; }
 .detail-canvas { width: 100%; height: 220px; display: block; background: var(--panneau); border: 1px solid var(--filet); border-radius: var(--rayon); }
 .legende { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--texte-3); font-size: 12px; margin-top: 8px; }
 .legende-zone, .legende-alerte, .legende-bande { width: 14px; height: 10px; display: inline-block; }
@@ -399,6 +434,8 @@ main { padding: 12px 16px 32px; outline: none; }
 
 /* ------------------------------------------------------------ adaptatif */
 @media (max-width: 1180px) {
+  #filtres-service .large { display: none; }
+  #filtres-service .etroit { display: inline; }
   .kpis { grid-template-columns: 1fr 1.8fr 1fr 1fr; }
   .kpi { flex-direction: column; align-items: flex-start; gap: 0; }
   .sparkline { width: 100%; height: 18px; }
@@ -423,8 +460,8 @@ main { padding: 12px 16px 32px; outline: none; }
   .session-sortir { margin: 0 0 0 auto; padding: 0 12px; font-size: 14px; }
   .colonnes, .colonne { display: flex; flex-direction: column; align-items: stretch; }
   .colonne { display: contents; }
-  .detail-valeurs { order: 1; } .detail-graphe { order: 2; } .seuils { order: 3; } .detail-dossier { order: 4; }
-  .detail-historique { order: 5; } .detail-exports { order: 6; }
+  .detail-valeurs { order: 1; } .ondes { order: 2; } .detail-graphe { order: 3; } .seuils { order: 4; } .detail-dossier { order: 5; }
+  .detail-historique { order: 6; } .detail-exports { order: 7; }
   .aller-seuils { display: inline-flex; }
 }
 @media (max-width: 640px) {
@@ -460,8 +497,16 @@ main { padding: 12px 16px 32px; outline: none; }
   .reglage-champs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .champ-alerte { order: -1; }
   /* Tableaux trop larges pour un téléphone : chaque ligne devient un petit bloc, rien n'est caché sur le côté. */
-  .journal thead, .sortis thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
-  .journal, .journal tbody, .sortis, .sortis tbody { display: block; }
+  .journal thead, .sortis thead, .moniteurs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .journal, .journal tbody, .sortis, .sortis tbody, .moniteurs, .moniteurs tbody { display: block; }
+  .moniteurs tr { display: grid; gap: 2px 10px; align-items: baseline; padding: 10px 12px; border-bottom: 1px solid var(--filet); grid-template: "chambre patient etat" "appareil detail detail" / auto 1fr auto; }
+  .moniteurs :is(td, tbody th) { padding: 0; border: 0; white-space: normal; }
+  .tableau.moniteurs tbody th { grid-area: appareil; color: var(--texte-3); font-weight: 400; font-size: 13px; }
+  .moniteurs td:nth-child(2) { grid-area: etat; } .moniteurs td:nth-child(3) { grid-area: chambre; font-weight: 600; }
+  .moniteurs td:nth-child(4) { grid-area: patient; } .moniteurs td:nth-child(5) { grid-area: detail; color: var(--texte-2); }
+  .moniteurs td:nth-child(n+6) { display: none; }
+  .filtres-moniteurs { padding: 10px 12px; }
+  .lit-refus { padding: 8px 12px; gap: 10px; }
   .journal tr, .sortis tr { display: grid; gap: 2px 10px; align-items: baseline; padding: 10px 12px; border-bottom: 1px solid var(--filet); }
   .journal tr { grid-template: "chambre patient heure" "niveau niveau valeur" "param param duree" "statut statut statut" / auto 1fr auto; }
   .sortis tr { grid-template: "chambre patient sortie" "motif motif motif" "issue issue duree" / auto 1fr auto; }

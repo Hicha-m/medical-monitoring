@@ -27,7 +27,7 @@ class GenerateurPatientsTest {
         int readmissions = 0;
         Set<String> ipps = new HashSet<>();
         for (int i = 0; i < 2000; i++) {
-            GenerateurPatients.Admission ad = g.suivante(JOUR);
+            GenerateurPatients.Admission ad = g.suivante(JOUR, x -> true, UniteSoins.values()[i % 2]);
             Patient p = ad.patient();
             assertFalse(p.nom().isBlank());
             assertFalse(p.prenom().isBlank());
@@ -50,7 +50,7 @@ class GenerateurPatientsTest {
         GenerateurPatients g = new GenerateurPatients(3);
         Instant t = Instant.parse("2027-01-07T08:00:00Z");
         for (int i = 0; i < 2000; i++) {
-            GenerateurPatients.Admission ad = g.suivante(JOUR);
+            GenerateurPatients.Admission ad = g.suivante(JOUR, p -> true, UniteSoins.values()[i % 2]);
             Sejour s = new Sejour("S-" + i, ad.patient(), "USC", "1" + (i % 30), "A", "APP-" + i, ad.pathologie().name(),
                     ad.motif(), ad.medecin(), ad.modeEntree(), t, t.plusSeconds(86_400), null, null);
             String ligne = CodecAdmission.admission(s);

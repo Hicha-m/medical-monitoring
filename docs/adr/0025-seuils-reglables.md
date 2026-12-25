@@ -21,8 +21,8 @@ patient stable juste au-delà de sa limite sonnait tout son séjour, et la seule
 Table `reglage_seuil`, une ligne par séjour et paramètre. Ordre : configuration, puis pathologie, puis réglage. Une
 nouvelle admission ou un recensement du SIH recalcule les seuils sans effacer le réglage.
 
-`POST /api/seuils/patient` enregistre, applique à la mesure suivante, note `REGLAGE_SEUIL` au journal d'audit et renvoie
-le séjour à tous les écrans (événement SSE `sejour`). `retablir=1` revient aux seuils de la pathologie.
+`POST /api/seuils/patient` enregistre, applique tout de suite (la dernière mesure est jugée de nouveau), note
+`REGLAGE_SEUIL` au journal d'audit et renvoie le séjour à tous les écrans (événement SSE `sejour`). `retablir=1` revient aux seuils de la pathologie.
 
 Contrôles, faits par la page puis refaits par le serveur (`ReglageSeuil.verifier`) :
 - limite basse sous la limite haute, limites critiques à l'extérieur de la plage ;

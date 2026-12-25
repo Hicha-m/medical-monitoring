@@ -1,0 +1,159 @@
+-- Schéma SQLite de medical-monitoring, équivalent à sql/postgres/schema.sql. Idempotent.
+-- Instants en microsecondes depuis 1970 (INTEGER).
+
+-- Mesures brutes, format compact (ADR 0016) : sans identifiant de ligne déclaré (la purge passe par rowid),
+-- type en code entier, ni chambre ni appareil (ils sont dans le séjour). Voir sql/postgres/schema.sql.
+CREATE TABLE IF NOT EXISTS mesure (
+    horodatage INTEGER NOT NULL,
+    valeur     REAL    NOT NULL,
+    type       INTEGER NOT NULL,
+    patient_id TEXT    NOT NULL
+);
+
+-- Un seul index, sur l'horodatage (plus bas) : comme PostgreSQL, l'historique ne lit que des fenêtres courtes.
+
+CREATE TABLE IF NOT EXISTS type_parametre (
+    code  INTEGER PRIMARY KEY,
+    nom   TEXT    NOT NULL,
+    unite TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alerte (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    patient_id           TEXT    NOT NULL,
+    chambre              TEXT    NOT NULL,
+    type                 TEXT    NOT NULL,
+    niveau               TEXT    NOT NULL,
+    gravite              TEXT    NOT NULL DEFAULT 'AVERTISSEMENT',
+    valeur_declenchement REAL    NOT NULL,
+    debut                INTEGER NOT NULL,
+    fin                  INTEGER NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_alerte_active ON alerte (debut) WHERE fin IS NULL;
+
+-- Acquittement (les ALTER déjà appliqués sont ignorés au démarrage).
+ALTER TABLE alerte ADD COLUMN acquittee_par TEXT NULL;
+ALTER TABLE alerte ADD COLUMN acquittee_a INTEGER NULL;
+
+CREATE TABLE IF NOT EXISTS journal_audit (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    horodatage  INTEGER NOT NULL,
+    utilisateur TEXT    NULL,
+    action      TEXT    NOT NULL,
+    detail      TEXT    NULL,
+    adresse     TEXT    NULL
+);
+
+-- Conservation (ADR 0014, ADR 0016). SQLite n'a pas d'index BRIN : index B-tree classique sur l'horodatage.
+CREATE INDEX IF NOT EXISTS idx_mesure2_horodatage ON mesure (horodatage);
+
+CREATE TABLE IF NOT EXISTS mesure_minute (
+    minute     INTEGER NOT NULL,
+    minimum    REAL    NOT NULL,
+    maximum    REAL    NOT NULL,
+    moyenne    REAL    NOT NULL,
+    type       INTEGER NOT NULL,
+    nombre     INTEGER NOT NULL,
+    patient_id TEXT    NOT NULL,
+    PRIMARY KEY (patient_id, type, minute)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_mesure_minute2_minute ON mesure_minute (minute);
+
+CREATE TABLE IF NOT EXISTS mesure_heure (
+    heure      INTEGER NOT NULL,
+    minimum    REAL    NOT NULL,
+    maximum    REAL    NOT NULL,
+    moyenne    REAL    NOT NULL,
+    type       INTEGER NOT NULL,
+    nombre     INTEGER NOT NULL,
+    patient_id TEXT    NOT NULL,
+    PRIMARY KEY (patient_id, type, heure)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_mesure_heure_heure ON mesure_heure (heure);
+
+-- Patients et séjours (ADR 0017), transmis par le SIH (admission, sortie). Jamais purgés avec les mesures.
+-- L'identité est ici seulement : les mesures ne portent que l'IPP (pseudonymisation des mesures).
+CREATE TABLE IF NOT EXISTS patient (
+    ipp                TEXT PRIMARY KEY,
+    nom                TEXT NOT NULL,
+    prenom             TEXT NOT NULL,
+    sexe               TEXT NOT NULL,
+    date_naissance     TEXT NOT NULL,
+    nir                TEXT NULL,
+    groupe_sanguin     TEXT NULL,
+    taille_cm          INTEGER NULL,
+    poids_kg           REAL NULL,
+    telephone          TEXT NULL,
+    adresse            TEXT NULL,
+    code_postal        TEXT NULL,
+    ville              TEXT NULL,
+    allergies          TEXT NULL,
+    antecedents        TEXT NULL,
+    traitement         TEXT NULL,
+    medecin_traitant   TEXT NULL,
+    personne_prevenir  TEXT NULL,
+    lien_prevenir      TEXT NULL,
+    telephone_prevenir TEXT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sejour (
+    id            TEXT PRIMARY KEY,
+    ipp           TEXT NOT NULL REFERENCES patient (ipp),
+    unite         TEXT NOT NULL,
+    chambre       TEXT NOT NULL,
+    lit           TEXT NOT NULL,
+    appareil_id   TEXT NULL,
+    pathologie    TEXT NOT NULL,
+    motif         TEXT NOT NULL,
+    medecin       TEXT NULL,
+    mode_entree   TEXT NULL,
+    admission     INTEGER NOT NULL,
+    sortie_prevue INTEGER NULL,
+    sortie        INTEGER NULL,
+    motif_sortie  TEXT NULL
+);
+
+-- Index partiel : enCours() ne lit que les séjours sans date de sortie.
+CREATE INDEX IF NOT EXISTS idx_sejour_en_cours ON sejour (unite) WHERE sortie IS NULL;
+CREATE INDEX IF NOT EXISTS idx_sejour_ipp ON sejour (ipp);
+
+-- Mesures rangées par blocs d'une minute (ADR 0018) : une ligne par patient, paramètre et minute, 4 octets par
+-- mesure (décalage en dixièmes de seconde, valeur en dixièmes). La table « mesure » ne garde que les 2 ou 3
+-- dernières minutes, le temps qu'elles soient complètes.
+CREATE TABLE IF NOT EXISTS mesure_bloc (
+    debut      INTEGER     NOT NULL,
+    type       SMALLINT    NOT NULL,
+    patient_id TEXT        NOT NULL,
+    valeurs    BLOB        NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_mesure_bloc_debut ON mesure_bloc (debut);
+
+-- Mesures de tous les paramètres du patient, 5 minutes avant et après le début de chaque alerte, gardées avec elle.
+-- Type 0 : ligne témoin « contexte déjà capturé » (même sans mesure).
+CREATE TABLE IF NOT EXISTS alerte_contexte (
+    alerte_id INTEGER     NOT NULL,
+    debut     INTEGER     NOT NULL,
+    type      SMALLINT    NOT NULL,
+    valeurs   BLOB        NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_alerte_contexte ON alerte_contexte (alerte_id);
+
+-- Bilan de chaque séjour terminé, gardé à vie : environ 200 points (min, max, moyenne) par paramètre.
+-- Type 0 : séjour sans aucune mesure (ne pas le recalculer).
+CREATE TABLE IF NOT EXISTS bilan_sejour (
+    sejour_id    TEXT        NOT NULL,
+    type         SMALLINT    NOT NULL,
+    debut        INTEGER     NOT NULL,
+    pas_secondes INTEGER     NOT NULL,
+    minimum      REAL        NOT NULL,
+    maximum      REAL        NOT NULL,
+    moyenne      REAL        NOT NULL,
+    nombre       INTEGER     NOT NULL,
+    points       BLOB        NOT NULL,
+    PRIMARY KEY (sejour_id, type)
+) WITHOUT ROWID;

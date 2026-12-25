@@ -1,0 +1,1 @@
+ALTER TABLE chose ADD COLUMN forme TEXT NULL;

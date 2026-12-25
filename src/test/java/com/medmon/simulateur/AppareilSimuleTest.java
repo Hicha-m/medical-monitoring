@@ -126,6 +126,40 @@ class AppareilSimuleTest {
         }
     }
 
+    /** Le numéro continue pendant la coupure (mesures manquées) ; un moniteur rallumé repart de 1. */
+    @Test
+    void numeroteAussiLesMesuresManqueesPendantUneCoupure() throws Exception {
+        try (SSLServerSocket serveur = serveur()) {
+            AppareilSimule a = appareil(serveur.getLocalPort());   // une mesure toutes les 20 ms
+            Thread t = Thread.ofVirtual().start(a);
+            com.medmon.protocole.NumeroMessage dernier = null;
+            try {
+                try (SSLSocket premiere = (SSLSocket) serveur.accept()) {
+                    var lecteur = new BufferedReader(new InputStreamReader(premiere.getInputStream(), StandardCharsets.UTF_8));
+                    dernier = CodecMessage.decoderMessage(lecteur.readLine()).numero();
+                    for (int i = 0; i < 5; i++) {
+                        var suivant = CodecMessage.decoderMessage(lecteur.readLine()).numero();
+                        assertEquals(dernier.plus(1), suivant);
+                        dernier = suivant;
+                    }
+                    a.couperReseau(Duration.ofMillis(1000));
+                    for (String ligne; (ligne = lecteur.readLine()) != null; ) dernier = CodecMessage.decoderMessage(ligne).numero();
+                } catch (java.io.IOException coupee) { /* la coupure peut arriver au milieu d'une lecture */ }
+                try (SSLSocket seconde = (SSLSocket) serveur.accept()) {
+                    var lecteur = new BufferedReader(new InputStreamReader(seconde.getInputStream(), StandardCharsets.UTF_8));
+                    var reprise = CodecMessage.decoderMessage(lecteur.readLine()).numero();
+                    assertEquals(dernier.demarrage(), reprise.demarrage(), "même allumage");
+                    long perdues = reprise.ecartDepuis(dernier) - 1;
+                    assertTrue(perdues >= 45 && perdues <= 150, "au moins 1 s à 50 mesures/s : " + perdues);
+                    assertEquals(reprise.plus(1), CodecMessage.decoderMessage(lecteur.readLine()).numero());
+                }
+            } finally {
+                a.arreter();
+                t.join();
+            }
+        }
+    }
+
     @Test
     void attendQueLeServeurSoitLance() throws Exception {
         int port;
@@ -170,6 +204,45 @@ class AppareilSimuleTest {
                         assertEquals(m.get(i).horodatage(), d.horodatage(), "même instant de mesure");
                     }
                 }
+            } finally {
+                a.arreter();
+                t.join();
+            }
+        }
+    }
+
+    @Test
+    void lesCourbesSeSuiventSansTrouEtSArretentAvecLeurCapteur() throws Exception {
+        try (SSLServerSocket serveur = serveur()) {
+            AppareilSimule a = appareil(serveur.getLocalPort());   // FC seule : ECG sans onde de pouls
+            a.activerOndes(Duration.ofMillis(64), new Random(2));
+            Thread t = Thread.ofVirtual().start(a);
+            try (SSLSocket connexion = (SSLSocket) serveur.accept();
+                 BufferedReader lignes = new BufferedReader(new InputStreamReader(connexion.getInputStream(), StandardCharsets.UTF_8))) {
+                List<com.medmon.modele.Onde> ondes = new java.util.ArrayList<>();
+                int mesures = 0;
+                while (ondes.size() < 20) {
+                    String l = lignes.readLine();
+                    if (com.medmon.protocole.CodecOnde.estOnde(l)) ondes.add(com.medmon.protocole.CodecOnde.decoder(l));
+                    else mesures++;
+                }
+                for (int i = 0; i < ondes.size(); i++) {
+                    var o = ondes.get(i);
+                    assertEquals(com.medmon.modele.TypeOnde.ECG, o.type(), "pas d'oxymètre, pas d'onde de pouls");
+                    assertEquals(8, o.echantillons().length);
+                    if (i == 0) continue;
+                    long trou = Duration.between(ondes.get(i - 1).debut(), o.debut()).toMillis() - 64;
+                    assertTrue(Math.abs(trou) <= 8, "écart de " + trou + " ms entre deux morceaux");
+                }
+                assertTrue(a.mesuresEnvoyees() >= mesures && a.mesuresEnvoyees() < mesures + 10, "les courbes ne sont pas des mesures");
+
+                a.couper(TypeParametre.FREQUENCE_CARDIAQUE, true);
+                Thread.sleep(100);
+                a.injecter("REPERE");
+                while (!lignes.readLine().equals("REPERE")) { /* déjà en route */ }
+                Thread.sleep(200);
+                a.injecter("FIN");
+                assertEquals("FIN", lignes.readLine(), "électrodes débranchées : plus de courbe");
             } finally {
                 a.arreter();
                 t.join();

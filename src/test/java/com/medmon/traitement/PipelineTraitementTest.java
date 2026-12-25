@@ -67,10 +67,10 @@ class PipelineTraitementTest {
         assertEquals(NiveauAlerte.HAUTE, fermee.niveau());
         assertEquals(Instant.ofEpochMilli(4), fermee.fin());
 
-        assertEquals(2, diffuseur.alertes.size());
-        assertNotNull(diffuseur.alertes.get(0).id(), "l'alerte diffusée porte son id");
-        assertTrue(diffuseur.alertes.get(0).estActive());
-        assertFalse(diffuseur.alertes.get(1).estActive());
+        assertEquals(3, diffuseur.alertes.size());
+        assertNull(diffuseur.alertes.get(0).id(), "affichée avant d'être enregistrée");
+        assertEquals(alertes.ouvertes.get(0), diffuseur.alertes.get(1), "puis de nouveau, avec son id");
+        assertFalse(diffuseur.alertes.get(2).estActive());
         assertEquals(4, diffuseur.mesures.size());
         assertEquals(4, mesures.mesures.size());
     }
@@ -87,8 +87,9 @@ class PipelineTraitementTest {
         assertEquals(NiveauAlerte.BASSE, alertes.actives().get(0).niveau());
         // Fermeture diffusée avant la nouvelle ouverture.
         List<String> evtAlertes = journal.evenements.stream().filter(e -> e.startsWith("diffusion-alerte")).toList();
-        assertEquals(List.of("diffusion-alerte HAUTE ouverte", "diffusion-alerte HAUTE fermee",
-                "diffusion-alerte BASSE ouverte"), evtAlertes);
+        assertEquals(List.of("diffusion-alerte HAUTE ouverte", "diffusion-alerte HAUTE ouverte", // sans puis avec id
+                "diffusion-alerte HAUTE fermee",
+                "diffusion-alerte BASSE ouverte", "diffusion-alerte BASSE ouverte"), evtAlertes);
     }
 
     @Test
@@ -109,12 +110,13 @@ class PipelineTraitementTest {
     @Test
     void diffusionAvantEnregistrement() {
         pipeline.consommer(mesure("P1", 110, 1));
-        assertEquals(List.of("diffusion-mesure 110.0", "base-ouvrir HAUTE", "diffusion-alerte HAUTE ouverte",
+        assertEquals(List.of("diffusion-mesure 110.0", "diffusion-alerte HAUTE ouverte", "base-ouvrir HAUTE",
+                "diffusion-alerte HAUTE ouverte",
                 "enregistrement-mesure 110.0"), journal.evenements);
 
         journal.evenements.clear();
         pipeline.consommer(mesure("P1", 80, 2));
-        assertEquals(List.of("diffusion-mesure 80.0", "base-fermer HAUTE", "diffusion-alerte HAUTE fermee",
+        assertEquals(List.of("diffusion-mesure 80.0", "diffusion-alerte HAUTE fermee", "base-fermer HAUTE",
                 "enregistrement-mesure 80.0"), journal.evenements);
     }
 
@@ -137,10 +139,10 @@ class PipelineTraitementTest {
         alertes.enPanne = true;
         envoyer("P1", 70, 110, 90);              // ouverte puis fermée pendant la panne
         assertEquals(1, pipeline.alertesEnAttenteBase());
-        assertEquals(0, pipeline.rattraperAlertes(), "base toujours en panne : rien n'est écrit");
+        assertEquals(0, pipeline.ecrireAlertes(), "base toujours en panne : rien n'est écrit");
 
         alertes.enPanne = false;
-        assertEquals(1, pipeline.rattraperAlertes());
+        assertEquals(2, pipeline.ecrireAlertes(), "l'ouverture, puis la fin");
         assertEquals(0, pipeline.alertesEnAttenteBase());
         assertEquals(1, alertes.ouvertes.size(), "l'alerte figure dans l'historique de la base");
         assertEquals(1, alertes.fermees.size(), "avec sa fin");
@@ -153,7 +155,7 @@ class PipelineTraitementTest {
         alertes.enPanne = true;
         envoyer("P1", 110);
         alertes.enPanne = false;
-        pipeline.rattraperAlertes();
+        pipeline.ecrireAlertes();
         assertEquals(1, alertes.actives().size());
         Alerte rattrapee = diffuseur.alertes.get(diffuseur.alertes.size() - 1);
         assertNotNull(rattrapee.id(), "l'écran reçoit l'alerte avec son id");
@@ -168,7 +170,7 @@ class PipelineTraitementTest {
         envoyer("P1", 80);
         assertEquals(1, pipeline.alertesEnAttenteBase());
         alertes.enPanne = false;
-        assertEquals(1, pipeline.rattraperAlertes());
+        assertEquals(1, pipeline.ecrireAlertes());
         assertTrue(alertes.actives().isEmpty());
     }
 

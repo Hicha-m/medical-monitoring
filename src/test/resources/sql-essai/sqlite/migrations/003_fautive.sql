@@ -1,0 +1,2 @@
+ALTER TABLE chose ADD COLUMN poids REAL NULL;
+INSERT INTO table_absente VALUES (1);

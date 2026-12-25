@@ -41,6 +41,7 @@ Vrai simulateur, vraie connexion TLS mutuelle, certificat commun aux moniteurs. 
 | MET-06, réseau coupé 20 s | patients signalés « signal perdu » | 997 sur 997 |
 | | tous reconnectés, puis plus de perte de signal sur la FC | 1,5 s, puis 0,7 s |
 | | doublons, mesures en retard, mauvais patient | 0 |
+| | mesures perdues comptées (essai du 2026-12-24, protocole v2) | 43 764, soit 18,8 s de débit normal ; 0 en 30 s sans incident |
 | MET-08, base arrêtée 30 s | mesures reçues sans base / abandonnées | 69 884 / 0 |
 | | retard écrit après la reprise | 2,2 s |
 | MET-07, poste redémarré | arrêt propre / le poste répond / tous les moniteurs reconnectés | 0,4 s / 1,2 s / 6,8 s de plus |
@@ -49,23 +50,34 @@ Vrai simulateur, vraie connexion TLS mutuelle, certificat commun aux moniteurs. 
 Trois patients sont sortis normalement pendant l'essai. Un passage précédent, le même jour, a donné des valeurs proches pour MET-10. Au démarrage, 158 mesures sont comptées
 en double : le simulateur a envoyé deux valeurs du même paramètre dans la même milliseconde.
 
+## Courbes ECG et pouls (MET-09, D-45)
+1 000 patients, 25 s par essai, sans TLS mutuel ni connexion, 4 cœurs. Latence d'une mesure, du moniteur à l'écran.
+
+| Un morceau toutes les | p95 | p99 | max | CPU | Mémoire |
+| --- | --- | --- | --- | --- | --- |
+| sans courbes | 1 ms | 1 ms | 7 ms | 6,1 % | 175 Mo |
+| 512 ms | 1 ms | 1 ms | 14 ms | 9,7 % | 205 Mo |
+| **256 ms (retenu)** | 1 ms | 1 ms | 16 ms | 11,3 % | 237 Mo |
+| 128 ms | 1 ms | 3 ms | 19 ms | 16,1 % | 239 Mo |
+
+Les courbes de 1 000 moniteurs arrivent au poste ; un écran ne reçoit que celles du dossier ouvert.
+
 ## Ce qui n'est pas mesuré
 | Campagne | Pourquoi |
 | --- | --- |
 | MET-04 Pic d'activité | couvert en partie : 1 000 moniteurs branchés en 3,5 s et 1 000 alarmes à la fois |
 | MET-05 Longue durée | **à faire** : rien au-delà de quelques minutes ici. |
-| MET-09 Courbes | le poste ne reçoit pas de signaux ECG ou PPG |
 | MET-11 Plusieurs services | une seule centrale |
 | MET-12 Sécurité sous charge | refus vérifiés par les tests (`TlsMutuelTest`, DEV-02, DEV-09), pas sous charge |
 
-- Les mesures émises **pendant** une coupure réseau ou un redémarrage sont perdues : le moniteur simulé ne les garde pas, et sans numéro de
-  séquence le poste ne peut pas les compter.
+- Les mesures émises **pendant** une coupure réseau sont perdues : le moniteur simulé ne les garde pas. Le poste les compte grâce aux numéros
+  de séquence ([ADR 0032](../adr/0032-numero-de-sequence.md)), sauf celles d'un redémarrage du poste.
 - Ces chiffres décrivent le logiciel sur cette machine. Ils ne disent rien d'un usage clinique.
 
 ## Suite proposée, par priorité
 1. MET-05 : 24 h à 1 000 patients, mémoire et taille de la base relevées.
 2. Écran à 5 000 appareils : regrouper les envois ou n'envoyer que les patients affichés.
-3. Numéro de séquence dans le protocole (v2), pour compter les pertes.
+3. ~~Numéro de séquence dans le protocole (v2), pour compter les pertes.~~ Fait le 2026-12-24, ADR 0032.
 
 ## Rejouer
 ```bash
