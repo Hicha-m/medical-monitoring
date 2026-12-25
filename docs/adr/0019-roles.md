@@ -23,7 +23,7 @@ comptes sans la ligne de commande et un redémarrage, et rien ne distinguait qui
 | Médecin | oui | oui | oui | non |
 | Administrateur | non | non | non | oui |
 
-`Role` porte des `Droit` ; `ServeurWeb.protege(droit, route)` les vérifie. Un refus répond 403 et s'inscrit au journal
+`Role` porte des `Droit` ; `Acces.protege(droit, route)` les vérifie. Un refus répond 403 et s'inscrit au journal
 d'audit. Le fichier des comptes devient `identifiant=ROLE;empreinte` ; une ligne sans rôle vaut infirmier, donc un
 fichier existant marche sans migration. La page `/admin.html` crée les comptes avec un mot de passe tiré par le serveur.
 Le journal montré à l'administrateur est débarrassé de la pathologie et de l'issue des séjours.

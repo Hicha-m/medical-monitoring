@@ -7,6 +7,27 @@
   <title>MedMon · Poste de surveillance</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <!-- Demandés tout de suite et ensemble : sinon le navigateur les découvre un niveau d'import après l'autre. -->
+  <link rel="modulepreload" href="tableau/commun.js">
+  <link rel="modulepreload" href="tableau/formats.js">
+  <link rel="modulepreload" href="tableau/reseau.js">
+  <link rel="modulepreload" href="tableau/etat.js">
+  <link rel="modulepreload" href="tableau/services.js">
+  <link rel="modulepreload" href="tableau/alertes.js">
+  <link rel="modulepreload" href="tableau/courbes.js">
+  <link rel="modulepreload" href="tableau/rendu.js">
+  <link rel="modulepreload" href="tableau/son.js">
+  <link rel="modulepreload" href="tableau/cartes.js">
+  <link rel="modulepreload" href="tableau/mesures.js">
+  <link rel="modulepreload" href="tableau/debit.js">
+  <link rel="modulepreload" href="tableau/bandeau.js">
+  <link rel="modulepreload" href="tableau/journal.js">
+  <link rel="modulepreload" href="tableau/detail.js">
+  <link rel="modulepreload" href="tableau/seuils.js">
+  <link rel="modulepreload" href="tableau/sejours.js">
+  <link rel="modulepreload" href="tableau/graphe.js">
+  <link rel="modulepreload" href="tableau/sortis.js">
+  <link rel="modulepreload" href="tableau/flux.js">
 </head>
 <body>
   <a class="evitement" href="#contenu">Aller au contenu</a>
@@ -449,6 +470,6 @@
   <script src="alarme.js"></script>
   <script src="moniteurs.js"></script>
   <script src="ondes.js"></script>
-  <script src="app.js"></script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
