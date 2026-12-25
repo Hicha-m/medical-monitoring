@@ -59,7 +59,7 @@ sans latence, 0,30 à 0,37 s à 40 ms).
 | `PerformanceChargementTest` (JUnit, 5 tests) | Ancien chargement (1 200 requêtes, 5 connexions) contre une requête ; taille de la réponse (brut, gzip, ancien format) ; 304 des fichiers ; `FenetreRecente` à 1 000 patients ; diffusion SSE vers 5 écrans. Budgets larges : échoue sur un changement d'ordre de grandeur. Résultats ajoutés à `target/performances/resultats.csv` | `mvn test -Dtest='Performance*'` |
 | `FenetreRecenteTest` (JUnit, 7 tests) | Format compact, fenêtre glissante, mesure en retard, patients sortis, borne mémoire | `mvn test -Dtest=FenetreRecenteTest` |
 | `e2e/profilage-chargement.js` | Chromium réel : jalons (flux ouvert, 1re carte, 95 % identifiés, écran complet), chaque requête (file d'attente, temps serveur), tâches longues, fraîcheur du temps réel, ouverture du détail ; latence simulée | `node e2e/profilage-chargement.js target/profilage 0,40,150 3` (application lancée) |
-| `e2e/analyser-profil-cpu.js` | Profil CPU de la page (avec `PROFIL_CPU=1`) : fonctions et lignes de `app.js` les plus coûteuses | `node e2e/analyser-profil-cpu.js target/profilage/chargement-0ms.cpuprofile` |
+| `e2e/analyser-profil-cpu.js` | Profil CPU de la page (avec `PROFIL_CPU=1`) : fonctions et lignes de `app.js` et de `tableau/` les plus coûteuses | `node e2e/analyser-profil-cpu.js target/profilage/chargement-0ms.cpuprofile` |
 | JFR (Java Flight Recorder) | CPU, GC, attentes du serveur pendant le banc | `jcmd <pid> JFR.start settings=profile filename=app.jfr` puis `jfr summary app.jfr` |
 | Workflow « Profilage du VPS » | Le vrai déploiement : voir section 4 | Actions > Profilage du VPS > Run workflow |
 
@@ -72,7 +72,7 @@ Chiffres mesurés par `PerformanceChargementTest` sur le conteneur de développe
 | Taille pour 200 patients : ancien format / compact / compact gzip | 5,07 Mo / 344 Ko / 12 Ko |
 | `FenetreRecente` : ajout d'une mesure ; JSON de 1 000 patients (70 s) | 164 ns ; 27 ms, 1,4 Mo brut |
 | Diffusion SSE vers 5 écrans | 2,4 µs par mesure |
-| `app.js` en gzip | 21 Ko (74 Ko brut) |
+| `app.js` en gzip, avant son découpage en modules ([ADR 0038](adr/0038-decoupage-serveur-web-et-page.md)) | 21 Ko (74 Ko brut) |
 
 ## 4. Le vrai VPS
 
