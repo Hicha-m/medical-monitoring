@@ -62,22 +62,29 @@ en double : le simulateur a envoyé deux valeurs du même paramètre dans la mê
 
 Les courbes de 1 000 moniteurs arrivent au poste ; un écran ne reçoit que celles du dossier ouvert.
 
+## Longue durée et sécurité sous charge (MET-05, MET-12)
+24 h à plus de 1 000 patients, avec des accès interdits tentés 10 minutes par heure : 212 millions de mesures reçues, aucune
+abandonnée, p99 de 1 ms, mémoire stable, aucun accès interdit accepté. Détail, limites et défauts trouvés :
+[longue-duree.md](longue-duree.md).
+
+## Pourquoi ne pas viser 5 000 patients
+L'objectif est de 1 000. Personne ne surveille 5 000 patients sur un écran : à cette taille, un hôpital a plusieurs services, chacun avec
+son poste. L'essai à 5 000 appareils sert seulement à montrer que la réception et l'écriture ont de la marge au-dessus de l'objectif. Sa
+limite connue est l'écran (plus haut) ; rien n'est développé pour la repousser.
+
 ## Ce qui n'est pas mesuré
 | Campagne | Pourquoi |
 | --- | --- |
 | MET-04 Pic d'activité | couvert en partie : 1 000 moniteurs branchés en 3,5 s et 1 000 alarmes à la fois |
-| MET-05 Longue durée | **à faire** : rien au-delà de quelques minutes ici. |
 | MET-11 Plusieurs services | une seule centrale |
-| MET-12 Sécurité sous charge | refus vérifiés par les tests (`TlsMutuelTest`, DEV-02, DEV-09), pas sous charge |
 
 - Les mesures émises **pendant** une coupure réseau sont perdues : le moniteur simulé ne les garde pas. Le poste les compte grâce aux numéros
   de séquence ([ADR 0032](../adr/0032-numero-de-sequence.md)), sauf celles d'un redémarrage du poste.
 - Ces chiffres décrivent le logiciel sur cette machine. Ils ne disent rien d'un usage clinique.
 
 ## Suite proposée, par priorité
-1. MET-05 : 24 h à 1 000 patients, mémoire et taille de la base relevées.
-2. Écran à 5 000 appareils : regrouper les envois ou n'envoyer que les patients affichés.
-3. ~~Numéro de séquence dans le protocole (v2), pour compter les pertes.~~ Fait le 2026-12-24, ADR 0032.
+1. ~~MET-05 : 24 h à 1 000 patients, mémoire et taille de la base relevées.~~ Fait le 2026-12-25, [longue-duree.md](longue-duree.md).
+2. ~~Numéro de séquence dans le protocole (v2), pour compter les pertes.~~ Fait le 2026-12-24, ADR 0032.
 
 ## Rejouer
 ```bash
