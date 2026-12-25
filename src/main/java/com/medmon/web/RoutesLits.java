@@ -21,35 +21,35 @@ import java.util.Objects;
  * </ul>
  */
 final class RoutesLits {
-    private final ServeurWeb web;
+    private final Acces acces;
     private final RegistreSejours registre;
     private final Moniteurs moniteurs;
 
-    RoutesLits(ServeurWeb web, RegistreSejours registre, Moniteurs moniteurs) {
-        this.web = web;
+    RoutesLits(Acces acces, RegistreSejours registre, Moniteurs moniteurs) {
+        this.acces = acces;
         this.registre = Objects.requireNonNull(registre, "registre");
         this.moniteurs = Objects.requireNonNull(moniteurs, "moniteurs");
     }
 
     void installer(HttpsServer serveur) {
-        serveur.createContext("/api/moniteurs", web.protege(Droit.CONSULTER, ex -> {
-            if (ServeurWeb.methodeLecture(ex)) ServeurWeb.repondreJson(ex, 200, Json.tableau(moniteurs.liste(), RoutesLits::json));
+        serveur.createContext("/api/moniteurs", acces.protege(Droit.CONSULTER, ex -> {
+            if (Http.methodeLecture(ex)) Http.repondreJson(ex, 200, Json.tableau(moniteurs.liste(), RoutesLits::json));
         }));
-        serveur.createContext("/api/lits/refus", web.protege(Droit.CONSULTER, ex -> {
-            if (ServeurWeb.methodeLecture(ex)) ServeurWeb.repondreJson(ex, 200, registre.jsonRefusees());
+        serveur.createContext("/api/lits/refus", acces.protege(Droit.CONSULTER, ex -> {
+            if (Http.methodeLecture(ex)) Http.repondreJson(ex, 200, registre.jsonRefusees());
         }));
-        serveur.createContext("/api/lits/liberer", web.protege(Droit.LIBERER_LIT, this::liberer));
+        serveur.createContext("/api/lits/liberer", acces.protege(Droit.LIBERER_LIT, this::liberer));
     }
 
     private void liberer(HttpExchange ex) throws IOException {
-        if (!ServeurWeb.actionAutorisee(ex)) return;
+        if (!Http.actionAutorisee(ex)) return;
         try {
-            Sejour s = registre.libererLit(ServeurWeb.formulaire(ex).get("sejour"));
-            web.noterAudit(ex, web.utilisateur(ex), "LIT_LIBERE", "séjour " + s.id() + ", chambre " + s.chambre() + " lit " + s.lit()
+            Sejour s = registre.libererLit(Http.formulaire(ex).get("sejour"));
+            acces.noterAudit(ex, acces.utilisateur(ex), "LIT_LIBERE", "séjour " + s.id() + ", chambre " + s.chambre() + " lit " + s.lit()
                     + " : départ confirmé, sortie jamais reçue du SIH");
-            ServeurWeb.repondreJson(ex, 200, "{\"ok\":true}");
+            Http.repondreJson(ex, 200, "{\"ok\":true}");
         } catch (IllegalArgumentException e) {
-            ServeurWeb.repondreJson(ex, 409, Json.erreur(e.getMessage()));
+            Http.repondreJson(ex, 409, Json.erreur(e.getMessage()));
         }
     }
 
