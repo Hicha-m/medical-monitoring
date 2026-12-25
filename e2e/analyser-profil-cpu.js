@@ -1,6 +1,6 @@
 /*
  * Résume un profil CPU Chrome (.cpuprofile écrit par profilage-chargement.js avec PROFIL_CPU=1) :
- * temps propre par fonction et par ligne de app.js, et temps total (inclusif) des fonctions de app.js.
+ * temps propre par fonction et par ligne des modules du tableau de bord (app.js, tableau/), et temps total (inclusif).
  * Usage : node e2e/analyser-profil-cpu.js fichier.cpuprofile [nombre=20]
  */
 'use strict';
@@ -14,6 +14,8 @@ const temps = new Map();
 p.samples.forEach((s, i) => temps.set(s, (temps.get(s) || 0) + (p.timeDeltas[i] || 0)));
 const nom = (x) => `${x.callFrame.functionName || '(anonyme)'} ${x.callFrame.url.split('/').pop()}:${x.callFrame.lineNumber + 1}`;
 const propre = new Map(), inclusif = new Map(), lignes = new Map();
+/** Nos modules : app.js et tableau/*.js. */
+const estNous = (url) => /\/(app|tableau\/[a-z]+)\.js$/.test(url);
 let total = 0, actif = 0;
 for (const [id, t] of temps) {
   const x = noeuds.get(id);
@@ -22,14 +24,14 @@ for (const [id, t] of temps) {
   propre.set(nom(x), (propre.get(nom(x)) || 0) + t);
   const tick = (x.positionTicks || []).reduce((a, b) => a + b.ticks, 0);
   for (const pt of x.positionTicks || []) {
-    if (!x.callFrame.url.endsWith('app.js')) continue;
-    const k = `app.js:${pt.line}`;
+    if (!estNous(x.callFrame.url)) continue;
+    const k = `${x.callFrame.url.split('/').pop()}:${pt.line}`;
     lignes.set(k, (lignes.get(k) || 0) + t * pt.ticks / tick);
   }
   const vus = new Set();
   for (let y = id; y != null; y = parent.get(y)) {
     const k = nom(noeuds.get(y));
-    if (vus.has(k) || !noeuds.get(y).callFrame.url.endsWith('app.js')) continue;
+    if (vus.has(k) || !estNous(noeuds.get(y).callFrame.url)) continue;
     vus.add(k);
     inclusif.set(k, (inclusif.get(k) || 0) + t);
   }
@@ -39,7 +41,7 @@ const top = (m) => [...m].sort((a, b) => b[1] - a[1]).slice(0, Number(n));
 console.log(`Durée profilée ${ms(total)} · fil principal occupé ${ms(actif)} (hors idle/program)\n`);
 console.log('Temps propre (fonction elle-même) :');
 for (const [k, t] of top(propre)) console.log(`${ms(t)}  ${k}`);
-console.log('\nTemps total des fonctions de app.js (appels compris) :');
+console.log('\nTemps total des fonctions du tableau de bord (appels compris) :');
 for (const [k, t] of top(inclusif)) console.log(`${ms(t)}  ${k}`);
-console.log('\nLignes de app.js les plus coûteuses :');
+console.log('\nLignes du tableau de bord les plus coûteuses :');
 for (const [k, t] of top(lignes).slice(0, 10)) console.log(`${ms(t)}  ${k}`);

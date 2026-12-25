@@ -27,16 +27,21 @@ import java.util.Objects;
  * Chaque action est notée au journal d'audit et s'applique sans redémarrage.
  */
 final class RoutesAdmin {
-    private final ServeurWeb web;
+    private final Acces acces;
     private final Authentification auth;
     private final ServeurReception reception;
     private final RegistreRevocations revocations;
+    private final Runnable verifierSessions;
 
-    RoutesAdmin(ServeurWeb web, Authentification auth, ServeurReception reception, RegistreRevocations revocations) {
-        this.web = web;
-        this.auth = Objects.requireNonNull(auth, "authentification");
+    /**
+     * @param verifierSessions coupe tout de suite les écrans d'un compte supprimé ou dont le rôle change
+     */
+    RoutesAdmin(Acces acces, ServeurReception reception, RegistreRevocations revocations, Runnable verifierSessions) {
+        this.acces = acces;
+        this.auth = Objects.requireNonNull(acces.authentification(), "authentification");
         this.reception = reception;
         this.revocations = revocations;
+        this.verifierSessions = verifierSessions;
     }
 
     void installer(HttpsServer serveur) {
@@ -55,21 +60,21 @@ final class RoutesAdmin {
     }
 
     private void lecture(HttpsServer serveur, String chemin, java.util.function.Supplier<String> source) {
-        serveur.createContext(chemin, web.protege(Droit.ADMINISTRER, ex -> {
-            if (ServeurWeb.methodeLecture(ex)) ServeurWeb.repondreJson(ex, 200, source.get());
+        serveur.createContext(chemin, acces.protege(Droit.ADMINISTRER, ex -> {
+            if (Http.methodeLecture(ex)) Http.repondreJson(ex, 200, source.get());
         }));
     }
 
     private void action(HttpsServer serveur, String chemin, Action action) {
-        serveur.createContext(chemin, web.protege(Droit.ADMINISTRER, ex -> executer(ex, action)));
+        serveur.createContext(chemin, acces.protege(Droit.ADMINISTRER, ex -> executer(ex, action)));
     }
 
     private static void executer(HttpExchange ex, Action action) throws IOException {
-        if (!ServeurWeb.actionAutorisee(ex)) return;
+        if (!Http.actionAutorisee(ex)) return;
         try {
-            ServeurWeb.repondreJson(ex, 200, action.executer(ex, ServeurWeb.formulaire(ex)));
+            Http.repondreJson(ex, 200, action.executer(ex, Http.formulaire(ex)));
         } catch (IllegalArgumentException e) {
-            ServeurWeb.repondreJson(ex, 400, Json.erreur(e.getMessage()));
+            Http.repondreJson(ex, 400, Json.erreur(e.getMessage()));
         }
     }
 
@@ -82,24 +87,24 @@ final class RoutesAdmin {
     private String enregistrerCompte(HttpExchange ex, Map<String, String> champs) {
         String id = champs.getOrDefault("identifiant", "").strip();
         Role role = Role.lire(champs.getOrDefault("role", ""));
-        String qui = web.utilisateur(ex);
+        String qui = acces.utilisateur(ex);
         if (id.equals(qui) && role != Role.ADMIN) throw new IllegalArgumentException("impossible de retirer son propre rôle d'administrateur");
         boolean existe = auth.comptes().stream().anyMatch(c -> c.identifiant().equals(id));
         String motDePasse = !existe || "1".equals(champs.get("nouveauMotDePasse")) ? MotsDePasse.aleatoire(14) : null;
         auth.enregistrerCompte(id, role, motDePasse == null ? null : motDePasse.toCharArray());
-        web.verifierSessions();
-        web.noterAudit(ex, qui, existe ? "COMPTE_MODIFIE" : "COMPTE_CREE",
+        verifierSessions.run();
+        acces.noterAudit(ex, qui, existe ? "COMPTE_MODIFIE" : "COMPTE_CREE",
                 id + " (" + role.name() + (existe && motDePasse != null ? ", nouveau mot de passe" : "") + ")");
         return "{\"identifiant\":" + Json.texte(id) + ",\"motDePasse\":" + Json.texte(motDePasse) + "}";
     }
 
     private String supprimerCompte(HttpExchange ex, Map<String, String> champs) {
         String id = champs.getOrDefault("identifiant", "").strip();
-        String qui = web.utilisateur(ex);
+        String qui = acces.utilisateur(ex);
         if (id.equals(qui)) throw new IllegalArgumentException("impossible de supprimer son propre compte");
         auth.supprimerCompte(id);
-        web.verifierSessions();
-        web.noterAudit(ex, qui, "COMPTE_SUPPRIME", id);
+        verifierSessions.run();
+        acces.noterAudit(ex, qui, "COMPTE_SUPPRIME", id);
         return "{}";
     }
 
@@ -117,7 +122,7 @@ final class RoutesAdmin {
     private String revoquer(HttpExchange ex, Map<String, String> champs) {
         String serie = champs.getOrDefault("serie", "").strip();
         String motif = champs.getOrDefault("motif", "").strip();
-        String qui = web.utilisateur(ex);
+        String qui = acces.utilisateur(ex);
         Revocation r = new Revocation(champs.getOrDefault("appareil", "").strip(), serie.isEmpty() ? Revocation.TOUS : serie,
                 motif.substring(0, Math.min(200, motif.length())), qui, Instant.now());
         boolean enregistree = true;
@@ -126,7 +131,7 @@ final class RoutesAdmin {
         } catch (PersistanceException e) {
             enregistree = false;   // l'appareil est coupé quand même ; l'administrateur doit le savoir
         }
-        web.noterAudit(ex, qui, "APPAREIL_REVOQUE", detail(r.appareilId(), r.serie()) + (motif.isEmpty() ? "" : " : " + r.motif()));
+        acces.noterAudit(ex, qui, "APPAREIL_REVOQUE", detail(r.appareilId(), r.serie()) + (motif.isEmpty() ? "" : " : " + r.motif()));
         return "{\"enregistree\":" + enregistree + "}";
     }
 
@@ -134,7 +139,7 @@ final class RoutesAdmin {
         String appareil = champs.getOrDefault("appareil", "").strip();
         String serie = champs.getOrDefault("serie", Revocation.TOUS).strip();
         if (!revocations.retablir(appareil, serie)) throw new IllegalArgumentException("révocation inconnue");
-        web.noterAudit(ex, web.utilisateur(ex), "APPAREIL_RETABLI", detail(appareil, serie));
+        acces.noterAudit(ex, acces.utilisateur(ex), "APPAREIL_RETABLI", detail(appareil, serie));
         return "{}";
     }
 
