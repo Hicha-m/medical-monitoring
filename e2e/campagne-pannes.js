@@ -75,7 +75,7 @@ async function erreursAssociation(alertes) {
     'db.url': `jdbc:postgresql://localhost:5432/${BASE}?reWriteBatchedInserts=true`, 'db.chiffrement.fichierCle': `${PRIVE}/cle.key`,
     'web.comptes': `${PRIVE}/comptes.properties`, 'simulateur.regie.comptes': `${PRIVE}/admins.properties`,
     'reception.verifierIdentiteAppareil': false, 'simulateur.certificats': 'commun',
-    'simulateur.nombreAppareils': LITS, 'simulateur.sejours.tauxOccupation': 1, 'simulateur.pannesParLitEtParJour': 0, 'simulateur.probabiliteAnomalie': 0,
+    'simulateur.nombreAppareils': LITS, 'simulateur.sejours.tauxOccupation': 1, 'simulateur.reanimation.litsReserves': 0, 'simulateur.pannesParLitEtParJour': 0, 'simulateur.probabiliteAnomalie': 0,
   }).map(([k, v]) => `${k}=${v}`).join('\n'));
   const mdp = crypto.randomBytes(12).toString('hex');
   for (const [id, fichier, role] of [['infirmier', 'comptes', 'infirmier'], ['admin', 'admins', 'admin']]) {

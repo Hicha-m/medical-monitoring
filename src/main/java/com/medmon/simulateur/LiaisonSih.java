@@ -70,7 +70,7 @@ public final class LiaisonSih implements Runnable, AutoCloseable {
                 List<String> etat = etatComplet.get();
                 for (String l : etat) sortie.write(l + "\n");
                 sortie.flush();
-                JOURNAL.info(() -> "SIH connecté au poste " + hote + ":" + port + " (" + (etat.size() - 2) + " messages de reprise)");
+                JOURNAL.info(() -> "SIH connecté au poste " + hote + ":" + port + " (" + etat.size() + " messages de reprise)");
                 while (actif) {
                     String ligne = file.poll(VEILLE.toMillis(), TimeUnit.MILLISECONDS);
                     sortie.write(ligne == null ? "\n" : ligne + "\n");

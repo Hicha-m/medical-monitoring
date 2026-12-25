@@ -5,7 +5,8 @@ public enum MotifSortie {
     RETOUR_DOMICILE("Retour à domicile"),
     TRANSFERT_SERVICE("Transfert dans un service conventionnel"),
     TRANSFERT_SSR("Transfert en soins de suite et réadaptation"),
-    TRANSFERT_REANIMATION("Transfert en réanimation"),
+    /** Le patient quitte les services surveillés : pas de réanimation ici, ou elle est pleine (ADR 0037). */
+    TRANSFERT_REANIMATION("Transfert vers une réanimation extérieure"),
     DECES("Décès"),
     SORTIE_CONTRE_AVIS("Sortie contre avis médical"),
     /**

@@ -284,6 +284,42 @@ class RegistreSejoursTest {
         assertEquals(1, registre.enCours().size());
     }
 
+    private void recenser(boolean debut, String... unites) {
+        for (String u : unites) registre.recevoir(new com.medmon.patients.CodecAdmission.Recensement(debut, u));
+    }
+
+    @Test
+    void unTransfertEntreServicesPerduParLaLiaisonEstRetrouveParLeRecensement() {
+        Sejour a = sejour("S-1", "101", "APP-101", Pathologie.SEPSIS);
+        registre.admettre(a);
+        recenser(true, "REA", "USC");
+        registre.admettre(a.vers("REA", "113", "A", "APP-113"));
+        recenser(false, "REA", "USC");
+        Sejour apres = registre.sejourDe(a.patient().ipp()).orElseThrow();
+        assertEquals("REA", apres.unite());
+        assertEquals("113", apres.chambre());
+        assertEquals(1, audits("TRANSFERT"));
+    }
+
+    @Test
+    void unTransfertRefuseNeFaitPasDisparaitreLePatientAuRecensement() {
+        Sejour a = sejour("S-1", "101", "APP-101", Pathologie.SEPSIS);
+        Sejour b = sejour("S-2", "113", "APP-113", Pathologie.CHOC_SEPTIQUE).vers("REA", "113", "A", "APP-113");
+        registre.admettre(a);
+        registre.admettre(b);
+        for (String[] ordre : new String[][] {{"REA", "USC"}, {"USC", "REA"}}) {
+            recenser(true, ordre);
+            registre.admettre(b);
+            registre.admettre(a.vers("REA", "113", "A", "APP-113"));
+            recenser(false, ordre);
+            assertEquals(List.of("S-1", "S-2"), idsEnCours(), "il n'est plus dans la liste de l'USC, mais il y est encore");
+            assertEquals(List.of("S-1"), idsEnAttente());
+        }
+        assertEquals("lits", publies.getLast());
+        registre.sortir("S-2", MotifSortie.TRANSFERT_SERVICE, T0);
+        assertEquals("REA", registre.sejourDe(a.patient().ipp()).orElseThrow().unite());
+    }
+
     @Test
     void auRedemarrageLesSejoursEnCoursSontRecharges() {
         Sejour s = sejour("S-1", "101", "APP-101", Pathologie.FIBRILLATION_ATRIALE);

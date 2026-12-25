@@ -72,7 +72,7 @@ public final class BilanPdf {
                 + (sejour.sortie() == null ? ", en cours" : " au " + dateHeure.format(sejour.sortie())
                 + (sejour.motifSortie() == null ? "" : " (" + sejour.motifSortie().libelle() + ")"))
                 + ", " + duree(Duration.between(sejour.admission(), fin)));
-        champ("Service", sejour.unite() + ", chambre " + sejour.chambre() + (sejour.lit() == null ? "" : ", lit " + sejour.lit()));
+        champ("Service", com.medmon.patients.UniteSoins.libelle(sejour.unite()) + ", chambre " + sejour.chambre() + (sejour.lit() == null ? "" : ", lit " + sejour.lit()));
         champ("Motif", sejour.motif());
         champ("Médecin", sejour.medecin());
         champ("Antécédents", p.antecedents());
