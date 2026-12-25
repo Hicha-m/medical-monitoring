@@ -325,7 +325,9 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
       await inf.evaluate(() => scrollTo({ top: 0 }));
       await attendre(async () => (await classes(inf, A)).includes('BASSE'), 'carte en alerte', 8000);
       debutAlerte = Date.now();
-      verifier((await texte(inf, '#urgence')).includes(A.chambre), 'chambre absente de la barre d’alerte');
+      // La carte change dès l'événement ; la barre suit à l'image suivante, ou 250 ms après son dernier changement (rendu.js).
+      // Une seconde laisse passer ce délai voulu et fait échouer l'étape si la barre est vraiment en retard.
+      await attendre(async () => (await texte(inf, '#urgence')).includes(A.chambre), 'chambre dans la barre d’alerte', 1000);
       await attendre(() => inf.evaluate(() => window.medmonSons.some((s) => s.motif === 'critique')), 'alarme sonore', 3000);
       const base = await attendre(() => sql(`SELECT gravite || ' ' || niveau FROM alerte WHERE patient_id='${A.patient}' AND fin IS NULL`), 'alerte en base');
       verifier(base === 'CRITIQUE BASSE', `base : ${base}`);
