@@ -639,7 +639,7 @@ public final class ServeurRegie implements AutoCloseable {
     }
 
     private static void envoyer(HttpExchange ex, int statut, byte[] corps) throws IOException {
-        com.medmon.web.ServeurWeb.viderRequete(ex);
+        com.medmon.web.Http.viderRequete(ex);
         if (ex.getRequestMethod().equals("HEAD")) {
             ex.sendResponseHeaders(statut, -1);
             return;
