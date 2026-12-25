@@ -36,7 +36,7 @@ jobs:
         with: { distribution: temurin, java-version: 21, cache: maven }
       - name: Syntaxe du JavaScript
         run: |
-          for f in src/main/resources/web/*.js src/main/resources/regie/*.js e2e/*.js; do node --check "$f"; done
+          for f in src/main/resources/web/*.js src/main/resources/regie/*.js e2e/*.js e2e/*/*.js; do node --check "$f"; done
           node --experimental-vm-modules --no-warnings scripts/verifier-modules.mjs
       - name: Compilation et tests
         run: mvn -B -ntp package -Pcouverture

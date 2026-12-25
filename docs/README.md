@@ -20,6 +20,7 @@ Le fil suit la demande du professeur : **analyse, puis conception, puis choix ju
 | [supervision.md](supervision.md) | Que veut dire l'état du poste, qui le vérifie de l'extérieur, que faire à chaque problème |
 | [performances.md](performances.md) | Ce qui ralentit l'affichage des patients : chaque élément mesuré, corrigé ou non, et les outils (JUnit, Chromium, JFR, VPS) |
 | [bancs/campagnes.md](bancs/campagnes.md) | Campagnes MET-01 à MET-12 : charge, alarmes simultanées, pannes et reprise, limites |
+| [bancs/longue-duree.md](bancs/longue-duree.md) | 24 h à 1 000 patients, avec accès interdits pendant la charge (MET-05, MET-12) |
 | [bancs/](bancs/) | Protocole et résultats de chaque test de performance, itération par itération |
 
 Les schémas sont écrits en [Mermaid](https://mermaid.js.org/) : GitHub les affiche directement.
