@@ -100,7 +100,7 @@ public final class MoteurAlertes {
      */
     private final ConcurrentHashMap<String, Map<TypeParametre, Seuil>> seuilsPatients = new ConcurrentHashMap<>();
 
-    /** Seuils d'un patient ; s'appliquent dès sa prochaine mesure. */
+    /** Seuils d'un patient ; s'appliquent dès sa prochaine mesure, ou tout de suite avec {@link #reevaluer}. */
     public void definirSeuilsPatient(String patientId, Map<TypeParametre, Seuil> seuilsDuPatient) {
         seuilsPatients.put(Objects.requireNonNull(patientId, "patientId"), copier(seuilsDuPatient));
     }
@@ -168,6 +168,24 @@ public final class MoteurAlertes {
             return s.vide() ? null : s;
         });
         return resultat[0];
+    }
+
+    /**
+     * Juge de nouveau la dernière mesure d'un patient dont les seuils viennent de changer. Si elle est normale avec les
+     * nouveaux seuils, l'alerte en cours se ferme sans délai de retour : ce n'est pas la valeur qui a bougé, c'est la
+     * règle. Si elle est anormale, elle suit les règles habituelles (ouverture, aggravation).
+     *
+     * @param instant fin de l'alerte si elle se ferme
+     */
+    public ResultatEvaluation reevaluer(Mesure derniere, Instant instant) {
+        Seuil seuil = seuilsPour(derniere.patientId()).get(derniere.type());
+        if (seuil == null || seuil.estHorsPlage(derniere.valeur())) return evaluer(derniere);
+        Alerte[] fermee = {null};
+        suivis.computeIfPresent(new Cle(derniere.patientId(), derniere.type(), false), (c, s) -> {
+            if (s.active != null) fermee[0] = s.active.fermee(instant.isBefore(s.active.debut()) ? s.active.debut() : instant);
+            return null;   // plus d'alerte ni d'épisode
+        });
+        return fermee[0] == null ? ResultatEvaluation.AUCUN_CHANGEMENT : new ResultatEvaluation(fermee[0], null);
     }
 
     private ResultatEvaluation evaluer(Suivi s, Seuil seuil, Mesure m) {
@@ -266,6 +284,10 @@ public final class MoteurAlertes {
             return ouverte[0];
         });
         return Optional.ofNullable(ouverte[0]);
+    }
+
+    public boolean signalEstPerdu(String patientId, TypeParametre type) {
+        return techniques.containsKey(new Cle(patientId, type, true));
     }
 
     /** Ferme l'alerte SIGNAL_PERDU éventuelle (fin = instant de la mesure qui rétablit le signal). */

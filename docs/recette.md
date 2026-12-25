@@ -21,14 +21,15 @@ SIH lui parlent en TLS mutuel, les résultats sont lus par l'API HTTPS et en bas
 ## Rejouer
 ```bash
 mvn test -Dtest=RecetteDevTest          # cette matrice, environ 30 s
-mvn package                             # les 275 tests ; PostgreSQL doit être démarré, sinon ses tests sont sautés
-node e2e/parcours.js target/parcours    # la même histoire à l'écran, 23 étapes, environ 4 min
+mvn package                             # tous les tests, plus de 300 ; PostgreSQL doit être démarré, sinon ses tests sont sautés
+node e2e/parcours.js target/parcours    # la même histoire à l’écran, 24 étapes, environ 4 min
 ```
 Les deux premières lignes tournent sur chaque pull request (`.github/workflows/tests.yml`), avec une recherche de secrets dans tout
 l'historique ; un test sauté y compte comme un échec.
 
 ## Ce que la recette ne prouve pas
-- Le nombre exact de mesures perdues pendant une coupure : le protocole v1 n'a pas de numéro de séquence.
+- Le nombre de mesures perdues pendant un redémarrage **du poste** : il est compté pour une coupure du moniteur (DEV-07), mais
+  le compte est en mémoire ([ADR 0032](adr/0032-numero-de-sequence.md)).
 - Un transfert entre **deux postes** : tous les services simulés sont suivis par le même programme.
 - L'heure de réception et l'heure d'écriture ne sont pas enregistrées, seule l'heure de mesure l'est.
 - La matrice n'a pas été rejouée dans Docker ; l'essai d'exploitation y vérifie admissions, sauvegarde, panne et reprise.

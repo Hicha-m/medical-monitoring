@@ -95,10 +95,15 @@ public final class ServeurReception implements AutoCloseable {
     private final AtomicLong incoherencesPatient = new AtomicLong();
     private final AtomicLong appareilsRevoquesRefuses = new AtomicLong();
 
+    private final SuiviSequences sequences = new SuiviSequences();
+
     /** Destinataire des messages du SIH (null : ils sont refusés). */
     private volatile com.medmon.patients.ConsommateurAdmissions admissions;
     /** Identités (CN) autorisées à envoyer des messages du SIH quand l'identité est vérifiée. */
     private volatile Set<String> sourcesAdmission = Set.of("SIH");
+    /** Destinataire des courbes ECG et pouls (null : elles sont ignorées). */
+    private volatile java.util.function.Consumer<com.medmon.modele.Onde> ondes;
+    private final AtomicLong ondesRefusees = new AtomicLong();
     private final AtomicLong messagesSih = new AtomicLong();
     private final AtomicLong messagesSihRefuses = new AtomicLong();
 
@@ -158,10 +163,35 @@ public final class ServeurReception implements AutoCloseable {
         }));
     }
 
+    public void definirOndes(java.util.function.Consumer<com.medmon.modele.Onde> destinataire) {
+        this.ondes = Objects.requireNonNull(destinataire, "destinataire");
+    }
+
+    /** Courbes refusées (format, certificat, horloge, patient, débit). */
+    public long ondesRefusees() { return ondesRefusees.get(); }
+
     /** Appareils connectés avec un certificat vérifié, par identifiant. */
     public java.util.List<Liaison> liaisons() {
         return liaisons.values().stream().sorted(java.util.Comparator.comparing(Liaison::appareilId)).toList();
     }
+
+    /**
+     * Connexion d'un moniteur, connecté ou non (ADR 0031).
+     *
+     * @param depuis         connecté (ou déconnecté) depuis
+     * @param derniereMesure dernière mesure acceptée, null si aucune depuis le démarrage du poste
+     * @param dernierPatient patient (IPP) de cette mesure
+     */
+    public record EtatLiaison(boolean connecte, java.time.Instant depuis, java.time.Instant derniereMesure,
+                              String dernierPatient) {}
+
+    private final SuiviMoniteurs suivi = new SuiviMoniteurs();
+
+    /** Tous les moniteurs vus depuis le démarrage, par identifiant. */
+    public java.util.Map<String, EtatLiaison> etatsLiaisons() { return suivi.etats(); }
+
+    /** Tous les certificats de cet appareil sont-ils refusés ? */
+    public boolean estRevoque(String appareilId) { return estRevoque(controles, appareilId, null); }
 
     private boolean estRevoque(ControlesMesures c, String appareilId, String serie) {
         RegistreRevocations r = revocations;
@@ -188,6 +218,9 @@ public final class ServeurReception implements AutoCloseable {
 
     /** Mesures refusées : valeur hors plage physiologique ou horodatage trop éloigné de l'horloge du serveur. */
     public long mesuresInvraisemblables() { return mesuresInvraisemblables.get(); }
+
+    /** Mesures perdues en route, comptées d'après les numéros de séquence. */
+    public SuiviSequences sequences() { return sequences; }
 
     /** Mesures jetées parce qu'un appareil dépassait son débit maximal. */
     public long mesuresLimitees() { return mesuresLimitees.get(); }
@@ -260,7 +293,7 @@ public final class ServeurReception implements AutoCloseable {
         SocketAddress distante = socket.getRemoteSocketAddress();
         connexions.add(socket);
         JOURNAL.log(System.Logger.Level.DEBUG, "Appareil connecté : {0}", distante);
-        try (socket; Reader lecteur = new BufferedReader(
+        try (socket; SuiviMoniteurs.Connexion moniteur = suivi.connexion(); Reader lecteur = new BufferedReader(
                 new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
             // Délai d'inactivité : read() lève SocketTimeoutException si l'appareil ne dit plus rien.
             socket.setSoTimeout(reglages.delaiInactiviteMs());
@@ -286,16 +319,21 @@ public final class ServeurReception implements AutoCloseable {
                 }
                 return;
             }
+            if (identite != null && !sourcesAdmission.contains(identite)) moniteur.identifier(identite);
             ControlesMesures.Debit debit = new ControlesMesures.Debit(c.mesuresMaxParSeconde());
             // Le SIH envoie tout son recensement d'un coup à la connexion (1000 lits = 1000 lignes) : débit à part.
             ControlesMesures.Debit debitSih = new ControlesMesures.Debit(DEBIT_SIH);
+            // Courbes à part : un moniteur qui en envoie trop ne doit pas faire jeter ses mesures.
+            ControlesMesures.Debit debitOndes = new ControlesMesures.Debit(DEBIT_ONDES);
             LecteurLignes lignes = new LecteurLignes(lecteur, reglages.tailleMaxLigne());
             String ligne;
             while (!socket.isClosed() && (ligne = lignes.lire()) != null) {   // fermée : appareil révoqué en cours de route
                 if (!lignes.derniereTropLongue() && com.medmon.patients.CodecAdmission.estMessageSih(ligne)) {
                     traiterMessageSih(ligne, distante, identite, debitSih);
+                } else if (!lignes.derniereTropLongue() && com.medmon.protocole.CodecOnde.estOnde(ligne)) {
+                    traiterOnde(ligne, distante, identite, c, debitOndes);
                 } else {
-                    traiterLigne(ligne, lignes.derniereTropLongue(), distante, identite, c, debit);
+                    traiterLigne(ligne, lignes.derniereTropLongue(), distante, identite, c, debit, moniteur);
                 }
             }
         } catch (java.net.SocketTimeoutException e) {
@@ -315,7 +353,7 @@ public final class ServeurReception implements AutoCloseable {
     }
 
     private void traiterLigne(String ligne, boolean tropLongue, SocketAddress distante, String identite,
-                              ControlesMesures c, ControlesMesures.Debit debit) {
+                              ControlesMesures c, ControlesMesures.Debit debit, SuiviMoniteurs.Connexion moniteur) {
         if (tropLongue) {
             lignesRejetees.incrementAndGet();
             JOURNAL.log(System.Logger.Level.WARNING,
@@ -323,14 +361,24 @@ public final class ServeurReception implements AutoCloseable {
             return;
         }
         if (ligne.isEmpty()) return; // ligne vide (ex. keep-alive) : ignorée sans compter de rejet
-        Mesure mesure;
+        CodecMessage.Message message;
         try {
-            mesure = CodecMessage.decoder(ligne);
+            message = CodecMessage.decoderMessage(ligne);
         } catch (FormatInvalideException e) {
             lignesRejetees.incrementAndGet();
             JOURNAL.log(System.Logger.Level.WARNING, "Ligne rejetée de " + distante + " : "
                     + com.medmon.securite.PourJournal.nettoyer(e.getMessage()));
             return;
+        }
+        Mesure mesure = message.mesure();
+        boolean numerotee = message.numero() != null && (identite == null || identite.equals(mesure.appareilId()));
+        // Le numéro est noté avant les refus : une mesure reçue puis refusée a son propre compteur, elle n'est pas « perdue ».
+        if (numerotee) {
+            long manquantes = sequences.arrivee(mesure.appareilId(), message.numero(), java.time.Instant.now());
+            if (manquantes > 0) {
+                JOURNAL.log(System.Logger.Level.INFO, mesure.appareilId() + " : " + manquantes + " mesure(s) perdue(s) avant le n° "
+                        + message.numero().sequence());
+            }
         }
         // Le débit est compté avant tout autre contrôle : un flot de lignes refusées coûte aussi.
         if (!debit.accepter()) {
@@ -371,10 +419,57 @@ public final class ServeurReception implements AutoCloseable {
             return;
         }
         mesuresRecues.incrementAndGet();
+        if (numerotee) sequences.acceptee(mesure.appareilId(), mesure.patientId(), java.time.Instant.now());
+        moniteur.mesure(mesure.appareilId(), mesure.patientId());
         try {
             consommateur.consommer(mesure);
         } catch (RuntimeException e) {
             JOURNAL.log(System.Logger.Level.ERROR, "Erreur du consommateur pour une mesure de " + distante, e);
+        }
+    }
+
+    /** Morceaux de courbe acceptés par seconde et par connexion : deux courbes par quart de seconde, x5 de marge. */
+    static final int DEBIT_ONDES = 40;
+
+    /**
+     * Courbe ECG ou pouls (ADR 0035). Mêmes contrôles qu'une mesure (certificat, horloge, patient), mais un chemin à
+     * part : elle ne passe ni par les alertes ni par la base.
+     */
+    private void traiterOnde(String ligne, SocketAddress distante, String identite, ControlesMesures c,
+                             ControlesMesures.Debit debit) {
+        var destinataire = ondes;
+        if (destinataire == null) return;
+        String refus = null;
+        com.medmon.modele.Onde onde = null;
+        if (!debit.accepter()) refus = "débit des courbes dépassé";
+        else {
+            try {
+                onde = com.medmon.protocole.CodecOnde.decoder(ligne);
+                if (identite != null && !identite.equals(onde.appareilId())) {
+                    usurpationsRefusees.incrementAndGet();
+                    refus = "le certificat est celui de " + identite + " mais la courbe se dit de " + onde.appareilId();
+                } else if (estRevoque(c, onde.appareilId(), null)) refus = "appareil révoqué";
+                else refus = c.verifierHorloge(onde.debut(), horloge).orElse(null);
+                if (refus == null && c.verrouillerPatient()
+                        && !attaches.coherente(onde.appareilId(), onde.patientId(), onde.chambre())) {
+                    incoherencesPatient.incrementAndGet();
+                    refus = onde.appareilId() + " est attaché à un autre patient que " + onde.patientId();
+                }
+            } catch (FormatInvalideException e) {
+                refus = com.medmon.securite.PourJournal.nettoyer(e.getMessage());
+            }
+        }
+        if (refus != null) {
+            lignesRejetees.incrementAndGet();
+            if (ondesRefusees.incrementAndGet() % 100 == 1) {
+                JOURNAL.log(System.Logger.Level.WARNING, "Courbe refusée de " + distante + " : " + refus);
+            }
+            return;
+        }
+        try {
+            destinataire.accept(onde);
+        } catch (RuntimeException e) {
+            JOURNAL.log(System.Logger.Level.ERROR, "Erreur d'affichage d'une courbe de " + distante, e);
         }
     }
 

@@ -19,8 +19,9 @@
   const ACTIONS = {
     CONNEXION: 'Connexion', CONNEXION_REFUSEE: 'Connexion refusée', DECONNEXION: 'Déconnexion', ACQUITTEMENT: 'Acquittement',
     ACCES_REFUSE: 'Accès refusé', COMPTE_CREE: 'Compte créé', COMPTE_MODIFIE: 'Compte modifié', COMPTE_SUPPRIME: 'Compte supprimé',
-    ESCALADE: 'Escalade', REGLAGE_SEUIL: 'Réglage d\'un seuil', EXPORT_FHIR: 'Export FHIR', EXPORT_HL7: 'Export HL7',
+    ESCALADE: 'Escalade', REGLAGE_SEUIL: 'Réglage d\'un seuil', EXPORT_FHIR: 'Export FHIR', EXPORT_PDF: 'Export du bilan (PDF)', EXPORT_HL7: 'Export HL7',
     APPAREIL_REVOQUE: 'Appareil révoqué', APPAREIL_RETABLI: 'Appareil rétabli', ADMISSION: 'Admission', SORTIE: 'Sortie',
+    ADMISSION_REFUSEE: 'Admission refusée, lit occupé', LIT_LIBERE: 'Lit libéré à la main', TRANSFERT: 'Transfert',
   };
   let moi = null;
 
@@ -136,7 +137,7 @@
   function afficherAppareils({ connectes, revoques }) {
     $('appareils-note').textContent = connectes.length + (connectes.length > 1 ? ' appareils' : ' appareil');
     $('connectes').replaceChildren(...connectes.map((a) => ligne(a.appareil, cellule(serie(a.serie), 'admin-serie'), jour(a.expiration),
-      a.adresse, cellule(bouton('Révoquer', 'secondaire', () => revoquer(a.appareil, a.serie), 'Révoquer ' + a.appareil)))));
+      a.adresse, a.perdues === null ? '—' : a.perdues.toLocaleString('fr-FR'), cellule(bouton('Révoquer', 'secondaire', () => revoquer(a.appareil, a.serie), 'Révoquer ' + a.appareil)))));
     $('revoques-vide').hidden = revoques.length > 0;
     $('revoques').replaceChildren(...revoques.map((r) => ligne(r.appareil, cellule(serie(r.serie), 'admin-serie'), r.motif, r.par, date(r.le),
       cellule(bouton('Rétablir', 'secondaire', () => executer(

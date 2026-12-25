@@ -51,7 +51,12 @@ public record ControlesMesures(long avanceMaxMs, long retardMaxMs, int mesuresMa
         if (m.valeur() < m.type().plausibleMin() || m.valeur() > m.type().plausibleMax()) {
             return Optional.of("valeur hors plage physiologique (" + m.valeur() + " " + m.type().unite() + ")");
         }
-        long ecart = m.horodatage().toEpochMilli() - horloge.millis();
+        return verifierHorloge(m.horodatage(), horloge);
+    }
+
+    /** Raison du refus d'un horodatage trop éloigné de l'horloge du serveur, ou vide. */
+    public Optional<String> verifierHorloge(java.time.Instant horodatage, Clock horloge) {
+        long ecart = horodatage.toEpochMilli() - horloge.millis();
         if (avanceMaxMs > 0 && ecart > avanceMaxMs) {
             return Optional.of("horodatage en avance de " + ecart + " ms sur le serveur");
         }
@@ -67,15 +72,39 @@ public record ControlesMesures(long avanceMaxMs, long retardMaxMs, int mesuresMa
         /** Appareil désigné par le SIH pour chaque patient admis : aucun autre ne peut parler pour lui (ADR 0028). */
         private final Map<String, String> appareilDesigne = new ConcurrentHashMap<>();
 
+        /** Moniteurs annoncés par le SIH pour un patient dont le lit est encore occupé : « appareil|patient|chambre ». */
+        private final Set<String> tolerees = ConcurrentHashMap.newKeySet();
+
         /** Vrai si la mesure est cohérente avec l'attache de son appareil (créée à la première mesure). */
-        public boolean coherente(Mesure m) {
-            String designe = appareilDesigne.get(m.patientId());
-            if (designe != null && !designe.equals(m.appareilId())) return false;
-            String attendu = m.patientId() + "|" + m.chambre();
-            return patientParAppareil.computeIfAbsent(m.appareilId(), k -> attendu).equals(attendu);
+        public boolean coherente(Mesure m) { return coherente(m.appareilId(), m.patientId(), m.chambre()); }
+
+        public boolean coherente(String appareilId, String patientId, String chambre) {
+            if (!tolerees.isEmpty() && tolerees.contains(appareilId + "|" + patientId + "|" + chambre)) return true;
+            String designe = appareilDesigne.get(patientId);
+            if (designe != null && !designe.equals(appareilId)) return false;
+            String attendu = patientId + "|" + chambre;
+            return patientParAppareil.computeIfAbsent(appareilId, k -> attendu).equals(attendu);
         }
 
         public int taille() { return patientParAppareil.size(); }
+
+        /**
+         * Admission refusée, lit occupé (ADR 0030) : on ne sait pas encore lequel des deux patients est vraiment branché.
+         * Le moniteur peut parler pour l'un ou l'autre, sinon le patient réellement présent ne serait plus surveillé.
+         */
+        public void tolerer(String appareilId, String patientId, String chambre) {
+            tolerees.add(appareilId + "|" + patientId + "|" + chambre);
+        }
+
+        public void nePlusTolerer(String appareilId, String patientId, String chambre) {
+            tolerees.remove(appareilId + "|" + patientId + "|" + chambre);
+        }
+
+        /** Patient pour lequel cet appareil parle, ou null s'il est libre. */
+        public String patientDe(String appareilId) {
+            String attache = patientParAppareil.get(appareilId);
+            return attache == null ? null : attache.substring(0, attache.lastIndexOf('|'));
+        }
 
         /**
          * Affectation décidée par le SIH à l'admission (ADR 0017) : l'appareil ne peut plus parler que pour ce patient

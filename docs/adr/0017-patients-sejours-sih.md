@@ -37,6 +37,9 @@ et de sortie (HL7 ADT A01/A02/A03). Le moniteur ne connaît que son lit.
 
 ## Conséquences
 - Les seuils d'un patient sont ceux de sa pathologie dès l'admission ; sans admission, les seuils par défaut.
+  Une mesure peut arriver avant l'admission (deux connexions, 80 ms observés) : elle est jugée tout de suite avec les seuils
+  par défaut, puis de nouveau dès que ceux du patient arrivent. Une fausse alerte se ferme alors aussitôt, et rien n'est
+  retenu en attendant : une vraie alerte n'est jamais retardée (corrigé le 2026-12-25).
 - Une sortie ferme ses alertes et n'est jamais suivie d'une perte de signal (le moniteur est éteint, c'est normal).
 - Le simulateur rejoue tout l'état (sorties récentes puis recensement) à chaque reconnexion : le poste se remet
   d'aplomb seul après une coupure ou un redémarrage.

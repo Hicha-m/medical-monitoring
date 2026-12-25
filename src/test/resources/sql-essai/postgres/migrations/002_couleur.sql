@@ -1,0 +1,1 @@
+ALTER TABLE chose ADD COLUMN couleur TEXT NOT NULL DEFAULT 'bleu';

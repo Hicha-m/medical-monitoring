@@ -47,6 +47,7 @@ public final class Simulateur {
         List<AppareilSimule> appareils = creerAppareils(contextes, hote, port, nombre, premier, periodes,
                 reconnexion, probabilite, new Random());
 
+        activerOndes(config, appareils);
         JOURNAL.info(() -> "Simulateur : " + nombre + " appareils vers " + hote + ":" + port + ", paramètres "
                 + periodes.entrySet().stream().map(e -> e.getKey().name() + " toutes les " + e.getValue().toMillis() + " ms")
                         .collect(java.util.stream.Collectors.joining(", ")));
@@ -73,6 +74,13 @@ public final class Simulateur {
         for (Thread t : threads) t.join();
     }
 
+    /** Courbes ECG et pouls de chaque moniteur (simulateur.ondes.periodeMs, 0 : aucune). */
+    public static void activerOndes(Configuration config, List<AppareilSimule> appareils) {
+        int periode = config.entier("simulateur.ondes.periodeMs", 256, 0, 1000);
+        if (periode == 0) return;
+        for (AppareilSimule a : appareils) a.activerOndes(Duration.ofMillis(periode), new Random());
+    }
+
     /**
      * Hôpital simulé (simulateur.sejours=actifs, ADR 0017) : les lits reçoivent des patients générés, qui sortent en
      * fin de traitement ; le SIH prévient le poste par sa propre liaison TLS (certificat SIH). Avec
@@ -84,7 +92,8 @@ public final class Simulateur {
                                          Duration reconnexion, double probabilite) {
         if (!config.choix("simulateur.sejours", "actifs", "desactives").equals("actifs")) return null;
         var reglages = new HopitalSimule.Reglages(
-                config.texte("simulateur.unite", "USC"),
+                config.decimal("simulateur.reanimation.partDesLits", 0, 1),
+                config.entier("simulateur.reanimation.litsReserves", 0, 1_000),
                 Long.parseLong(config.texte("simulateur.graine", "2027").strip()),
                 config.decimal("simulateur.sejours.acceleration", 0.001, 1_000_000),
                 config.decimal("simulateur.sejours.tauxOccupation", 0, 1),
@@ -98,9 +107,24 @@ public final class Simulateur {
         hopital.relierSih(liaison::envoyer);
         Thread.ofVirtual().name("liaison-sih").start(liaison);
         hopital.demarrer();
-        JOURNAL.info(() -> String.format("Hôpital simulé : unité %s, %d lits dont %d occupés, durées de séjour accélérées x%s",
-                reglages.unite(), appareils.size(), hopital.litsOccupes(), reglages.acceleration()));
+        laisserPasserLesAdmissions(liaison, appareils.size());
+        JOURNAL.info(() -> String.format("Hôpital simulé : %d lits, occupés %s, durées de séjour accélérées x%s",
+                appareils.size(), hopital.occupation(), reglages.acceleration()));
         return hopital;
+    }
+
+    /**
+     * Comme à l'hôpital, le patient est admis avant que son moniteur soit branché. Les deux ont leur propre connexion :
+     * sans cette pause, au lancement, une première mesure peut dépasser l'admission et être jugée avec les seuils par
+     * défaut. Poste injoignable : les moniteurs démarrent quand même au bout de 5 s.
+     */
+    private static void laisserPasserLesAdmissions(LiaisonSih liaison, int lits) {
+        try {
+            for (int i = 0; i < 50 && !liaison.connectee(); i++) Thread.sleep(100);
+            if (liaison.connectee()) Thread.sleep(Math.min(3000, 1000 + 10L * lits));   // le poste enregistre chaque admission en base
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**

@@ -40,10 +40,10 @@ const parHeure = [...heures].map(([h, l]) => {
   const c = centiles(l); const f = l.at(-1).sante;
   return { h, patients: Math.min(...l.map((x) => x.sante.sejoursEnCours)), mesures: c.total, p50: c.p50, p99: c.p99, max: c.max,
     memoire: Math.min(...l.map((x) => x.memoireMin)), cpu: 100 * somme(l, (x) => x.cpuMoyen) / l.length, attente: Math.max(...l.map((x) => x.attenteMax)),
-    disque: mo(f.octetsSurDisque), conservation: f.dureeDernierTourConservationMs, alertes: Math.max(...l.map((x) => x.alertesActives ?? 0)), coupures: somme(l, (x) => x.coupures) };
+    detail: mo(f.octetsMesuresBrutes), minutes: mo(f.octetsResumesMinute), disque: mo(f.octetsSurDisque), conservation: f.dureeDernierTourConservationMs, alertes: Math.max(...l.map((x) => x.alertesActives ?? 0)), coupures: somme(l, (x) => x.coupures) };
 });
-fs.writeFileSync(path.join(dossier, 'heures.csv'), 'heure,patients_min,mesures_ecran,p50_ms,p99_ms,max_ms,memoire_plancher_mo,cpu_pct,attente_ecriture_max,mesures_sur_disque_mo,conservation_ms,alertes_en_cours_max,coupures_ecran\n'
-  + parHeure.map((x) => [x.h, x.patients, x.mesures, x.p50, x.p99, x.max, x.memoire, x.cpu.toFixed(1), x.attente, x.disque, x.conservation, x.alertes, x.coupures].join(',')).join('\n') + '\n');
+fs.writeFileSync(path.join(dossier, 'heures.csv'), 'heure,patients_min,mesures_ecran,p50_ms,p99_ms,max_ms,memoire_plancher_mo,cpu_pct,attente_ecriture_max,detail_mo,resumes_minute_mo,mesures_sur_disque_mo,conservation_ms,alertes_en_cours_max,coupures_ecran\n'
+  + parHeure.map((x) => [x.h, x.patients, x.mesures, x.p50, x.p99, x.max, x.memoire, x.cpu.toFixed(1), x.attente, x.detail, x.minutes, x.disque, x.conservation, x.alertes, x.coupures].join(',')).join('\n') + '\n');
 
 const conteneurs = {};
 for (const l of lire('conteneurs.csv').split('\n').filter(Boolean)) {
@@ -64,7 +64,10 @@ const L = [];
 L.push(`## Bilan : ${n(duree, 1)} h mesurées, ${n(Math.min(...r.map((x) => x.sante.sejoursEnCours)))} à ${n(Math.max(...r.map((x) => x.sante.sejoursEnCours)))} patients présents`, '');
 L.push('| Mesure | Résultat |', '| --- | ---: |');
 L.push(`| Mesures reçues par le poste | ${n(delta('mesuresRecues'))} (${n(delta('mesuresRecues') / duree / 3600)}/s) |`);
-L.push(`| Reçues mais ni écrites, ni en attente, ni doublons | ${n(b.mesuresRecues - b.mesuresEcrites - b.mesuresEnAttenteEcriture - b.doublonsIgnores - b.mesuresTardives)} |`);
+// Le compteur « écrites » n'avance qu'à la fin d'un lot (500 mesures au plus) : l'écart varie sans arrêt. Une vraie perte
+// ne se rattraperait pas : le plus petit écart relevé dans la dernière partie de l'essai la majore.
+const ecart = (x) => x.sante.mesuresRecues - x.sante.mesuresEcrites - x.sante.mesuresEnAttenteEcriture - x.sante.doublonsIgnores;
+L.push(`| Reçues et pas encore comptées écrites (lot en cours) : plus petit / plus grand écart, dernier quart | ${n(Math.min(...r.slice(-Math.ceil(r.length / 4)).map(ecart)))} / ${n(Math.max(...r.slice(-Math.ceil(r.length / 4)).map(ecart)))} |`);
 L.push(`| Abandonnées / échecs d'écriture | ${n(b.mesuresAbandonnees)} / ${n(b.echecsEcriture)} |`);
 L.push(`| Affichées à l'écran d'essai | ${n(lat.total)} |`);
 L.push(`| Latence appareil → écran p50 / p95 / p99 / p99,9 / max | ${n(lat.p50)} / ${n(lat.p95)} / ${n(lat.p99)} / ${n(lat.p999)} / ${n(lat.max)} ms |`);

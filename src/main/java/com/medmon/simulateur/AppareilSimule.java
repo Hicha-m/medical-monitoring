@@ -2,6 +2,7 @@ package com.medmon.simulateur;
 
 import com.medmon.modele.Mesure;
 import com.medmon.protocole.CodecMessage;
+import com.medmon.protocole.NumeroMessage;
 
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
@@ -18,6 +19,8 @@ import java.util.logging.Logger;
  * Un appareil simulé au chevet d'un patient (moniteur multiparamètre) : ouvre une connexion TLS persistante vers
  * le serveur de réception et y envoie chaque paramètre à sa propre fréquence (une ligne {@link CodecMessage} par
  * mesure) : par exemple la fréquence cardiaque chaque seconde, la tension toutes les 30 s.
+ * Chaque message porte un numéro ({@link NumeroMessage}). Pendant une coupure, le moniteur continue de mesurer et de
+ * numéroter, sans garder les valeurs : le trou dans les numéros dit au poste combien de mesures il n'a pas reçues.
  * Si la connexion tombe ou si le serveur n'est pas encore lancé, l'appareil réessaie après
  * {@code delaiReconnexion}. S'exécute dans son propre thread ; {@link #arreter()} l'interrompt.
  */
@@ -45,6 +48,13 @@ public final class AppareilSimule implements Runnable {
     private final java.util.concurrent.atomic.AtomicLong envoyees = new java.util.concurrent.atomic.AtomicLong();
     private volatile boolean actif = true;
 
+    /** Prochain numéro de message ; repart de 1 à chaque allumage (nouvel objet). Lu et écrit par le seul thread de l'appareil. */
+    private NumeroMessage numero = new NumeroMessage(System.currentTimeMillis(), 1);
+    /** Prochaine mesure de chaque voie (System.nanoTime) : gardée entre deux connexions pour compter les mesures manquées. */
+    private long[] echeances;
+    /** Patient branché ou parti depuis la dernière connexion : l'attente au lit vide n'est pas une perte. */
+    private volatile boolean echeancesPerimees = true;
+
     // ---- Commandes du panneau de régie (lues par le thread de l'appareil, écrites par la régie) ----
     /** Paramètres dont le capteur est « débranché » : ils ne sont plus envoyés. */
     private final java.util.Set<com.medmon.modele.TypeParametre> coupes = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -58,6 +68,10 @@ public final class AppareilSimule implements Runnable {
     private final java.util.concurrent.ConcurrentLinkedQueue<String> injections = new java.util.concurrent.ConcurrentLinkedQueue<>();
     /** Dernière valeur envoyée de chaque paramètre (affichée par la régie). */
     private final java.util.Map<com.medmon.modele.TypeParametre, Double> dernieres = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Courbes ECG et pouls (null : ce moniteur n'en envoie pas). */
+    private volatile Ondes ondes;
+    /** Le patient branché est en fibrillation atriale : son ECG est irrégulier. */
+    private volatile boolean rythmeIrregulier;
     private volatile boolean connecte;
     private volatile long derniereEmissionMs;
     private volatile SSLSocket socket;
@@ -98,16 +112,73 @@ public final class AppareilSimule implements Runnable {
         this.patientId = nouveauPatient;
         dernieres.clear();
         normaliserAppareil();
+        echeancesPerimees = true;
         enVeille = false;
     }
 
     /** Le patient est parti : l'appareil passe en veille (connexion fermée, plus aucune mesure). */
     public void mettreEnVeille() {
         enVeille = true;
+        echeancesPerimees = true;
         fermerSocket();
     }
 
     public boolean enVeille() { return enVeille; }
+
+    /** Envoie aussi les courbes ECG et pouls, un morceau de chaque toutes les {@code periode} (ADR 0035). */
+    public void activerOndes(Duration periode, java.util.Random aleatoire) {
+        ondes = new Ondes(new GenerateurOndes(aleatoire), Math.max(1, (int) (periode.toMillis() / GenerateurOndes.PAS_POULS_MS)));
+    }
+
+    public void rythmeIrregulier(boolean irregulier) { rythmeIrregulier = irregulier; }
+
+    /** Courbes d'un moniteur : la suite d'échantillons avance avec l'horloge, sans trou ni recouvrement. */
+    private final class Ondes {
+        private final GenerateurOndes generateur;
+        /** Échantillons de pouls par morceau. */
+        private final int pas;
+        private final long dureeNs;
+        /** Fin du dernier morceau, en ns de {@link System#nanoTime()} ; seulement lu et écrit par le thread de l'appareil. */
+        private long finNs;
+        private boolean commencee;
+
+        Ondes(GenerateurOndes generateur, int pas) {
+            this.generateur = generateur;
+            this.pas = pas;
+            this.dureeNs = pas * GenerateurOndes.PAS_POULS_MS * 1_000_000L;
+        }
+
+        /** Ajoute au lot les morceaux finis. Un capteur débranché n'envoie plus sa courbe, comme sa valeur. */
+        void ajouter(StringBuilder lot, String patientId, boolean muet) {
+            long maintenant = System.nanoTime();
+            // Connexion rétablie après une coupure : la courbe reprend maintenant, le trou reste visible.
+            if (!commencee || maintenant - finNs > 2 * dureeNs + 1_000_000_000L) finNs = maintenant - dureeNs;
+            commencee = true;
+            while (maintenant - finNs >= dureeNs) {
+                GenerateurOndes.Morceau m = generateur.avancer(pas, valeur(com.medmon.modele.TypeParametre.FREQUENCE_CARDIAQUE),
+                        valeur(com.medmon.modele.TypeParametre.PRESSION_SYSTOLIQUE), rythmeIrregulier);
+                Instant debut = Instant.now().minusNanos(maintenant - finNs).plusMillis(decalageHorlogeMs);
+                finNs += dureeNs;
+                if (muet) continue;
+                ajouter(lot, patientId, com.medmon.modele.TypeOnde.ECG, com.medmon.modele.TypeParametre.FREQUENCE_CARDIAQUE,
+                        debut, GenerateurOndes.PAS_ECG_MS, m);
+                ajouter(lot, patientId, com.medmon.modele.TypeOnde.POULS, com.medmon.modele.TypeParametre.SATURATION_OXYGENE,
+                        debut, GenerateurOndes.PAS_POULS_MS, m);
+            }
+        }
+
+        private void ajouter(StringBuilder lot, String patientId, com.medmon.modele.TypeOnde type,
+                             com.medmon.modele.TypeParametre capteur, Instant debut, int pasMs, GenerateurOndes.Morceau m) {
+            if (coupes.contains(capteur) || !dernieres.containsKey(capteur)) return;
+            lot.append(com.medmon.protocole.CodecOnde.encoder(new com.medmon.modele.Onde(appareilId, patientId, chambre, type,
+                    debut, pasMs, m.de(type)))).append('\n');
+        }
+
+        /** Temps avant la fin du morceau suivant. */
+        long attenteNs() { return finNs + dureeNs - System.nanoTime(); }
+
+        private double valeur(com.medmon.modele.TypeParametre t) { return dernieres.getOrDefault(t, Double.NaN); }
+    }
 
     public String chambre() { return chambre; }
 
@@ -195,6 +266,11 @@ public final class AppareilSimule implements Runnable {
                 if (!attendre(Duration.ofMillis(200))) break;
                 continue;
             }
+            if (echeancesPerimees) {
+                echeancesPerimees = false;
+                echeances = new long[voies.size()];
+                java.util.Arrays.fill(echeances, System.nanoTime());   // tout de suite
+            }
             boolean connecte = false;
             try (SSLSocket s = connecter()) {
                 socket = s;
@@ -271,44 +347,81 @@ public final class AppareilSimule implements Runnable {
 
     private void envoyerEnBoucle(SSLSocket s) throws IOException, InterruptedException {
         Writer sortie = new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8);
-        long debut = System.nanoTime();
-        long[] prochaine = new long[voies.size()];   // échéance de chaque voie, en ns depuis debut (0 : tout de suite)
+        numeroterMesuresManquees();
         while (actif) {
             if (System.currentTimeMillis() < reseauCoupeJusqua) return;   // coupure réseau demandée par la régie
             if (enVeille) return;   // patient parti : la connexion se ferme
             java.util.List<Voie> voies = this.voies;
             String patientId = this.patientId;
-            long maintenant = System.nanoTime() - debut;
+            long maintenant = System.nanoTime();
             Instant horodatage = Instant.now().plusMillis(decalageHorlogeMs);
             StringBuilder lot = new StringBuilder();
             int n = 0;
             boolean muet = silencieux;
             for (int i = 0; i < voies.size(); i++) {
-                if (prochaine[i] > maintenant) continue;
+                if (echeances[i] - maintenant > 0) continue;
                 Voie v = voies.get(i);
                 GenerateurParametre g = v.generateur();
                 EtatPatient avant = g.etat();
                 double valeur = g.suivante();   // le patient évolue même si rien n'est envoyé
                 journaliserChangementEtat(g, avant, g.etat(), valeur);
-                prochaine[i] += v.periode().toNanos();
+                echeances[i] += v.periode().toNanos();
                 if (muet || coupes.contains(g.type())) continue;
-                lot.append(CodecMessage.encoder(new Mesure(appareilId, patientId, chambre, g.type(), valeur, horodatage)))
+                lot.append(CodecMessage.encoder(new Mesure(appareilId, patientId, chambre, g.type(), valeur, horodatage), numeroSuivant()))
                    .append('\n');
                 dernieres.put(g.type(), valeur);
                 n++;
             }
             for (String brute; (brute = injections.poll()) != null; ) {
-                lot.append(brute).append('\n');
+                lot.append(numeroter(brute)).append('\n');
                 n++;
             }
-            if (n > 0) {
+            Ondes courbes = ondes;
+            if (courbes != null) courbes.ajouter(lot, patientId, muet);
+            if (!lot.isEmpty()) {
                 derniereEmissionMs = System.currentTimeMillis();
                 sortie.write(lot.toString());   // les mesures d'un même instant partent dans le même paquet
                 sortie.flush();
                 envoyees.addAndGet(n);
             }
-            long attente = java.util.Arrays.stream(prochaine).min().orElseThrow() - (System.nanoTime() - debut);
+            long fin = System.nanoTime();
+            long attente = java.util.Arrays.stream(echeances).map(e -> e - fin).min().orElseThrow();
+            if (courbes != null) attente = Math.min(attente, courbes.attenteNs());
             if (attente > 0) Thread.sleep(Duration.ofNanos(attente));
+        }
+    }
+
+    private NumeroMessage numeroSuivant() {
+        NumeroMessage n = numero;
+        numero = n.plus(1);
+        return n;
+    }
+
+    /**
+     * À la connexion : les mesures dont l'heure est passée pendant la coupure prennent un numéro sans être envoyées.
+     * Toutes les voies repartent ensuite tout de suite, pour que le poste réaffiche chaque paramètre sans attendre.
+     */
+    private void numeroterMesuresManquees() {
+        long maintenant = System.nanoTime();
+        java.util.List<Voie> voies = this.voies;
+        long manquees = 0;
+        for (int i = 0; i < voies.size(); i++) {
+            long retard = maintenant - echeances[i];
+            boolean mesuree = !silencieux && !coupes.contains(voies.get(i).generateur().type());
+            // La dernière échéance passée est celle qui part maintenant : elle n'est pas manquée.
+            if (retard > 0 && mesuree) manquees += retard / voies.get(i).periode().toNanos();
+            echeances[i] = maintenant;
+        }
+        numero = numero.plus(manquees);
+    }
+
+    /** Numérote une mesure injectée par la régie ; une trame corrompue ou au nom d'un autre appareil part telle quelle. */
+    private String numeroter(String brute) {
+        try {
+            Mesure m = CodecMessage.decoder(brute);
+            return m.appareilId().equals(appareilId) ? CodecMessage.encoder(m, numeroSuivant()) : brute;
+        } catch (com.medmon.protocole.FormatInvalideException e) {
+            return brute;
         }
     }
 
