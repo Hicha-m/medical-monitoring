@@ -185,12 +185,12 @@
           }
           rafraichir();
         });
-        // Transfert vers le premier lit libre : même séjour, autre chambre, autre moniteur.
+        // Transfert vers le premier lit libre du même service : même séjour, autre chambre, autre moniteur.
         const transfert = el('button', { type: 'button', class: 'mini-bouton transfert', text: 'Transférer' });
         transfert.addEventListener('click', async (ev) => {
           ev.stopPropagation();
-          const libre = etat.patients.find((x) => x.enVeille);
-          if (!libre) { toast('Aucun lit libre : faites d’abord sortir un patient', true); return; }
+          const libre = etat.patients.find((x) => x.enVeille && x.unite === p.unite);
+          if (!libre) { toast('Aucun lit libre dans ce service : faites d’abord sortir un patient', true); return; }
           try {
             await poster('/api/transferer', { appareil: p.appareil, vers: libre.appareil });
             toast(`Transfert de la chambre ${p.chambre} vers la chambre ${libre.chambre}`);
@@ -199,11 +199,24 @@
           }
           rafraichir();
         });
+        // Transfert vers l'autre service : le serveur choisit un lit libre et prêt.
+        const autre = p.unite === 'USC' ? 'REA' : 'USC';
+        const service = el('button', { type: 'button', class: 'mini-bouton vers-service', text: autre === 'REA' ? 'En réanimation' : 'Vers l’USC' });
+        service.addEventListener('click', async (ev) => {
+          ev.stopPropagation();
+          try {
+            const r = await poster('/api/transferer', { appareil: p.appareil, service: autre });
+            toast(`Transfert de la chambre ${p.chambre} vers la chambre ${r.chambre}`);
+          } catch (e) {
+            toast(e.message, true);
+          }
+          rafraichir();
+        });
         const carte = el('article', { class: 'carte-patient', tabindex: '0' }, coche,
           el('div', {}, el('div', { class: 'carte-tete' }, el('span', { class: 'point' }), el('span', { class: 'nom' }),
-            el('span', { class: 'chambre', text: 'ch. ' + p.chambre + ' · ' + p.appareil })),
+            el('span', { class: 'chambre', text: (p.unite ? (p.unite === 'REA' ? 'Réa' : p.unite) + ' ' : '') + 'ch. ' + p.chambre + ' · ' + p.appareil })),
           el('div', { class: 'motif' }), el('div', { class: 'badges' }),
-          el('div', { class: 'mini-valeurs' }), bouton, transfert));
+          el('div', { class: 'mini-valeurs' }), bouton, transfert, service));
         carte.addEventListener('click', () => choisirFocus(p.appareil));
         carte.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') choisirFocus(p.appareil); });
         liste.append(carte);
@@ -219,6 +232,7 @@
       bouton.hidden = !etat.hopital;
       bouton.dataset.veille = p.enVeille ? '1' : '0';
       $('.transfert', c.carte).hidden = !etat.hopital || p.enVeille;
+      $('.vers-service', c.carte).hidden = !etat.hopital || p.enVeille || !etat.patients.some((x) => x.unite && x.unite !== p.unite);
       bouton.textContent = p.enVeille ? 'Admettre un patient' : 'Faire sortir';
       c.carte.classList.toggle('veille', !!p.enVeille);
       c.coche.checked = etat.selection.has(p.appareil);

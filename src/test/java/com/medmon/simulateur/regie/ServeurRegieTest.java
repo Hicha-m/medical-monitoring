@@ -165,7 +165,7 @@ class ServeurRegieTest {
                     new com.medmon.simulateur.PhysiologiePatient(com.medmon.patients.Pathologie.AUTRE, periodes,
                             new java.util.Random(i), 0).voies(), null, "localhost", 1, Duration.ofSeconds(1)));
         }
-        var h = new com.medmon.simulateur.HopitalSimule(new com.medmon.simulateur.HopitalSimule.Reglages("USC", 2027, 1, 1,
+        var h = new com.medmon.simulateur.HopitalSimule(new com.medmon.simulateur.HopitalSimule.Reglages(0, 0, 2027, 1, 1,
                 Duration.ofMinutes(60), Duration.ofMinutes(180), 0, 0.005), lits, periodes, java.time.Clock.systemUTC());
         h.relierSih(l -> { });
         for (var a : lits) h.admettreMaintenant(a.appareilId());

@@ -545,7 +545,8 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
       const ouvertes = alertes(C, "AND fin IS NULL AND niveau='BASSE'");
       verifier(ouvertes >= 1, 'aucune alerte ouverte avant le transfert');
       const e = await etatRegie();
-      const partant = e.patients.filter((x) => ![A, B, C, D].some((y) => y.appareil === x.appareil)).pop();
+      const service = e.patients.find((x) => x.appareil === C.appareil).unite;
+      const partant = e.patients.filter((x) => !x.enVeille && x.unite === service && ![A, B, C, D].some((y) => y.appareil === x.appareil)).pop();
       montage.antenne(reg, `Transfert : la chambre ${partant.chambre} se libère, le patient de la chambre ${ancienne} y va`);
       const tuile = (x) => reg.locator('.carte-patient', { hasText: x.appareil });
       await cliquer(reg, tuile(partant).getByRole('button', { name: 'Faire sortir' }));
@@ -590,7 +591,7 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
       await pause(3000);
       await capture(inf, 'lit-occupe');
       await cliquer(inf, '.menu a[data-vue="moniteurs"]');
-      await attendre(async () => (await inf.locator('.moniteurs tbody tr').count()) >= e.patients.length, 'liste des moniteurs');
+      await attendre(async () => (await inf.locator('.moniteurs tbody tr').count()) >= e.patients.filter((p) => !p.enVeille).length, 'liste des moniteurs');
       montage.antenne(inf, 'Chaque moniteur a un état : disponible, associé, connecté, déconnecté ou en panne');
       await pause(3000);
       await capture(inf, 'moniteurs');
@@ -606,6 +607,38 @@ simulateur.regie.comptes=${PRIVE}/admins.properties
       verifier(enCours() === 1, 'un seul séjour après libération');
       verifier(Number(sql("SELECT count(*) FROM journal_audit WHERE action='LIT_LIBERE' AND utilisateur='infirmier'")) === 1, 'audit LIT_LIBERE');
       return `chambre ${lit.chambre} : refusé, libéré par l’infirmier ; moniteurs : ${etats.join(', ')}`;
+    });
+
+    await etape('14 quater. Deux services : un patient de l’USC est transféré en réanimation, l’écran se filtre par service', async () => {
+      const avant = (await etatRegie()).patients;
+      const libre = (x) => ![A, B, C, D].some((y) => y.appareil === x.appareil);
+      const x = avant.filter((p) => p.unite === 'USC' && !p.enVeille).sort((a, b) => libre(b) - libre(a))[0];
+      montage.antenne(reg, `Le patient de la chambre ${x.chambre} (USC) part en réanimation, où un lit est gardé libre`);
+      await cliquer(reg, reg.locator('.carte-patient', { hasText: x.appareil }).getByRole('button', { name: 'En réanimation' }));
+      const place = await attendre(async () => (await etatRegie()).patients.find((p) => p.patient === x.patient && p.unite === 'REA' && !p.enVeille), 'patient en réanimation');
+      for (const y of [B, C, D]) if (y.patient === x.patient) Object.assign(y, { chambre: place.chambre, appareil: place.appareil });
+      await attendre(async () => (await carte(inf, place).count()) === 1 && (await carte(inf, x).count()) === 0, 'carte dans la nouvelle chambre');
+      montage.antenne(inf, 'L’écran peut n’afficher que la réanimation ; les alertes des deux services restent visibles');
+      await cliquer(inf, '#filtres-service button[data-service="REA"]');
+      const rea = Number(sql("SELECT count(*) FROM sejour WHERE unite='REA' AND sortie IS NULL"));
+      await attendre(async () => (await inf.locator('.carte:visible').count()) === rea, `${rea} cartes de réanimation`);
+      const services = await inf.locator('.carte:visible .carte-service').allTextContents();
+      verifier(services.every((t) => t === 'Réa'), `services affichés : ${services}`);
+      await pause(2500);
+      await capture(inf, 'reanimation');
+      await cliquer(inf, carte(inf, place));
+      const parcours = await attendre(() => texte(inf, '#detail-identite .parcours'), 'parcours dans le dossier');
+      verifier(parcours.includes(`USC ch. ${x.chambre}`) && parcours.includes(`Réanimation ch. ${place.chambre}`), parcours);
+      await inf.locator('#detail-identite .parcours').scrollIntoViewIfNeeded();
+      await pause(2000);
+      await capture(inf, 'parcours-reanimation');
+      await inf.keyboard.press('Escape');
+      await cliquer(inf, '#filtres-service button[data-service=""]');
+      const tous = Number(sql('SELECT count(*) FROM sejour WHERE sortie IS NULL'));
+      await attendre(async () => (await inf.locator('.carte:visible').count()) === tous, 'toutes les cartes');
+      montage.coupe();
+      verifier(sql(`SELECT count(*) FROM sejour WHERE ipp='${x.patient}' AND unite='REA' AND sortie IS NULL`) === '1', 'séjour déplacé en base');
+      return `chambre ${x.chambre} vers ${place.chambre}, ${rea} patients en réanimation sur ${tous}`;
     });
 
     await etape('15. Administrateur : comptes, appareils et journal d’audit, mais aucun patient', async () => {

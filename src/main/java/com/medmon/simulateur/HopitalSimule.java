@@ -5,6 +5,7 @@ import com.medmon.patients.CodecAdmission;
 import com.medmon.patients.GenerateurPatients;
 import com.medmon.patients.MotifSortie;
 import com.medmon.patients.Sejour;
+import com.medmon.patients.UniteSoins;
 
 import java.time.Clock;
 import java.time.Duration;
@@ -26,7 +27,7 @@ import java.util.function.Consumer;
 import java.util.logging.Logger;
 
 /**
- * L'hôpital simulé (ADR 0017) : une unité dont chaque lit a son moniteur ({@link AppareilSimule}). Il joue la vie des
+ * L'hôpital simulé (ADR 0017, ADR 0037) : une réanimation et une USC, dont chaque lit a son moniteur ({@link AppareilSimule}). Il joue la vie des
  * séjours, et prévient le poste par le système d'information (SIH, {@link LiaisonSih}) comme un vrai hôpital :
  * <ol>
  *   <li><b>Admission</b> : un patient est généré ({@link GenerateurPatients}), le SIH envoie son admission, puis le
@@ -35,10 +36,13 @@ import java.util.logging.Logger;
  *       (capteur débranché, appareil qui redémarre).</li>
  *   <li><b>Fin</b> : à la sortie prévue (traitement fini) le moniteur est débranché puis la sortie est envoyée. Une
  *       partie des séjours se termine autrement, tirée à l'admission selon la pathologie : aggravation et transfert
- *       en réanimation, décès (les constantes se dégradent d'abord, le poste doit sonner), sortie contre avis.</li>
+ *       de l'USC vers la réanimation, décès (les constantes se dégradent d'abord, le poste doit sonner), sortie contre avis.</li>
  *   <li><b>Lit vide</b> le temps du ménage, puis nouvelle admission.</li>
  * </ol>
- * Les durées de séjour sont réelles (des jours) ; {@code acceleration} les raccourcit pour une démonstration
+ * <b>Transfert en réanimation</b> : le patient garde son séjour, change de lit et de moniteur, puis se stabilise. Un lit de
+ * réanimation est gardé libre pour cela. Si la réanimation est pleine, il attend dans son lit d'USC, toujours surveillé,
+ * et part vers une réanimation extérieure si rien ne se libère.
+ * <p>Les durées de séjour sont réelles (des jours) ; {@code acceleration} les raccourcit pour une démonstration
  * (1440 : un jour dure une minute). Les dégradations avant décès ou transfert durent, elles, des minutes réelles :
  * le poste doit les voir comme en vrai.
  * Thread-safe : un verrou protège les lits (la liaison SIH lit un instantané à chaque reconnexion).
@@ -47,14 +51,17 @@ public final class HopitalSimule implements AutoCloseable {
     private static final Logger JOURNAL = Logger.getLogger(HopitalSimule.class.getName());
 
     /**
+     * @param partReanimation part des lits en réanimation, les derniers de la liste ; les autres sont en USC (0 : USC seule)
+     * @param litsReserves    lits de réanimation gardés libres pour les transferts de l'USC : pas d'admission directe
      * @param acceleration    facteur appliqué aux durées de séjour et de ménage (1 = temps réel)
      * @param tauxOccupation  part des lits occupés au démarrage (les autres reçoivent leur patient plus tard)
      * @param pannesParJour   incidents d'appareil par lit et par jour réel (capteur débranché, redémarrage)
      */
-    public record Reglages(String unite, long graine, double acceleration, double tauxOccupation,
+    public record Reglages(double partReanimation, int litsReserves, long graine, double acceleration, double tauxOccupation,
                            Duration menageMin, Duration menageMax, double pannesParJour, double probabiliteAnomalie) {
         public Reglages {
-            Objects.requireNonNull(unite, "unite");
+            if (!(partReanimation >= 0 && partReanimation <= 1)) throw new IllegalArgumentException("partReanimation hors de [0, 1]");
+            if (litsReserves < 0) throw new IllegalArgumentException("litsReserves < 0");
             if (acceleration <= 0) throw new IllegalArgumentException("acceleration doit être > 0");
             if (tauxOccupation < 0 || tauxOccupation > 1) throw new IllegalArgumentException("tauxOccupation hors de [0, 1]");
             if (menageMax.compareTo(menageMin) < 0) throw new IllegalArgumentException("menageMax < menageMin");
@@ -65,6 +72,7 @@ public final class HopitalSimule implements AutoCloseable {
     /** Un lit, son moniteur, et le séjour en cours (null : lit vide). */
     public static final class Lit {
         final AppareilSimule appareil;
+        final UniteSoins unite;
         Sejour sejour;
         GenerateurPatients.Admission admission;
         PhysiologiePatient physiologie;
@@ -74,7 +82,15 @@ public final class HopitalSimule implements AutoCloseable {
         Instant debutDegradation;
         int phaseDegradation;
 
-        Lit(AppareilSimule appareil) { this.appareil = appareil; }
+        /** Transfert en attente : la réanimation est pleine. */
+        boolean attendReanimation;
+
+        Lit(AppareilSimule appareil, UniteSoins unite) {
+            this.appareil = appareil;
+            this.unite = unite;
+        }
+
+        boolean pret(Instant maintenant) { return sejour == null && !maintenant.isBefore(prochain); }
 
         public AppareilSimule appareil() { return appareil; }
 
@@ -85,6 +101,10 @@ public final class HopitalSimule implements AutoCloseable {
     static final Duration DETRESSE = Duration.ofMinutes(8);
     static final Duration AGONIE = Duration.ofMinutes(4);
     static final Duration AVANT_REANIMATION = Duration.ofMinutes(20);
+    /** Réanimation pleine : attente maximale d'un lit avant le départ vers une réanimation extérieure. */
+    static final Duration ATTENTE_REANIMATION = Duration.ofMinutes(40);
+    /** En réanimation, les constantes du patient transféré reviennent à celles de sa maladie en ce temps. */
+    static final Duration STABILISATION = Duration.ofMinutes(15);
 
     private final Reglages reglages;
     private final List<Lit> lits = new ArrayList<>();
@@ -114,9 +134,10 @@ public final class HopitalSimule implements AutoCloseable {
         this.generateur = new GenerateurPatients(graine);
         // Numéros de séjour uniques d'un lancement à l'autre : la seconde de démarrage en base 36.
         this.prefixeSejour = "S" + Long.toString(horloge.instant().getEpochSecond(), 36).toUpperCase(java.util.Locale.ROOT);
+        int enUsc = appareils.size() - (int) Math.round(appareils.size() * reglages.partReanimation());
         for (AppareilSimule a : appareils) {
             a.mettreEnVeille();
-            lits.add(new Lit(a));
+            lits.add(new Lit(a, lits.size() < enUsc ? UniteSoins.USC : UniteSoins.REA));
         }
     }
 
@@ -143,8 +164,12 @@ public final class HopitalSimule implements AutoCloseable {
         verrou.lock();
         try {
             Instant maintenant = horloge.instant();
+            int aGarder = reglages.litsReserves();
             for (Lit lit : lits) {
-                if (aleatoire.nextDouble() < reglages.tauxOccupation()) {
+                if (lit.unite == UniteSoins.REA && aGarder > 0) {
+                    aGarder--;
+                    lit.prochain = maintenant;   // libre et prêt : attend un transfert de l'USC
+                } else if (aleatoire.nextDouble() < reglages.tauxOccupation()) {
                     admettre(lit, maintenant, aleatoire.nextDouble() * 0.85);
                 } else {
                     lit.prochain = maintenant.plus(echelle(menage()).multipliedBy(aleatoire.nextInt(100) + 1).dividedBy(100));
@@ -162,7 +187,7 @@ public final class HopitalSimule implements AutoCloseable {
             Instant maintenant = horloge.instant();
             for (Lit lit : lits) {
                 if (lit.sejour == null) {
-                    if (!maintenant.isBefore(lit.prochain)) admettre(lit, maintenant, 0);
+                    if (lit.pret(maintenant) && !reserve(lit, maintenant)) admettre(lit, maintenant, 0);
                     continue;
                 }
                 MotifSortie issue = lit.admission.issue();
@@ -189,17 +214,28 @@ public final class HopitalSimule implements AutoCloseable {
         }
     }
 
+    /** Vrai si admettre ici prendrait un des derniers lits de réanimation, gardés pour les patients de l'USC. */
+    private boolean reserve(Lit lit, Instant maintenant) {
+        return lit.unite == UniteSoins.REA && lits.stream().filter(l -> l.unite == UniteSoins.REA && l.pret(maintenant)).count()
+                <= reglages.litsReserves();
+    }
+
+    /** Services de l'hôpital, dans l'ordre d'affichage. */
+    private List<UniteSoins> unites() {
+        return java.util.Arrays.stream(UniteSoins.values()).filter(u -> lits.stream().anyMatch(l -> l.unite == u)).toList();
+    }
+
     /**
      * Admission dans un lit vide. {@code dejaEcoule} : part du séjour déjà passée (au démarrage, l'unité n'est pas
      * remplie de patients arrivés à la même seconde).
      */
     private void admettre(Lit lit, Instant maintenant, double dejaEcoule) {
-        var ad = generateur.suivante(maintenant.atZone(ZoneId.systemDefault()).toLocalDate(), this::peutRevenir);
+        var ad = generateur.suivante(maintenant.atZone(ZoneId.systemDefault()).toLocalDate(), this::peutRevenir, lit.unite);
         Duration duree = echelle(Duration.ofSeconds((long) (ad.dureeJours() * 86_400)));
         Instant admission = maintenant.minus(duree.multipliedBy((long) (dejaEcoule * 1000)).dividedBy(1000));
         Instant sortiePrevue = admission.plus(duree);
         AppareilSimule a = lit.appareil;
-        Sejour s = new Sejour(prefixeSejour + "-" + ad.numero(), ad.patient(), reglages.unite(), a.chambre(), "A",
+        Sejour s = new Sejour(prefixeSejour + "-" + ad.numero(), ad.patient(), lit.unite.name(), a.chambre(), "A",
                 a.appareilId(), ad.pathologie().name(), ad.motif(), ad.medecin(), ad.modeEntree(), admission,
                 sortiePrevue, null, null);
         lit.sejour = s;
@@ -216,7 +252,7 @@ public final class HopitalSimule implements AutoCloseable {
         sih.accept(CodecAdmission.admission(s));
         a.brancher(s.patient().ipp(), lit.physiologie.voies());
         a.rythmeIrregulier(ad.pathologie() == com.medmon.patients.Pathologie.FIBRILLATION_ATRIALE);
-        JOURNAL.info(() -> String.format("Admission chambre %s : %s, %s (séjour %s, fin prévue %s)", a.chambre(),
+        JOURNAL.info(() -> String.format("Admission chambre %s (%s) : %s, %s (séjour %s, fin prévue %s)", a.chambre(), lit.unite,
                 s.patient().nomAffiche(), ad.motif(), s.id(), ad.issue()));
     }
 
@@ -238,6 +274,7 @@ public final class HopitalSimule implements AutoCloseable {
         lit.sejour = null;
         lit.admission = null;
         lit.debutDegradation = null;
+        lit.attendReanimation = false;
         lit.prochain = maintenant.plus(echelle(menage()));
         String ligne = CodecAdmission.sortie(s.id(), motif, maintenant);
         if (motif != MotifSortie.SORTIE_NON_TRANSMISE) {   // sinon : le patient part, le SIH oublie de le dire (ADR 0030)
@@ -263,7 +300,17 @@ public final class HopitalSimule implements AutoCloseable {
     private void poursuivreDegradation(Lit lit, Instant maintenant) {
         Duration ecoule = Duration.between(lit.debutDegradation, maintenant);
         if (lit.admission.issue() == MotifSortie.TRANSFERT_REANIMATION) {
-            if (ecoule.compareTo(AVANT_REANIMATION) >= 0) sortir(lit, MotifSortie.TRANSFERT_REANIMATION, maintenant);
+            if (ecoule.compareTo(AVANT_REANIMATION) < 0) return;
+            Optional<Lit> place = lits.stream().filter(l -> l.unite == UniteSoins.REA && l.pret(maintenant)).findFirst();
+            if (place.isPresent()) {
+                deplacer(lit, place.get(), maintenant);
+            } else if (!unites().contains(UniteSoins.REA) || ecoule.compareTo(AVANT_REANIMATION.plus(ATTENTE_REANIMATION)) >= 0) {
+                sortir(lit, MotifSortie.TRANSFERT_REANIMATION, maintenant);
+            } else if (!lit.attendReanimation) {
+                lit.attendReanimation = true;
+                JOURNAL.warning(() -> "Réanimation pleine : le patient de la chambre " + lit.appareil.chambre()
+                        + " attend un lit, toujours surveillé en USC");
+            }
             return;
         }
         if (lit.phaseDegradation == 1 && ecoule.compareTo(DETRESSE) >= 0) {
@@ -366,26 +413,68 @@ public final class HopitalSimule implements AutoCloseable {
                 if (l.appareil.appareilId().equals(versAppareil)) vers = l;
             }
             if (de == null || vers == null || de.sejour == null || vers.sejour != null) return false;
-            Sejour s = de.sejour.vers(reglages.unite(), vers.appareil.chambre(), "A", versAppareil);
-            de.appareil.mettreEnVeille();
-            vers.sejour = s;
-            vers.admission = de.admission;
-            vers.physiologie = de.physiologie;
-            vers.prochain = de.prochain;
-            vers.debutDegradation = de.debutDegradation;
-            vers.phaseDegradation = de.phaseDegradation;
-            de.sejour = null;
-            de.admission = null;
-            de.debutDegradation = null;
-            de.prochain = horloge.instant().plus(echelle(menage()));
-            sih.accept(CodecAdmission.admission(s));
-            vers.appareil.brancher(s.patient().ipp(), vers.physiologie.voies());
-            vers.appareil.rythmeIrregulier(vers.physiologie.pathologie() == com.medmon.patients.Pathologie.FIBRILLATION_ATRIALE);
-            JOURNAL.info(() -> "Transfert de " + s.patient().nomAffiche() + " : " + deAppareil + " → " + versAppareil);
+            deplacer(de, vers, horloge.instant());
             return true;
         } finally {
             verrou.unlock();
         }
+    }
+
+    /**
+     * Transfert vers un lit vide de ce service (régie), un lit déjà nettoyé de préférence.
+     *
+     * @return la nouvelle place, ou vide si le lit de départ est vide ou le service plein
+     */
+    public Optional<Sejour> transfererVers(String deAppareil, UniteSoins unite) {
+        verrou.lock();
+        try {
+            Instant maintenant = horloge.instant();
+            Optional<Lit> de = lits.stream().filter(l -> l.appareil.appareilId().equals(deAppareil) && l.sejour != null).findFirst();
+            Optional<Lit> vers = lits.stream().filter(l -> l.unite == unite && l.sejour == null)
+                    .min(java.util.Comparator.comparing(l -> !l.pret(maintenant)));
+            if (de.isEmpty() || vers.isEmpty()) return Optional.empty();
+            deplacer(de.get(), vers.get(), maintenant);
+            return vers.get().sejour();
+        } finally {
+            verrou.unlock();
+        }
+    }
+
+    /** Le SIH annonce la nouvelle place, puis le moniteur du nouveau lit prend le relais. */
+    private void deplacer(Lit de, Lit vers, Instant maintenant) {
+        Sejour s = de.sejour.vers(vers.unite.name(), vers.appareil.chambre(), "A", vers.appareil.appareilId());
+        de.appareil.mettreEnVeille();
+        vers.admission = de.admission;
+        vers.physiologie = de.physiologie;
+        vers.prochain = de.prochain;
+        vers.debutDegradation = de.debutDegradation;
+        vers.phaseDegradation = de.phaseDegradation;
+        if (vers.unite == UniteSoins.REA && de.unite != UniteSoins.REA) s = prendreEnChargeEnReanimation(vers, s, maintenant);
+        vers.sejour = s;
+        de.sejour = null;
+        de.admission = null;
+        de.debutDegradation = null;
+        de.attendReanimation = false;
+        de.prochain = maintenant.plus(echelle(menage()));
+        sih.accept(CodecAdmission.admission(s));
+        vers.appareil.brancher(s.patient().ipp(), vers.physiologie.voies());
+        vers.appareil.rythmeIrregulier(vers.physiologie.pathologie() == com.medmon.patients.Pathologie.FIBRILLATION_ATRIALE);
+        String place = de.unite + " chambre " + de.appareil.chambre() + " → " + vers.unite + " chambre " + vers.appareil.chambre();
+        String nom = s.patient().nomAffiche();
+        JOURNAL.info(() -> "Transfert de " + nom + " : " + place);
+    }
+
+    /** Fin de l'aggravation : nouvelle durée de séjour, nouvelle issue, et retour progressif aux constantes de la maladie. */
+    private Sejour prendreEnChargeEnReanimation(Lit lit, Sejour s, Instant maintenant) {
+        lit.admission = generateur.suiteEnReanimation(lit.admission);
+        lit.debutDegradation = null;
+        lit.phaseDegradation = 0;
+        Duration duree = echelle(Duration.ofSeconds((long) (lit.admission.dureeJours() * 86_400)));
+        lit.prochain = maintenant.plus(Duration.ofMillis((long) (duree.toMillis() * lit.admission.momentIssue())));
+        lit.physiologie.voies().forEach(v -> {
+            if (v.generateur() instanceof GenerateurPilote p) p.relacher(STABILISATION.toMillis());
+        });
+        return s.avecSuite(lit.admission.medecin(), maintenant.plus(duree));
     }
 
     /** Admission immédiate dans un lit vide (régie). */
@@ -412,10 +501,28 @@ public final class HopitalSimule implements AutoCloseable {
         verrou.lock();
         try {
             List<String> l = new ArrayList<>(sortiesRecentes);
-            l.add(CodecAdmission.recensement(true, reglages.unite()));
+            // Tous les recensements s'ouvrent avant la première admission et se ferment après la dernière : un patient
+            // transféré pendant la coupure est revu dans son nouveau service avant qu'on le cherche dans l'ancien.
+            for (UniteSoins u : unites()) l.add(CodecAdmission.recensement(true, u.name()));
             for (Lit lit : lits) if (lit.sejour != null) l.add(CodecAdmission.admission(lit.sejour));
-            l.add(CodecAdmission.recensement(false, reglages.unite()));
+            for (UniteSoins u : unites()) l.add(CodecAdmission.recensement(false, u.name()));
             return l;
+        } finally {
+            verrou.unlock();
+        }
+    }
+
+    /** Service du lit de cet appareil. */
+    public Optional<UniteSoins> uniteDe(String appareilId) {
+        return lits.stream().filter(l -> l.appareil.appareilId().equals(appareilId)).map(l -> l.unite).findFirst();
+    }
+
+    /** Lits du service, et lits occupés : « REA 5/8, USC 11/12 ». */
+    public String occupation() {
+        verrou.lock();
+        try {
+            return unites().stream().map(u -> u + " " + lits.stream().filter(l -> l.unite == u && l.sejour != null).count() + "/"
+                    + lits.stream().filter(l -> l.unite == u).count()).collect(java.util.stream.Collectors.joining(", "));
         } finally {
             verrou.unlock();
         }

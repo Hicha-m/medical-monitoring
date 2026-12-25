@@ -16,6 +16,8 @@
     <div class="haut">
       <header class="entete">
         <h1 id="titre-vue" class="lecteur-seul">Patients</h1>
+        <!-- Rempli par app.js dès que le poste surveille plusieurs services (ADR 0037). -->
+        <div class="segments" id="filtres-service" role="group" aria-label="Choisir le service affiché" hidden></div>
         <div class="segments" id="filtres" role="group" aria-label="Filtrer les chambres">
           <button type="button" data-filtre="toutes" aria-pressed="true">Tous <span class="compte" id="compte-tous">0</span></button>
           <button type="button" data-filtre="alerte" aria-pressed="false"><span class="large">En alerte</span><span class="etroit">Alerte</span> <span class="compte" id="compte-alerte">0</span></button>
@@ -230,7 +232,7 @@
         <section id="vue-moniteurs" class="vue" hidden>
           <div class="panneau">
             <div class="panneau-entete">
-              <h2>Moniteurs du service</h2>
+              <h2>Moniteurs</h2>
               <p class="panneau-note" id="moniteurs-resume"></p>
             </div>
             <div class="segments filtres-moniteurs" id="filtres-moniteurs" role="group" aria-label="Filtrer les moniteurs par état"></div>
@@ -418,7 +420,7 @@
   <template id="modele-carte">
     <article class="carte" tabindex="0" role="button">
       <header class="carte-entete">
-        <span class="carte-chambre"><span class="lecteur-seul">Chambre </span><span class="chambre-numero"></span></span>
+        <span class="carte-chambre"><span class="lecteur-seul">Chambre </span><span class="chambre-numero"></span><span class="carte-service"></span></span>
         <span class="carte-ident"><span class="patient"></span><span class="appareil"></span></span>
         <span class="etat">En attente</span>
       </header>

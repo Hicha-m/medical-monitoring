@@ -19,6 +19,11 @@ Précautions : les téléphones sont dans les plages que l'ARCEP réserve à la 
 01 99 00 xx xx), les listes de prénoms ne contiennent pas ceux de l'équipe, 4 % des admissions sont des
 réadmissions d'un patient déjà venu (même IPP, même identité).
 
+## Deux services
+
+L'hôpital simulé a une USC et une réanimation adulte ([ADR 0037](adr/0037-deux-services.md)). Chaque lit appartient à un service, et chaque
+maladie décide du service d'admission. Avec 20 lits : chambres 101 à 112 en USC, 113 à 120 en réanimation.
+
 ## Pathologies, durées, issues et seuils
 
 Seuils par défaut (configuration ; origine de chaque valeur, et de celles par maladie : [seuils.md](seuils.md)) :
@@ -35,6 +40,8 @@ Seuils par défaut (configuration ; origine de chaque valeur, et de celles par m
 Chaque pathologie ne change que les seuils que la maladie justifie (le reste garde les seuils par défaut). Les
 issues autres que le décès et la réanimation sont communes : 1 % de sortie contre avis médical, 12 % de transfert
 en soins de suite (SSR), 8 % de transfert dans un autre service, le reste rentre à domicile.
+
+Maladies admises en USC (la colonne « Service » donne la spécialité du médecin) :
 
 | Pathologie | Service | Durée | Seuils propres | Décès / réanimation |
 | --- | --- | --- | --- | --- |
@@ -55,13 +62,26 @@ en soins de suite (SSR), 8 % de transfert dans un autre service, le reste rentre
 | Insuffisance rénale aiguë | Néphrologie | 5–10 j | PAS 100–165 (critique 91/190) ; PAD 60–100 (critique 40/120) | 2,0 % / 4,0 % |
 | Autre motif | Médecine | 3–7 j | seuils par défaut | 0,0 % / 0,0 % |
 
+Maladies admises en réanimation. Personne ne rentre directement chez soi : 10 % des patients partent en
+soins de suite, les autres survivants dans un autre service.
+
+| Pathologie | Durée | Seuils propres | Décès |
+| --- | --- | --- | --- |
+| Choc septique | 6–12 j | FC 60–120 (critique 40/140) ; PAS 90–140 (critique 80/180) ; PAD 52–90 (critique 40/120) ; FR 12–25 (critique 9/30) ; T° 36–38,8 (critique 35,1/40,5) | 25 % |
+| SDRA, ventilation invasive | 8–15 j | FC 60–115 (critique 40/140) ; SpO2 88–100 (critique 85/—) ; FR 12–30 (critique 9/35) | 25 % |
+| Suites d'arrêt cardiaque réanimé | 4–9 j | SpO2 94–100 (critique 92/—) ; T° 36–37,5 (critique 35,1/40) | 35 % |
+| Choc cardiogénique | 5–10 j | FC 60–115 (critique 40/140) ; SpO2 92–100 (critique 88/—) ; PAS 90–140 (critique 80/180) ; PAD 52–90 (critique 40/120) ; FR 12–25 (critique 9/30) | 30 % |
+| Traumatisme crânien grave | 7–14 j | FC 55–100 (critique 45/150) ; PAS 110–160 (critique 100/180) ; PAD 60–105 (critique 40/120) | 15 % |
+| Décompensation de BPCO sous ventilation | 5–11 j | FC 60–110 (critique 40/140) ; SpO2 88–100 (critique 85/—) ; FR 12–25 (critique 9/30) | 12 % |
+| Intoxication médicamenteuse avec coma | 2–4 j | seuils par défaut | 2 % |
+
 Pourquoi ces écarts (exemples) : un patient BPCO vit à 88–92 % de SpO2, c'est la cible recommandée (BTS, NEWS2
 échelle 2) ; le faire sonner à 94 % fabriquerait une alarme permanente. Une fibrillation atriale « contrôlée » est
 à moins de 110–120/min. Après un AVC ischémique, on tolère une tension jusqu'à 185/110 (seuil de la thrombolyse).
 Dans le sepsis, la cible est une PAM ≥ 65 mmHg, donc on alerte plus tôt sur une PAS qui baisse (105 au lieu de 100).
 
 Vérifié par `PathologiesStablesTest` : 300 patients stables de chaque pathologie, une heure, au début et à la fin
-du séjour, jugés avec leurs propres seuils : moins d'une alerte pour 100 patients par heure dans les 32 cas.
+du séjour, jugés avec leurs propres seuils : moins d'une alerte pour 100 patients par heure dans les 46 cas.
 
 ## Le cycle d'un séjour (hôpital simulé)
 
@@ -75,12 +95,13 @@ durées (1 = temps réel ; 1440 = un jour par minute pour une démo), ménage du
 3. **Issue** :
    - retour à domicile, SSR, autre service : à la sortie prévue ;
    - sortie contre avis : en cours de séjour ;
-   - transfert en réanimation : 20 min de dégradation (FC ↑, SpO2 ↓, FR ↑, PAS ↓), le poste doit sonner, puis départ ;
+   - transfert en réanimation : 20 min de dégradation (FC ↑, SpO2 ↓, FR ↑, PAS ↓), le poste doit sonner, puis le patient change de
+     lit. Le séjour continue 3 à 8 jours en réanimation, avec 15 % de décès ;
    - décès : 8 min de détresse puis 4 min d'agonie (FC et FR vers 0), puis sortie « décès ».
    Le moniteur est éteint **avant** l'envoi de la sortie : aucune mesure n'arrive après.
 4. **Lit vide** pendant le ménage (le moniteur est en veille, il ne se connecte pas), puis nouvelle admission.
 
-Depuis la régie (port 8444) : « Faire sortir » (avec le motif choisi) et « Admettre un patient » sur un lit libre.
+Depuis la régie (port 8444) : « En réanimation » ou « Vers l'USC », « Faire sortir » (avec le motif choisi) et « Admettre un patient » sur un lit libre.
 
 ## Cas limites et ce que fait le poste
 
@@ -91,6 +112,8 @@ Depuis la régie (port 8444) : « Faire sortir » (avec le motif choisi) et « A
 | Patient sorti : plus aucune mesure | ses alertes sont fermées, **pas** de perte de signal ; l'appareil est libéré | `RegistreSejoursTest.laSortieFermeLesAlertes…` |
 | Nouveau patient dans un lit occupé (erreur de lit, ou message de sortie perdu) | admission refusée et en attente, bandeau sur tous les écrans ; un soignant confirme le départ, ou la sortie arrive. Les deux patients restent surveillés ([ADR 0030](adr/0030-lit-deja-occupe.md)) | `RegistreSejoursTest.unDeuxiemePatientEstRefuse…` |
 | Transfert vers un lit occupé | en attente, le patient garde sa place ; deux patients peuvent échanger leurs lits | `RegistreSejoursTest.unTransfertVersUnLitOccupe…` |
+| Patient de l'USC qui s'aggrave, réanimation pleine | il attend dans son lit, toujours surveillé ; il prend le premier lit prêt, ou part vers une réanimation extérieure après 40 min | `HopitalSimuleTest.reanimationPleine…` |
+| Transfert entre services pendant une coupure du SIH | retrouvé par le recensement, qui ouvre tous les services avant de lister les patients | `RegistreSejoursTest.unTransfertEntreServicesPerdu…` |
 | Le SIH se reconnecte / le poste redémarre | le SIH renvoie les sorties récentes puis un recensement complet ; les séjours absents du recensement sont clos | `RegistreSejoursTest.leRecensement…`, `HopitalSimuleTest.sortieDemandeeParLaRegie` |
 | Fin de recensement sans début (message perdu) | on ne déduit rien, aucun séjour n'est clos | `RegistreSejoursTest.leRecensement…` |
 | Message rejoué (admission ou sortie déjà traitée) | ignoré : un séjour clos n'est jamais rouvert, la première sortie fait foi | `ContratSejours`, `RegistreSejoursTest` |

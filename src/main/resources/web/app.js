@@ -93,6 +93,77 @@
   const seuilDe = (patientId, type) => sejours.get(patientId)?.seuils?.[type] || seuils[type];
   const debit = { seaux: new Array(NB_SEAUX_DEBIT).fill(0), seauCourant: Math.floor(Date.now() / SEAU_DEBIT_MS) };
   let filtre = 'toutes';
+  // ------------------------------------------------------------------ services (ADR 0037)
+  /** Services connus de l'écran, dans l'ordre d'affichage ; un code inconnu s'affiche tel quel, après les autres. */
+  const SERVICES = { REA: { nom: 'Réanimation', court: 'Réa' }, USC: { nom: 'USC', court: 'USC' } };
+  const CLE_SERVICE = 'medmon.service';
+  /** chambre -> code du service : reste connu quand le patient est sorti, pour le journal des alertes. */
+  const serviceDeChambre = new Map();
+  /** Service affiché, gardé par ce navigateur ; null : tous. */
+  let serviceChoisi = localStorage.getItem(CLE_SERVICE);
+  const nomService = (code) => SERVICES[code]?.nom || code || '';
+  const serviceCourt = (code) => SERVICES[code]?.court || code || '';
+  /** Codes des services vus, triés. Gardés en liste : chaque carte demande s'il y en a plusieurs. */
+  let services = [];
+  const rangService = (code) => { const i = Object.keys(SERVICES).indexOf(code); return i < 0 ? 99 : i; };
+  const plusieursServices = () => services.length > 1;
+  /** Une chambre dont le service est inconnu (patient non identifié) s'affiche toujours : on ne cache pas un doute. */
+  const dansService = (code) => !serviceChoisi || !plusieursServices() || !code || code === serviceChoisi;
+  const chambreAffichee = (chambre) => dansService(serviceDeChambre.get(chambre));
+  /** « Réa ch. 115 », ou « Ch. 115 » si le poste ne surveille qu'un service. */
+  function lieu(chambre) {
+    const s = plusieursServices() && serviceDeChambre.get(chambre);
+    return s ? `${serviceCourt(s)} ch. ${chambre}` : `Ch. ${chambre}`;
+  }
+
+  /** Retient le service d'une chambre ; reconstruit les boutons si un service apparaît. */
+  function noterService(chambre, code) {
+    if (!chambre || !code || serviceDeChambre.get(chambre) === code) return;
+    serviceDeChambre.set(chambre, code);
+    if (!services.includes(code)) {
+      services = [...services, code].sort((a, b) => rangService(a) - rangService(b) || comparerChambres(a, b));
+      construireServices();
+    }
+    const c = chambres.get(chambre);
+    if (c) { majIdentite(c); appliquerFiltre(c); }
+  }
+
+  function construireServices() {
+    const connus = services;
+    const zone = $('filtres-service');
+    zone.hidden = connus.length < 2 || vue === 'seuils-service';
+    const tous = connus.length === 2 ? 'Les deux services' : 'Tous les services';
+    zone.replaceChildren(...[[null, tous, connus.length === 2 ? 'Les deux' : 'Tous'], ...connus.map((s) => [s, nomService(s), serviceCourt(s)])].map(([code, nom, court]) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.service = code || '';
+      b.title = nom;
+      for (const [classe, texte] of [['large', nom], ['etroit', court]]) b.append(Object.assign(document.createElement('span'), { className: classe, textContent: texte }));
+      b.addEventListener('click', () => changerService(code));
+      return b;
+    }));
+    marquerService();
+    for (const c of chambres.values()) { majIdentite(c); appliquerFiltre(c); }
+    majSeuilsService();
+  }
+
+  function marquerService() {
+    for (const b of $('filtres-service').children) b.setAttribute('aria-pressed', String((b.dataset.service || null) === serviceChoisi));
+  }
+
+  /**
+   * Le choix porte sur les patients, le journal, les sortis et les moniteurs. Les alertes en cours (barre, bandeau, badge,
+   * son) restent celles de tous les services : un filtre oublié ne doit pas cacher une alarme.
+   */
+  function changerService(code) {
+    serviceChoisi = code;
+    if (code) localStorage.setItem(CLE_SERVICE, code); else localStorage.removeItem(CLE_SERVICE);
+    marquerService();
+    changerFiltre(filtre);
+    majAlertesGlobales();
+    chercherSortis();
+    MedmonMoniteurs.afficher();
+  }
   let vue = 'ensemble';
   let filtreJournal = 'toutes';
   const detail = { chambre: null, type: null, minutes: 10, series: new Map(), retourFocus: null };
@@ -456,7 +527,9 @@
       c.el.title = 'Aucune admission reçue du SIH pour ce patient : surveillé avec les seuils par défaut';
     }
     c.el.classList.toggle('non-identifie', !s);
-    c.el.setAttribute('aria-label', `Chambre ${c.chambre}, ${nom.textContent}, ouvrir le détail`);
+    const service = plusieursServices() ? serviceDeChambre.get(c.chambre) : null;
+    c.el.querySelector('.carte-service').textContent = serviceCourt(service);
+    c.el.setAttribute('aria-label', `${service ? nomService(service) + ', ' : ''}Chambre ${c.chambre}, ${nom.textContent}, ouvrir le détail`);
   }
 
   function carte(chambre, patientId, appareilId) {
@@ -673,7 +746,7 @@
   function appliquerFiltre(c) {
     const enAlerte = c.el.classList.contains('HAUTE') || c.el.classList.contains('BASSE') || c.el.classList.contains('SIGNAL_PERDU');
     const silencieuse = c.el.classList.contains('silencieuse');
-    c.el.hidden = (filtre === 'alerte' && !enAlerte) || (filtre === 'silence' && !silencieuse);
+    c.el.hidden = !chambreAffichee(c.chambre) || (filtre === 'alerte' && !enAlerte) || (filtre === 'silence' && !silencieuse);
   }
 
   // ------------------------------------------------------------------ événements reçus
@@ -812,7 +885,7 @@
     $('urgence-marque').textContent = marqueGravite(a);
     $('urgence-titre').textContent = a.niveau === 'SIGNAL_PERDU' ? `${abreviation(a.type, a.libelle)} : signal perdu`
         : `${abreviation(a.type, a.libelle)} ${a.niveau === 'HAUTE' ? 'trop haute' : 'trop basse'} : ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`;
-    $('urgence-detail').textContent = `Ch. ${a.chambre}${s ? ` · ${s.nom.toLocaleUpperCase('fr-FR')} ${s.prenom}` : ''} · depuis ${
+    $('urgence-detail').textContent = `${lieu(a.chambre)}${s ? ` · ${s.nom.toLocaleUpperCase('fr-FR')} ${s.prenom}` : ''} · depuis ${
       duree(Date.now() - a.debut)}${niveauEscalade(a) ? ' · sans réponse' : ''}`;
     $('urgence-acquitter').disabled = acquittementDemande(a);
     $('urgence-acquitter').textContent = acquittementDemande(a) ? 'Envoi…' : 'Acquitter';
@@ -856,8 +929,8 @@
       b.innerHTML = '<span class="niveau pilule"></span><span class="quoi"></span><span class="sans-reponse"></span><span class="duree"></span>';
       b.querySelector('.niveau').textContent = `${marqueGravite(a)} ${libelleNiveau(a)}`;
       b.querySelector('.quoi').textContent = a.niveau === 'SIGNAL_PERDU'
-          ? `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} · aucune mesure`
-          : `Ch. ${a.chambre} · ${abreviation(a.type, a.libelle)} ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`;
+          ? `${lieu(a.chambre)} · ${abreviation(a.type, a.libelle)} · aucune mesure`
+          : `${lieu(a.chambre)} · ${abreviation(a.type, a.libelle)} ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`;
       b.querySelector('.sans-reponse').textContent = escalade === ESCALADE_MEDECIN ? 'médecin appelé' : escalade ? 'sans réponse' : '';
       b.querySelector('.duree').dataset.debut = a.debut;
       b.querySelector('.duree').textContent = duree(Date.now() - a.debut);
@@ -877,7 +950,7 @@
     const a = appels[0];
     const s = sejours.get(a.patientId);
     $('appel-titre').textContent = session.role === 'MEDECIN' ? 'Vous êtes appelé' : 'Médecin appelé';
-    $('appel-texte').textContent = `Ch. ${a.chambre}${s ? ` · ${s.nom.toLocaleUpperCase('fr-FR')} ${s.prenom}` : ''} · ${
+    $('appel-texte').textContent = `${lieu(a.chambre)}${s ? ` · ${s.nom.toLocaleUpperCase('fr-FR')} ${s.prenom}` : ''} · ${
       libelleNiveau(a).toLowerCase()} · ${a.niveau === 'SIGNAL_PERDU' ? `${abreviation(a.type, a.libelle)} aucune mesure`
       : `${abreviation(a.type, a.libelle)} ${valeurAffichee(a.valeurDeclenchement, a.type)} ${a.unite || ''}`} · sans réponse depuis ${
       duree(Date.now() - a.debut)}${s?.medecin ? ` · ${s.medecin}` : ''}${appels.length > 1 ? ` · et ${appels.length - 1} autre${appels.length > 2 ? 's' : ''}` : ''}`;
@@ -913,14 +986,14 @@
   }
 
   function majIndicateurs() {
-    const toutes = [...chambres.values()];
+    const toutes = [...chambres.values()].filter((c) => chambreAffichee(c.chambre));
     const total = toutes.length;
     const enLigne = toutes.filter((c) => Date.now() - c.derniere <= SILENCE_MS).length;
     const actives = toutesActives();
     const critiques = actives.filter(estCritique).length;
     const signaux = actives.filter((a) => !estClinique(a)).length;
     const avertissements = actives.length - critiques - signaux;
-    const enAlerte = new Set(actives.map((a) => a.chambre)).size;
+    const enAlerte = new Set(actives.map((a) => a.chambre).filter(chambreAffichee)).size;
 
     $('kpi-patients').textContent = total;
     $('kpi-patients-detail').textContent = total ? `${total - enAlerte} stables · ${enAlerte} en alerte` : 'En attente des appareils';
@@ -949,7 +1022,7 @@
   }
 
   function majJournal() {
-    const toutes = [...alertes.values()];
+    const toutes = [...alertes.values()].filter((a) => chambreAffichee(a.chambre));
     const liste = toutes.filter((a) => (filtreJournal === 'cours' ? estActive(a) : filtreJournal === 'critiques' ? estCritique(a) : true))
         .sort((a, b) => b.debut - a.debut);
     const corps = $('journal-corps');
@@ -959,7 +1032,7 @@
       tr.dataset.chambre = a.chambre;
       const cellules = [
         [fmtHeure.format(a.debut), 'heure'],
-        [a.chambre, ''],
+        [plusieursServices() ? `${a.chambre} ${serviceCourt(serviceDeChambre.get(a.chambre))}`.trim() : a.chambre, ''],
         [nomCourt(a.patientId), ''],
         [a.libelle || a.type, ''],
         [null, 'niveau'],
@@ -1006,7 +1079,7 @@
     detail.retourFocus = document.activeElement;
     detail.chambre = chambre;
     detail.series = new Map();
-    $('detail-chambre').textContent = chambre;
+    $('detail-chambre').textContent = plusieursServices() && serviceDeChambre.has(chambre) ? `${chambre} · ${nomService(serviceDeChambre.get(chambre))}` : chambre;
     majDossier();
     $('export-fhir').href = `/fhir/Patient/${encodeURIComponent(c.patientId)}/$everything`;
     $('export-hl7').href = `/hl7/oru?patient=${encodeURIComponent(c.patientId)}`;
@@ -1328,7 +1401,8 @@
     if (reglage?.cible === CIBLE_SERVICE) return;
     const reglable = Boolean(service) && peut('REGLER_SEUILS');
     $('seuils-service-note').textContent = !service ? 'Seuils indisponibles : le poste ne répond pas.'
-        : reglable ? 'Un changement vaut tout de suite, sur tous les écrans.' : 'Seul un médecin peut les changer.';
+        : (plusieursServices() ? 'Les mêmes pour tous les services. ' : '')
+          + (reglable ? 'Un changement vaut tout de suite, sur tous les écrans.' : 'Seul un médecin peut les changer.');
     remplirListe(CIBLE_SERVICE, service?.seuils || {}, service?.reglages, reglable);
     majExceptions();
   }
@@ -1573,6 +1647,7 @@
   /** Admission (ou mise à jour) : la carte du lit prend l'identité et les seuils du patient. */
   function recevoirSejour(s) {
     sejours.set(s.patientId, s);
+    noterService(s.chambre, s.unite);
     for (const c of [...chambres.values()]) if (c.patientId === s.patientId && c.chambre !== s.chambre) deplacerCarte(c, s);
     for (const c of chambres.values()) {
       if (c.patientId === s.patientId || (c.chambre === s.chambre && !sejours.has(c.patientId))) {
@@ -1597,7 +1672,7 @@
     n.derniere = c.derniere;
     n.derniereHorodatage = c.derniereHorodatage;
     n.historiqueCharge = c.historiqueCharge;
-    annoncer('annonce-info', `Transfert : chambre ${c.chambre} vers chambre ${s.chambre}.`);
+    annoncer('annonce-info', `Transfert : ${lieu(c.chambre)} vers ${lieu(s.chambre)}.`);
     cartesSales.add(n);
     if (ouverte) ouvrirDetail(s.chambre);
   }
@@ -1675,7 +1750,7 @@
     div.className = 'parcours';
     const t = document.createElement('dt'); t.textContent = 'Parcours';
     const d = document.createElement('dd');
-    d.textContent = liste.map((m) => `${m.unite} ch. ${m.chambre} (${fmtDateHeure.format(m.debut)})`).join(' → ');
+    d.textContent = liste.map((m) => `${nomService(m.unite)} ch. ${m.chambre} (${fmtDateHeure.format(m.debut)})`).join(' → ');
     div.append(t, d);
     $('detail-identite').append(div);
   }
@@ -1820,8 +1895,9 @@
     $('dossiers-corps').replaceChildren(...liste.map((s) => {
       const tr = document.createElement('tr');
       tr.tabIndex = 0;
+      tr.dataset.service = s.unite || '';
       const sortie = instantMs(s.sortie), admission = instantMs(s.admission);
-      for (const [texte, classe] of [[fmtDateHeure.format(sortie), 'heure'], [s.chambre, ''],
+      for (const [texte, classe] of [[fmtDateHeure.format(sortie), 'heure'], [plusieursServices() ? `${s.chambre} ${serviceCourt(s.unite)}` : s.chambre, ''],
         [`${s.nom} ${s.prenom} · ${s.age} ans`, ''], [s.pathologieLibelle || s.motif, ''],
         [duree(sortie - admission), 'num'], [s.motifSortieLibelle || '—', s.motifSortie === 'DECES' ? 'issue-deces' : '']]) {
         const td = document.createElement('td');
@@ -1895,6 +1971,7 @@
     MedmonMoniteurs.montrer(vue === 'moniteurs');
     if (vue === 'seuils-service') majSeuilsService();
     $('filtres').hidden = vue !== 'ensemble';
+    $('filtres-service').hidden = vue === 'seuils-service' || !plusieursServices();
     $('filtres-journal').hidden = vue !== 'journal';
     $('recherche-bloc').hidden = vue !== 'dossiers';
     ouvrirCompte(false);
@@ -1917,7 +1994,7 @@
     const lignes = [...$('dossiers-corps').children];
     for (const tr of lignes) {
       const texte = tr.textContent.toLocaleLowerCase('fr-FR');
-      tr.hidden = !mots.every((m) => texte.includes(m));
+      tr.hidden = !dansService(tr.dataset.service) || !mots.every((m) => texte.includes(m));
     }
     $('dossiers-vide').hidden = lignes.some((tr) => !tr.hidden);
     $('dossiers-vide').textContent = lignes.length ? 'Aucun patient sorti ne correspond.' : 'Aucun patient sorti pour l\'instant.';
@@ -2095,7 +2172,9 @@
     new ResizeObserver(() => document.documentElement.style.setProperty('--haut', `${haut.offsetHeight}px`)).observe(haut);
   }
 
-  MedmonMoniteurs.brancher({ lireJson, poster, annoncer });
+  MedmonMoniteurs.brancher({ lireJson, poster, annoncer, dansService, noterService,
+    suffixeService: (code) => (plusieursServices() && code ? ` ${serviceCourt(code)}` : ''),
+    lieuLong: (r) => `${plusieursServices() ? `${nomService(r.unite)}, chambre` : 'Chambre'} ${r.chambre}` });
   changerVue(location.hash.slice(1));
   tic();
   setInterval(tic, 1000);
@@ -2104,6 +2183,7 @@
   chargerSession();
   // Flux temps réel et photo de l'état en parallèle, sans s'attendre.
   const photoInitiale = chargerPhoto();
+  photoInitiale.finally(() => MedmonMoniteurs.charger());   // service des lits vides
   photoInitiale.finally(() => majSon(true));   // l'état trouvé en arrivant ; ensuite, toute nouvelle alerte sonne
   connecter();
 })();

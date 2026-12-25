@@ -45,13 +45,13 @@ Chaque exigence a un identifiant pour être citée dans les ADR, les tests et la
 | F7 | Signaler un appareil qui n'envoie plus rien (perte de signal) | équipe | fait |
 | F8 | Stocker chaque mesure par patient avec son horodatage | séance 03:32 | fait |
 | F9 | Consulter l'historique d'un patient | consigne | fait |
-| F10 | Simuler des appareils aux valeurs réalistes, avec épisodes anormaux | séance 09:20 | fait (6 paramètres, 15 pathologies, [ADR 0017](adr/0017-patients-sejours-sih.md)) |
+| F10 | Simuler des appareils aux valeurs réalistes, avec épisodes anormaux | séance 09:20 | fait (6 paramètres, 22 pathologies dans 2 services, [ADR 0017](adr/0017-patients-sejours-sih.md), [ADR 0037](adr/0037-deux-services.md)) |
 | F11 | Acquitter une alerte (qui, quand) | équipe | fait ([ADR 0012](adr/0012-durcissement.md)) |
 | F12 | Alarme sonore, et escalade si personne n'acquitte | équipe | fait ([ADR 0023](adr/0023-alarme-sonore-escalade.md)) |
 | F13 | Donner les mesures à un autre logiciel (HL7, FHIR) | équipe | fait, en lecture ([ADR 0024](adr/0024-interoperabilite-fhir-hl7.md)) |
 | F14 | Régler les seuils d'alerte d'un patient | hicham | fait, par le médecin ([ADR 0025](adr/0025-seuils-reglables.md)) |
 | F15 | Régler les seuils d'alerte de tout le service | hicham | fait, par le médecin ([ADR 0027](adr/0027-seuils-du-service.md)) |
-| F16 | Transférer un patient sans perdre alertes ni historique | consignes de l'équipe | fait dans un même poste ([ADR 0028](adr/0028-ordre-des-mesures-et-transferts.md)) |
+| F16 | Transférer un patient sans perdre alertes ni historique | consignes de l'équipe | fait dans un même poste, d'un lit ou d'un service à l'autre ([ADR 0028](adr/0028-ordre-des-mesures-et-transferts.md), [ADR 0037](adr/0037-deux-services.md)) |
 | F17 | Voir l'ECG et l'onde de pouls en direct | consignes de l'équipe | fait, simulé et non enregistré ([ADR 0035](adr/0035-courbes-en-direct.md)) |
 | F18 | Exporter le bilan d'un patient | consignes de l'équipe | fait, en PDF, par le médecin ([ADR 0036](adr/0036-bilan-pdf.md)) |
 

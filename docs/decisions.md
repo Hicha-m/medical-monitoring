@@ -63,6 +63,7 @@ pour le serveur. CPU : part des 4 cœurs utilisée par le programme du poste de 
 | D-44 | Ordre entre l'affichage d'une alerte et son écriture | écrire puis afficher / **afficher, puis écrire dans un autre thread** | Table des alertes bloquée 3 s : alerte à l'écran en **3 009 ms** contre **6 ms** au pire. 500 alertes au même instant : max 96 contre 23 ms | **Afficher d'abord** | Mesuré, ADR 0033, `scripts/banc-alertes.sh` |
 | D-45 | Courbes ECG et pouls | tout diffuser / enregistrer / calculer dans le navigateur / **à la demande, un morceau toutes les 128, 256 ou 512 ms** | 1000 patients, p99 des mesures et CPU : sans courbes 1 ms et 6,1 % ; 512 ms : 1 ms et 9,7 % ; **256 ms : 1 ms et 11,3 %** ; 128 ms : 3 ms et 16,1 %. Enregistrer : ≈ 16 Go/jour (estimé) | **À la demande, 256 ms**, rien en base | Mesuré ([`charge.csv`](bancs/charge.csv), essais `ondes-*` de 25 s), ADR 0035 |
 | D-46 | Export du bilan patient | CSV / PDF par bibliothèque / impression du navigateur / **PDF écrit par le poste** | Médecin 200, infirmier 403, export au journal d'audit ; aucune dépendance ajoutée | **PDF écrit par le poste**, mêmes droits que FHIR | Testé, ADR 0036 |
+| D-47 | Quels services simuler | USC seule / réanimation seule / **les deux, un seul poste** / un poste par service | Un mois accéléré à 20 lits sans patient perdu ni lit partagé ; 7 maladies de réanimation : moins d'une alerte pour 100 patients stables par heure | **Deux services**, alertes jamais filtrées | Testé, ADR 0037 |
 
 ## 2. Base de données (D-01, D-04, D-05, D-06)
 

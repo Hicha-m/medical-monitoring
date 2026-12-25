@@ -92,7 +92,8 @@ public final class Simulateur {
                                          Duration reconnexion, double probabilite) {
         if (!config.choix("simulateur.sejours", "actifs", "desactives").equals("actifs")) return null;
         var reglages = new HopitalSimule.Reglages(
-                config.texte("simulateur.unite", "USC"),
+                config.decimal("simulateur.reanimation.partDesLits", 0, 1),
+                config.entier("simulateur.reanimation.litsReserves", 0, 1_000),
                 Long.parseLong(config.texte("simulateur.graine", "2027").strip()),
                 config.decimal("simulateur.sejours.acceleration", 0.001, 1_000_000),
                 config.decimal("simulateur.sejours.tauxOccupation", 0, 1),
@@ -106,8 +107,8 @@ public final class Simulateur {
         hopital.relierSih(liaison::envoyer);
         Thread.ofVirtual().name("liaison-sih").start(liaison);
         hopital.demarrer();
-        JOURNAL.info(() -> String.format("Hôpital simulé : unité %s, %d lits dont %d occupés, durées de séjour accélérées x%s",
-                reglages.unite(), appareils.size(), hopital.litsOccupes(), reglages.acceleration()));
+        JOURNAL.info(() -> String.format("Hôpital simulé : %d lits, occupés %s, durées de séjour accélérées x%s",
+                appareils.size(), hopital.occupation(), reglages.acceleration()));
         return hopital;
     }
 

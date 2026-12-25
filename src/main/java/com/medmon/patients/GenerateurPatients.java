@@ -65,14 +65,17 @@ public final class GenerateurPatients {
      * même identité, nouveau séjour.
      */
     public Admission suivante(LocalDate aujourdhui) {
-        return suivante(aujourdhui, p -> true);
+        return suivante(aujourdhui, p -> true, UniteSoins.USC);
     }
 
-    /** @param peutRevenir faux pour un patient déjà venu qui ne peut pas être réadmis : encore hospitalisé, ou décédé */
-    public Admission suivante(LocalDate aujourdhui, java.util.function.Predicate<Patient> peutRevenir) {
+    /**
+     * @param unite       service d'admission : décide des pathologies possibles
+     * @param peutRevenir faux pour un patient déjà venu qui ne peut pas être réadmis : encore hospitalisé, ou décédé
+     */
+    public Admission suivante(LocalDate aujourdhui, java.util.function.Predicate<Patient> peutRevenir, UniteSoins unite) {
         int n = ++compteur;
         SplittableRandom r = tirage(n);
-        Pathologie p = tirerPathologie(r);
+        Pathologie p = tirerPathologie(r, unite);
         Patient patient = null;
         if (!dejaVenus.isEmpty() && r.nextDouble() < 0.04) {
             Patient ancien = dejaVenus.get(r.nextInt(dejaVenus.size()));
@@ -92,16 +95,32 @@ public final class GenerateurPatients {
                 duree, issue, moment);
     }
 
+    /** Part des patients transférés qui meurent en réanimation (choix de l'équipe, comme les autres risques). */
+    private static final double DECES_APRES_TRANSFERT = 0.15;
+
+    /**
+     * Suite du séjour d'un patient transféré en réanimation : même patient, même pathologie, mais un nouveau médecin, une
+     * nouvelle durée et une nouvelle issue. {@code dureeJours} compte à partir du transfert.
+     */
+    public Admission suiteEnReanimation(Admission a) {
+        SplittableRandom r = tirage(-a.numero());
+        boolean deces = r.nextDouble() < DECES_APRES_TRANSFERT;
+        return new Admission(a.numero(), a.patient(), a.pathologie(), a.motif(), medecin("Réanimation"), a.modeEntree(),
+                3 + r.nextDouble() * 5, deces ? MotifSortie.DECES : MotifSortie.TRANSFERT_SERVICE,
+                deces ? 0.15 + r.nextDouble() * 0.5 : 1);
+    }
+
     private SplittableRandom tirage(long n) {
         // Graine brassée : des graines voisines donnent sinon des premiers tirages presque identiques.
         return new SplittableRandom(new SplittableRandom(graine * 0x9E3779B97F4A7C15L + n).nextLong());
     }
 
-    private static Pathologie tirerPathologie(SplittableRandom r) {
+    private static Pathologie tirerPathologie(SplittableRandom r, UniteSoins unite) {
         int total = 0;
-        for (Pathologie p : Pathologie.values()) total += p.frequence();
+        for (Pathologie p : Pathologie.values()) if (p.unite() == unite) total += p.frequence();
         int t = r.nextInt(total);
         for (Pathologie p : Pathologie.values()) {
+            if (p.unite() != unite) continue;
             t -= p.frequence();
             if (t < 0) return p;
         }
@@ -112,6 +131,8 @@ public final class GenerateurPatients {
         double x = r.nextDouble();
         if ((x -= p.risqueDeces()) < 0) return MotifSortie.DECES;
         if ((x -= p.risqueReanimation()) < 0) return MotifSortie.TRANSFERT_REANIMATION;
+        // On ne rentre pas chez soi depuis la réanimation : un autre service prend le relais.
+        if (p.unite() == UniteSoins.REA) return (x -= 0.1) < 0 ? MotifSortie.TRANSFERT_SSR : MotifSortie.TRANSFERT_SERVICE;
         if ((x -= 0.01) < 0) return MotifSortie.SORTIE_CONTRE_AVIS;
         if ((x -= 0.12) < 0) return MotifSortie.TRANSFERT_SSR;
         if ((x -= 0.08) < 0) return MotifSortie.TRANSFERT_SERVICE;

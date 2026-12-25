@@ -71,7 +71,7 @@ Avec Docker, il est en plus limité à 24 h, et le résumé par minute à 30 jou
 
 ## Parcours de test de A à Z
 
-`e2e/parcours.js` joue la démonstration de la soutenance et la vérifie en 23 étapes, à l'écran **et** en base :
+`e2e/parcours.js` joue la démonstration de la soutenance et la vérifie en 25 étapes, à l'écran **et** en base :
 connexion et TLS mutuel, seuils adaptés à la pathologie, fausse alerte ignorée, urgence, alarme sonore, escalade
 jusqu'au médecin, acquittement partagé, export FHIR, arrêt cardiaque, usurpation, coupure réseau, administration,
 panne et redémarrage du poste. Tout est déclenché depuis la régie. Il crée sa propre base (`medmon_parcours`) et ses
@@ -87,6 +87,7 @@ node e2e/parcours.js target/parcours   # rapport.md, captures et parcours.mp4 ; 
 
 - **Patients** : l'alerte la plus urgente en barre avec « Acquitter », les autres en dessous, les indicateurs du service, une
   carte par chambre (courbe de la dernière minute, valeur en grand, seuils), filtres « En alerte » et « Sans signal ».
+  Deux services, réanimation et USC : le choix en haut filtre les patients, jamais les alertes en cours ([ADR 0037](docs/adr/0037-deux-services.md)).
   Couleur du cadre = gravité : rouge critique, jaune avertissement, bleu signal perdu ([ADR 0026](docs/adr/0026-interface-lisible.md)).
 - **Détail patient** (clic sur une carte, une alerte ou une ligne du journal) : tendance sur 10 min à 7 jours
   avec plage normale et périodes en alerte, statistiques, alertes des 24 h, bouton « Acquitter ».
@@ -110,7 +111,7 @@ node e2e/parcours.js target/parcours   # rapport.md, captures et parcours.mp4 ; 
 | `modele` | Mesure, Alerte, Seuil, TypeParametre |
 | `patients`, `admissions` | Patients, séjours et pathologies ; registre des séjours en cours et seuils de chaque patient |
 | `protocole` | Format des messages appareil → serveur ([docs/protocole.md](docs/protocole.md)) |
-| `simulateur` | Programme séparé : moniteurs simulés (6 paramètres, 15 pathologies), SIH et régie |
+| `simulateur` | Programme séparé : moniteurs simulés (6 paramètres, 22 pathologies, 2 services), SIH et régie |
 | `reception` | Serveur `SSLServerSocket`, un thread virtuel par appareil |
 | `traitement` | Moteur d'alertes générique par paramètre, pipeline : diffusion d'abord, puis alertes, puis historique |
 | `persistance` | Interfaces des repositories, PostgreSQL et SQLite en JDBC pur (choix par `db.type`), conservation, écriture par lots |

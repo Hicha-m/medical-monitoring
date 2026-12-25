@@ -42,5 +42,6 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0034](0034-migrations-numerotees.md) | Migrations numérotées du schéma, sans dépendance | Acceptée |
 | [0035](0035-courbes-en-direct.md) | Courbes ECG et pouls en direct, à la demande, jamais enregistrées | Acceptée |
 | [0036](0036-bilan-pdf.md) | Bilan du séjour en PDF, écrit sans bibliothèque | Acceptée |
+| [0037](0037-deux-services.md) | Deux services, réanimation adulte et USC, et transfert de l'un à l'autre | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).
