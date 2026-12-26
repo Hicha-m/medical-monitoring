@@ -38,7 +38,7 @@ et `admin` sont créés et leurs mots de passe affichés dans la console. L'admi
 
 Sécurité : TLS 1.3/1.2 seulement, TLS mutuel entre appareils et serveur (chaque appareil a son certificat,
 dont le nom doit correspondre à l'identifiant des mesures), connexion des soignants (mots de passe PBKDF2,
-session de 12 h, blocage après 5 échecs), trois rôles, identités des patients chiffrées en base
+session de 12 h, après quoi l'écran affiche et sonne sans pouvoir agir, blocage après 5 échecs), trois rôles, identités des patients chiffrées en base
 (clé dans `config/cle-donnees.key` : la perdre rend les identités illisibles). `securite.mode=production` refuse de démarrer avec les mots de
 passe par défaut. Détail : [fiche des menaces](docs/securite-menaces.md).
 

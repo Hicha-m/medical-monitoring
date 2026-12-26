@@ -23,7 +23,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *       créé avec {@link OutilCompte} ou depuis la page d'administration. Sans rôle (fichiers d'avant l'ADR 0019), le
  *       compte est infirmier. Le fichier est relu dès qu'il change, sans redémarrage ;</li>
  *   <li>Sessions : jeton aléatoire de 256 bits gardé en mémoire, envoyé au navigateur dans un cookie
- *       {@code HttpOnly; Secure; SameSite=Strict}, valable {@code dureeSession} (une garde, 12 h par défaut) ;</li>
+ *       {@code HttpOnly; Secure; SameSite=Strict}, valable {@code dureeSession} (une garde, 12 h par défaut) ;
+ *       un écran resté ouvert garde ensuite l'affichage seul (ADR 0039) ;</li>
  *   <li>Force brute : après {@value #ECHECS_MAX} échecs pour un même identifiant, il est bloqué
  *       {@link #BLOCAGE} (le message d'erreur ne dit pas si l'identifiant existe).</li>
  * </ul>
@@ -42,12 +43,39 @@ public final class Authentification {
     private final java.util.concurrent.Semaphore verifications = new java.util.concurrent.Semaphore(VERIFICATIONS_SIMULTANEES);
     private static final SecureRandom HASARD = new SecureRandom();
 
-    private record Session(String identifiant, Instant expiration) {}
+    /**
+     * Sursis d'un écran de surveillance après la fin de sa session, compté depuis sa dernière seconde de flux ouvert :
+     * une coupure réseau ou un navigateur rechargé ne doit pas éteindre l'écran (ADR 0039).
+     */
+    static final Duration SURSIS_ECRAN = Duration.ofMinutes(30);
+
+    /** @param ecranJusqua fin du sursis d'écran (null : aucun flux temps réel ouvert avec cette session) */
+    private record Session(String identifiant, Instant expiration, Instant ecranJusqua) {
+        boolean terminee(Instant maintenant) { return !maintenant.isBefore(expiration); }
+
+        boolean fermee(Instant maintenant) {
+            return terminee(maintenant) && (ecranJusqua == null || !maintenant.isBefore(ecranJusqua));
+        }
+    }
 
     private record Echecs(int nombre, Instant blocageJusqua) {}
 
-    /** Un compte sans son mot de passe. */
-    public record Compte(String identifiant, Role role) {}
+    /**
+     * Un compte sans son mot de passe.
+     *
+     * @param ecranSeul sa session est terminée : l'écran resté ouvert affiche et sonne encore, mais ne peut plus agir
+     */
+    public record Compte(String identifiant, Role role, boolean ecranSeul) {
+        public Compte(String identifiant, Role role) { this(identifiant, role, false); }
+
+        /** Droits du rôle ; la seule consultation quand la session est terminée. */
+        public java.util.Set<Droit> droits() {
+            if (!ecranSeul) return role.droits();
+            return role.peut(Droit.CONSULTER) ? java.util.Set.of(Droit.CONSULTER) : java.util.Set.of();
+        }
+
+        public boolean peut(Droit droit) { return droits().contains(droit); }
+    }
 
     private record Fiche(Role role, String empreinte) {
         /** « ROLE;empreinte », ou « empreinte » seule : infirmier. */
@@ -334,7 +362,7 @@ public final class Authentification {
         echecs.remove(cle);
         purgerSessionsExpirees(maintenant);
         String jeton = nouveauJeton();
-        sessions.put(jeton, new Session(cle, maintenant.plus(dureeSession)));
+        sessions.put(jeton, new Session(cle, maintenant.plus(dureeSession), null));
         return new Resultat.Reussie(jeton);
     }
 
@@ -354,19 +382,32 @@ public final class Authentification {
 
     /** Compte connecté avec ce jeton, avec son rôle actuel (un changement de rôle s'applique tout de suite). */
     public Optional<Compte> compte(String jeton) {
-        return session(jeton).flatMap(id -> Optional.ofNullable(comptes.get(id)).map(f -> new Compte(id, f.role())));
+        Session s = ouverte(jeton);
+        Fiche f = s == null ? null : comptes.get(s.identifiant());
+        return f == null ? Optional.empty()
+                : Optional.of(new Compte(s.identifiant(), f.role(), s.terminee(horloge.instant())));
     }
 
-    /** Identifiant du soignant connecté avec ce jeton, si la session est valide. */
+    /** Identifiant du soignant connecté avec ce jeton, si la session est valide ou si son écran est en sursis. */
     public Optional<String> session(String jeton) {
-        if (jeton == null) return Optional.empty();
-        Session s = sessions.get(jeton);
-        if (s == null) return Optional.empty();
-        if (!horloge.instant().isBefore(s.expiration())) {
-            sessions.remove(jeton);
-            return Optional.empty();
-        }
-        return Optional.of(s.identifiant());
+        return Optional.ofNullable(ouverte(jeton)).map(Session::identifiant);
+    }
+
+    private Session ouverte(String jeton) {
+        Session s = jeton == null ? null : sessions.get(jeton);
+        if (s == null || !s.fermee(horloge.instant())) return s;
+        sessions.remove(jeton);
+        return null;
+    }
+
+    /**
+     * Un écran suit les patients avec cette session en ce moment : à sa fin, il gardera l'affichage et l'alarme, sans
+     * pouvoir agir ({@link Compte#ecranSeul}). Sans effet sur une session fermée : elle ne revient jamais.
+     */
+    public void ecranOuvert(String jeton) {
+        Instant maintenant = horloge.instant();
+        sessions.computeIfPresent(jeton, (j, s) -> s.fermee(maintenant) ? null
+                : new Session(s.identifiant(), s.expiration(), maintenant.plus(SURSIS_ECRAN)));
     }
 
     public void deconnecter(String jeton) {
@@ -376,7 +417,7 @@ public final class Authentification {
     public Duration dureeSession() { return dureeSession; }
 
     private void purgerSessionsExpirees(Instant maintenant) {
-        sessions.values().removeIf(s -> !maintenant.isBefore(s.expiration()));
+        sessions.values().removeIf(s -> s.fermee(maintenant));
     }
 
     private static String nouveauJeton() {

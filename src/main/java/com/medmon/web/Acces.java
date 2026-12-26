@@ -90,7 +90,12 @@ final class Acces {
                     refuserSansSession(ex);
                     return;
                 }
-                if (droit != null && !c.role().peut(droit)) {
+                if (droit != null && !c.peut(droit) && c.role().peut(droit)) {
+                    // Ni une faute ni une intrusion : la page demande le mot de passe sans quitter l'écran (ADR 0039).
+                    repondreJson(ex, 401, "{\"erreur\":\"session terminée : reconnectez-vous pour agir\",\"ecranSeul\":true}");
+                    return;
+                }
+                if (droit != null && !c.peut(droit)) {
                     noterAudit(ex, c.identifiant(), "ACCES_REFUSE", ex.getRequestURI().getPath());
                     repondreJson(ex, 403, Json.erreur("réservé à un autre rôle que « " + c.role().libelle() + " »"));
                     return;
