@@ -68,11 +68,14 @@ L'intrus envoyait toujours la valeur 213,37 : elle n'apparaît ni à l'écran, n
 Ce n'est pas un test de déni de service : un seul attaquant, environ 6 tours par minute.
 
 ## Défauts trouvés
+Les deux premiers ont été corrigés le 2026-12-26, après l'essai : il n'a pas été rejoué avec la correction.
+
 1. **L'écran se déconnecte au bout de 12 h.** La session expire (`web.sessionHeures=12`), le poste coupe le flux et la page renvoie à la
    connexion. C'est voulu pour la sécurité, mais un écran de surveillance laissé seul n'affiche et ne sonne plus tant que personne ne se
-   reconnecte. C'est la cause des deux coupures relevées, à 12 h et 24 h pile.
+   reconnecte. C'est la cause des deux coupures relevées, à 12 h et 24 h pile. **Corrigé** :
+   l'écran affiche et sonne encore, et demande le mot de passe pour agir ([ADR 0039](../adr/0039-ecran-apres-la-session.md)).
 2. **SpO2 sous 50 % refusée.** Le simulateur descend un peu sous 50 % pour certains patients ; le poste juge la valeur invraisemblable et la jette (391
-   mesures).
+   mesures). **Corrigé** : le poste accepte de 1 à 100 %.
 3. **Beaucoup d'alertes** : 633 455 en 24 h, soit environ 25 par patient et par heure. Ce taux vient des épisodes tirés par le simulateur, gardé
    volontairement. Il ne dit rien d'un vrai service.
 

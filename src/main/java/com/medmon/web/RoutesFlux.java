@@ -91,8 +91,9 @@ final class RoutesFlux {
     }
 
     /**
-     * Relit les comptes et coupe les flux temps réel dont la session n'est plus valable (déconnexion, expiration,
-     * compte supprimé, rôle retiré). Sans cela, un écran resté ouvert continuerait à recevoir les mesures.
+     * Relit les comptes et coupe les flux temps réel dont la session n'est plus valable (déconnexion, compte supprimé,
+     * mot de passe changé, rôle retiré). Sans cela, un écran resté ouvert continuerait à recevoir les mesures.
+     * La fin des 12 h ne coupe rien : une surveillance ne s'arrête pas seule (ADR 0039).
      * Appelée chaque seconde par le poste, et tout de suite après une action d'administration.
      */
     public void verifierSessions() {
@@ -100,7 +101,8 @@ final class RoutesFlux {
         if (auth == null) return;
         auth.rechargerSiModifie();
         fluxOuverts.forEach((client, jeton) -> {
-            if (auth.compte(jeton).filter(c -> c.role().peut(Droit.CONSULTER)).isEmpty()) sources.diffuseur.retirer(client);
+            if (auth.compte(jeton).filter(c -> c.peut(Droit.CONSULTER)).isPresent()) auth.ecranOuvert(jeton);
+            else sources.diffuseur.retirer(client);
         });
     }
 }

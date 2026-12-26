@@ -49,6 +49,28 @@ class AuthentificationTest {
         assertTrue(auth.session(jeton).isEmpty(), "session expirée après une garde");
     }
 
+    /** Un écran de surveillance ne s'éteint pas seul à la fin de la garde, mais il ne peut plus agir (ADR 0039). */
+    @Test
+    void unEcranOuvertGardeLAffichageSeulApresLaFinDeLaSession() {
+        String jeton = ((Authentification.Resultat.Reussie) auth.connecter("infirmier", "bon-mot-de-passe".toCharArray())).jeton();
+        horloge.maintenant = horloge.maintenant.plus(Duration.ofHours(12)).minusSeconds(1);
+        auth.ecranOuvert(jeton);
+        assertTrue(auth.compte(jeton).orElseThrow().peut(Droit.ACQUITTER), "session en cours : tous les droits du rôle");
+
+        horloge.maintenant = horloge.maintenant.plusSeconds(1);
+        for (int heure = 0; heure < 100; heure++) {
+            auth.ecranOuvert(jeton);
+            horloge.maintenant = horloge.maintenant.plus(Duration.ofMinutes(29));
+            var c = auth.compte(jeton).orElseThrow();
+            assertTrue(c.ecranSeul());
+            assertEquals(java.util.Set.of(Droit.CONSULTER), c.droits());
+        }
+        horloge.maintenant = horloge.maintenant.plus(Duration.ofMinutes(1));
+        assertTrue(auth.compte(jeton).isEmpty(), "écran fermé depuis 30 minutes");
+        auth.ecranOuvert(jeton);
+        assertTrue(auth.session(jeton).isEmpty(), "une session fermée ne revient pas");
+    }
+
     @Test
     void deconnexionInvalideLaSession() {
         String jeton = ((Authentification.Resultat.Reussie) auth.connecter("infirmier", "bon-mot-de-passe".toCharArray())).jeton();

@@ -123,6 +123,7 @@ flowchart LR
 | Comment une mesure arrive à l'écran ? | `RoutesFlux.java`, puis `flux.js`, `mesures.js`, `rendu.js` |
 | Que se passe-t-il quand on acquitte ? | `alertes.js` (`acquitter`), puis `RoutesAlertes.java` (`acquitter`) |
 | Comment la courbe est dessinée ? | `courbes.js`, fonction `tracerSerie` |
+| Que devient l'écran après 12 h ? | `Authentification.java` (`ecranOuvert`), puis `session.js` |
 | Comment un médecin règle un seuil ? | `seuils.js`, puis `RoutesSeuils.java` |
 
 ## 3. Parcours d'une mesure
@@ -214,7 +215,7 @@ flowchart LR
 | --- | --- |
 | Appareil → poste | TLS 1.3/1.2, le serveur exige un certificat d'appareil signé par l'autorité, CN comparé à l'`appareilId` de chaque mesure ; certificat révocable sans redémarrage (ADR 0020) |
 | SIH → poste | même liaison, seul le certificat `CN=SIH` peut annoncer une admission ou une sortie (ADR 0017) |
-| Navigateur → poste | HTTPS, connexion obligatoire, session de 12 h, blocage après 5 échecs, en-têtes HSTS, CSP, X-Frame-Options ; droits du rôle vérifiés à chaque requête (ADR 0019) |
+| Navigateur → poste | HTTPS, connexion obligatoire, session de 12 h (ensuite l'écran affiche et sonne encore, sans pouvoir agir, ADR 0039), blocage après 5 échecs, en-têtes HSTS, CSP, X-Frame-Options ; droits du rôle vérifiés à chaque requête (ADR 0019) |
 | Poste → base | même machine ; mot de passe hors du code en production (`MEDMON_DB_MOTDEPASSE`) ; en Docker, réseau à part (ADR 0029) |
 | Données stockées | identités chiffrées en AES-256-GCM (ADR 0021), sauvegardes chiffrées et vérifiées (ADR 0022) |
 | Démarrage | `securite.mode=production` refuse les mots de passe par défaut et toute sécurité désactivée |

@@ -116,7 +116,7 @@ main { padding: 12px 16px 32px; outline: none; }
 #filtres-service button:first-child { border-radius: var(--rayon) 0 0 var(--rayon); margin-left: 0; }
 #filtres-service button:last-child { border-radius: 0 var(--rayon) var(--rayon) 0; }
 .compte { font-variant-numeric: tabular-nums; }
-.recherche input, .reglage input {
+.recherche input, .reglage input, #reconnexion input {
   height: var(--touche); padding: 0 12px; border: 1px solid var(--filet-fort); border-radius: var(--rayon);
   background: var(--fond); color: var(--texte); font-size: 16px;   /* 16 px : iOS ne zoome pas à la saisie */
 }
@@ -180,6 +180,12 @@ main { padding: 12px 16px 32px; outline: none; }
 .lit-refus { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 16px; }
 .lit-refus p { min-width: 0; color: var(--texte-2); }
 .lit-refus strong { color: var(--signal); }
+.session-finie { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 16px; background: var(--panneau); border-bottom: 1px solid var(--avertissement); }
+.session-finie[hidden] { display: none; }
+.session-finie p { min-width: 0; color: var(--texte-2); }
+.session-finie strong { color: var(--avertissement); }
+.session-finie .bouton { flex: none; }
+#reconnexion label { display: grid; gap: 4px; margin-bottom: 12px; }
 .lit-reste { padding: 0 16px 8px; color: var(--texte-3); font-size: 13px; }
 .revoir.liberer { width: min(520px, 94vw); }
 .liberer h2 { font-size: 18px; line-height: 24px; }
@@ -408,7 +414,7 @@ main { padding: 12px 16px 32px; outline: none; }
 .champ-alerte { color: var(--avertissement); }
 .reglage input { width: 100%; font-family: var(--police-chiffres); font-weight: 600; text-align: center; padding: 0 4px; }
 .reglage-essai { color: var(--texte-2); }
-.reglage-erreur { color: var(--critique); font-weight: 600; }
+.reglage-erreur, #reconnexion-erreur { color: var(--critique); font-weight: 600; }
 .reglage-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .reglage-actions .bouton-lien { min-height: var(--touche); }
 

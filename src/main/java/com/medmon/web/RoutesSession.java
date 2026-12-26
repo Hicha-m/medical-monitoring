@@ -76,8 +76,10 @@ final class RoutesSession {
                 f.getOrDefault("motdepasse", "").toCharArray(), acces.adresseClient(ex));
         switch (r) {
             case Authentification.Resultat.Reussie(String jeton) -> {
-                ex.getResponseHeaders().add("Set-Cookie", Acces.COOKIE_SESSION + "=" + jeton + "; Path=/; Max-Age="
-                        + auth.dureeSession().toSeconds() + "; Secure; HttpOnly; SameSite=Strict");
+                auth.deconnecter(acces.jetonSession(ex));   // reconnexion : l'ancienne session ne sert plus
+                // Sans Max-Age : le serveur décide de la fin, et le navigateur oublie le cookie en se fermant (ADR 0039).
+                ex.getResponseHeaders().add("Set-Cookie", Acces.COOKIE_SESSION + "=" + jeton
+                        + "; Path=/; Secure; HttpOnly; SameSite=Strict");
                 String qui = PourJournal.nettoyer(f.get("identifiant"));
                 LOG.info(() -> "connexion de « " + qui + " »");
                 acces.noterAudit(ex, qui, "CONNEXION", null);
@@ -116,7 +118,7 @@ final class RoutesSession {
     }
 
     /**
-     * GET /api/session : compte connecté, son rôle et ses droits. Si la connexion n'est pas exigée, l'identifiant et le
+     * GET /api/session : compte connecté, son rôle, ses droits, et ecranSeul quand la session est terminée (ADR 0039). Si la connexion n'est pas exigée, l'identifiant et le
      * rôle sont nuls et les droits sont ceux d'un médecin (poste de démonstration ouvert).
      */
     private void session(HttpExchange ex) throws IOException {
@@ -130,8 +132,9 @@ final class RoutesSession {
         Role role = c == null ? null : c.role();
         repondreJson(ex, 200, "{\"identifiant\":" + Json.texte(c == null ? null : c.identifiant())
                 + ",\"role\":" + Json.texte(role == null ? null : role.name())
-                + ",\"droits\":" + Json.tableau(List.copyOf((role == null ? Role.MEDECIN : role).droits()),
-                        d -> Json.texte(d.name())) + "}");
+                + ",\"droits\":" + Json.tableau(List.copyOf(c == null ? Role.MEDECIN.droits() : c.droits()),
+                        d -> Json.texte(d.name()))
+                + ",\"ecranSeul\":" + (c != null && c.ecranSeul()) + "}");
     }
 
     private void journalAudit(HttpExchange ex) throws IOException {

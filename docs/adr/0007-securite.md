@@ -19,7 +19,7 @@ envoyer de fausses mesures pour n'importe quel patient. Et le tableau de bord é
 ## Décision
 - Une autorité de certification du service signe le certificat du serveur et un certificat par appareil
   (`scripts/generer-certificat.sh`). TLS 1.3 et 1.2 seulement.
-- Connexion des soignants : session aléatoire de 256 bits, cookie `HttpOnly; Secure; SameSite=Strict`, 12 h,
+- Connexion des soignants : session aléatoire de 256 bits, cookie `HttpOnly; Secure; SameSite=Strict`, 12 h (fin de session : ADR 0039),
   blocage d'un identifiant pendant 1 min après 5 échecs, contrôle de l'en-tête `Origin`.
 - En-têtes HSTS, CSP, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` (no-referrer faisait envoyer « Origin: null » par Chromium et bloquait la connexion).
 - `securite.mode=production` refuse de démarrer avec un mot de passe par défaut ou une protection désactivée.

@@ -33,6 +33,17 @@ class ControlesMesuresTest {
         assertTrue(c.verifier(mesure("APP-1", "PAT-1", 0, MAINTENANT), HORLOGE).isEmpty(), "0 bpm = arrêt, à garder");
     }
 
+    /** Vu pendant l'essai de 24 h : la SpO2 d'un patient en agonie, un peu sous 50 %, était jetée. */
+    @Test
+    void uneSaturationTresBasseEstGardee() {
+        for (double v : new double[] {49.8, 35, 1}) assertTrue(c.verifier(saturation(v), HORLOGE).isEmpty(), v + " %");
+        for (double v : new double[] {0, 100.5}) assertTrue(c.verifier(saturation(v), HORLOGE).isPresent(), v + " %");
+    }
+
+    private static Mesure saturation(double valeur) {
+        return new Mesure("APP-1", "PAT-1", "101", TypeParametre.SATURATION_OXYGENE, valeur, MAINTENANT);
+    }
+
     @Test
     void horodatageDuFuturOuTropAncienRefuse() {
         assertTrue(c.verifier(mesure("APP-1", "PAT-1", 72, MAINTENANT.plusSeconds(60)), HORLOGE).isPresent());
