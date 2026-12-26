@@ -28,10 +28,10 @@
 import { $, annoncer } from './tableau/commun.js';
 import { duree, fmtDate, fmtHeure } from './tableau/formats.js';
 import { lireJson, poster } from './tableau/reseau.js';
-import { chambres, detail, etat, peut } from './tableau/etat.js';
+import { chambres, detail, etat } from './tableau/etat.js';
 import { dansService, nomService, noterService, plusieursServices, serviceCourt } from './tableau/services.js';
 import { acquitter } from './tableau/alertes.js';
-import { boucleRendu, majAlertesGlobales, planifierRedessin, statsRendu } from './tableau/rendu.js';
+import { boucleRendu, planifierRedessin, statsRendu } from './tableau/rendu.js';
 import { majSon } from './tableau/son.js';
 import { changerFiltre, majEtatCarte } from './tableau/cartes.js';
 import { basculerBandeau, majAppelMedecin, majIndicateurs, majUrgence, urgence } from './tableau/bandeau.js';
@@ -39,26 +39,12 @@ import { changerFiltreJournal, majJournal } from './tableau/journal.js';
 import {
   acquitterDetail, chargerLiaison, chargerSeriesDetail, fermerDetail, majDetailAlertes, ouvrirDetail,
 } from './tableau/detail.js';
-import { majSeuils, majSeuilsService } from './tableau/seuils.js';
+import { majSeuilsService } from './tableau/seuils.js';
 import { chargerDossiers, chercherSortis } from './tableau/sortis.js';
 import { demarrerFlux } from './tableau/flux.js';
+import { surveillerSession } from './tableau/session.js';
 
 window.medmonRendu = statsRendu;
-
-async function chargerSession() {
-  const s = await lireJson('/api/session');
-  const bloc = $('session');
-  etat.session = s || {};
-  $('detail-exports').hidden = !peut('EXPORTER');
-  majSeuils();
-  majSeuilsService();
-  majAlertesGlobales();
-  if (!bloc || !s || !s.identifiant) return;
-  $('session-nom').textContent = s.identifiant;
-  $('session-role').textContent = { INFIRMIER: 'Infirmier', MEDECIN: 'Médecin' }[s.role] || '';
-  bloc.hidden = false;
-  $('compte-ouvrir').hidden = false;
-}
 
 // ------------------------------------------------------------------ navigation
 const TITRES_VUES = { ensemble: 'Patients', journal: 'Journal des alertes', dossiers: 'Patients sortis', moniteurs: 'Moniteurs', 'seuils-service': 'Seuils du service' };
@@ -159,7 +145,7 @@ tic();
 setInterval(tic, 1000);
 setInterval(() => { if (detail.chambre && !document.hidden) chargerLiaison(); }, 5000);
 requestAnimationFrame(boucleRendu);
-chargerSession();
+surveillerSession();
 const photo = demarrerFlux();
 photo.finally(() => MedmonMoniteurs.charger());   // service des lits vides
 photo.finally(() => majSon(true));   // l'état trouvé en arrivant ; ensuite, toute nouvelle alerte sonne

@@ -44,5 +44,6 @@ Les chiffres viennent du [tableau de décision](../decisions.md) ; les ADR y ren
 | [0036](0036-bilan-pdf.md) | Bilan du séjour en PDF, écrit sans bibliothèque | Acceptée |
 | [0037](0037-deux-services.md) | Deux services, réanimation adulte et USC, et transfert de l'un à l'autre | Acceptée |
 | [0038](0038-decoupage-serveur-web-et-page.md) | Serveur web et page découpés en un fichier par sujet, modules JavaScript natifs | Acceptée |
+| [0039](0039-ecran-apres-la-session.md) | À la fin de la session, l'écran affiche et sonne encore, sans pouvoir agir | Acceptée |
 
 Modèle d'un nouvel ADR : [modele.md](modele.md).

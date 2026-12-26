@@ -319,7 +319,7 @@ public final class HopitalSimule implements AutoCloseable {
             piloter(lit, TypeParametre.FREQUENCE_CARDIAQUE, 0, t);
             piloter(lit, TypeParametre.SATURATION_OXYGENE, 50, t);
             piloter(lit, TypeParametre.FREQUENCE_RESPIRATOIRE, 0, t);
-            piloter(lit, TypeParametre.PRESSION_SYSTOLIQUE, 30, t);
+            piloter(lit, TypeParametre.PRESSION_SYSTOLIQUE, 35, t);   // sous 30, un brassard ne mesure plus
         } else if (ecoule.compareTo(DETRESSE.plus(AGONIE)) >= 0) {
             sortir(lit, MotifSortie.DECES, maintenant);
         }
