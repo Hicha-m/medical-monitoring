@@ -44,7 +44,8 @@ function etatConnexion(classe, texte) {
   el.querySelector('.texte').textContent = texte;
 }
 
-function connecter() {
+/** Ouvre le flux, ou le rouvre avec la session en cours. */
+export function connecter() {
   clearTimeout(minuterie);
   if (source) source.close();
   etatConnexion('attente', 'Connexion…');
@@ -76,7 +77,7 @@ function connecter() {
   source.addEventListener('error', () => {
     if (source.readyState === EventSource.CLOSED) {
       etatConnexion('perdue', 'Connexion perdue');
-      // Le poste a redémarré ou la session a expiré : l'écran resterait figé, sans alarme. lireJson renvoie à la connexion.
+      // Le poste a redémarré ou la session est fermée : l'écran resterait figé, sans alarme. lireJson renvoie à la connexion.
       lireJson('/api/session');
       minuterie = setTimeout(connecter, delai);
       delai = Math.min(delai * 2, RECONNEXION_MAX_MS);

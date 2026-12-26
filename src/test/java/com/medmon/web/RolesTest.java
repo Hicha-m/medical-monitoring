@@ -112,6 +112,39 @@ class RolesTest {
         assertEquals("ACCES_REFUSE", traces.audit(1).get(0).action(), "les refus sont tracés");
     }
 
+    /** Fin des 12 h (ici 4 s) : le flux continue, les actions demandent un mot de passe (ADR 0039). */
+    @Test
+    @Timeout(30)
+    void laFinDeSessionNEteintPasLEcranDeSurveillance() throws Exception {
+        serveur.exigerConnexion(Authentification.depuisFichier(dossier.resolve("comptes.properties"), Duration.ofSeconds(4)));
+        String sansEcran = connecter(Role.MEDECIN), admin = connecter(Role.ADMIN), ecran = connecter(Role.MEDECIN);
+        try (var flux = client.send(requete("/events", ecran).build(), HttpResponse.BodyHandlers.ofInputStream()).body()) {
+            assertTrue(flux.read() >= 0);
+            long fin = System.nanoTime() + Duration.ofMillis(4_500).toNanos();
+            while (System.nanoTime() < fin) {
+                serveur.verifierSessions();   // chaque seconde dans le poste
+                Thread.sleep(100);
+            }
+            assertEquals(401, get("/api/seuils", sansEcran).statusCode(), "aucun écran ouvert : session fermée");
+            assertEquals(401, get("/api/audit", admin).statusCode());
+
+            assertEquals(200, get("/api/alertes/actives", ecran).statusCode(), "l'écran relit les alertes");
+            assertTrue(get("/api/session", ecran).body().endsWith("\"droits\":[\"CONSULTER\"],\"ecranSeul\":true}"));
+            for (var r : java.util.List.of(poster("/api/alertes/acquitter", ecran, "id=1"),
+                    poster("/api/seuils/patient", ecran, "patient=PAT-001"), get("/api/export/bilan?sejour=X", ecran))) {
+                assertEquals(401, r.statusCode());
+                assertTrue(r.body().contains("\"ecranSeul\":true"), r.body());
+            }
+            assertEquals(403, get("/api/audit", ecran).statusCode(), "ce droit n'est pas celui d'un médecin");
+
+            // Reconnexion depuis l'écran : nouvelle session entière, l'ancienne est fermée tout de suite.
+            var r = poster("/api/connexion", ecran, "identifiant=medecin&motdepasse=mot-de-passe");
+            String nouvelle = r.headers().firstValue("Set-Cookie").orElseThrow().split(";")[0];
+            assertTrue(get("/api/session", nouvelle).body().endsWith("\"ecranSeul\":false}"));
+            assertEquals(401, get("/api/seuils", ecran).statusCode());
+        }
+    }
+
     /** Corps d'un POST refusé arrivé après les en-têtes : la requête suivante de la même connexion restait sans réponse. */
     @Test
     void unRefusNeBloquePasLaRequeteSuivante() throws Exception {
@@ -259,7 +292,7 @@ class RolesTest {
 
     @Test
     void laSessionDitLeRoleEtLesDroits() throws Exception {
-        assertEquals("{\"identifiant\":\"medecin\",\"role\":\"MEDECIN\",\"droits\":[\"CONSULTER\",\"ACQUITTER\",\"LIBERER_LIT\",\"REGLER_SEUILS\",\"EXPORTER\"]}",
+        assertEquals("{\"identifiant\":\"medecin\",\"role\":\"MEDECIN\",\"droits\":[\"CONSULTER\",\"ACQUITTER\",\"LIBERER_LIT\",\"REGLER_SEUILS\",\"EXPORTER\"],\"ecranSeul\":false}",
                 get("/api/session", connecter(Role.MEDECIN)).body());
         assertFalse(Role.INFIRMIER.peut(Droit.EXPORTER));
         assertEquals(401, get("/api/session", null).statusCode());

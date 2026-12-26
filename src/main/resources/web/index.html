@@ -28,6 +28,7 @@
   <link rel="modulepreload" href="tableau/graphe.js">
   <link rel="modulepreload" href="tableau/sortis.js">
   <link rel="modulepreload" href="tableau/flux.js">
+  <link rel="modulepreload" href="tableau/session.js">
 </head>
 <body>
   <a class="evitement" href="#contenu">Aller au contenu</a>
@@ -76,6 +77,12 @@
         <strong id="appel-titre">Médecin appelé</strong>
         <span id="appel-texte"></span>
         <button type="button" id="appel-ouvrir" class="bouton">Voir le patient</button>
+      </section>
+
+      <!-- Après 12 h, l'écran affiche et sonne encore, mais n'agit plus (ADR 0039) : visible dans toutes les vues. -->
+      <section id="session-finie" class="session-finie" aria-label="Session terminée" hidden>
+        <p><strong>Session terminée.</strong> L'affichage et l'alarme continuent. Reconnectez-vous pour acquitter, régler un seuil ou exporter.</p>
+        <button type="button" id="session-rouvrir" class="bouton">Se reconnecter</button>
       </section>
 
       <!-- Admission refusée, lit déjà occupé (ADR 0030) : visible dans toutes les vues. -->
@@ -399,6 +406,21 @@
       <div class="reglage-actions">
         <button value="non" class="bouton secondaire">Annuler</button>
         <button value="oui" class="bouton" id="liberer-oui"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ============================== Rouvrir sa session sans quitter l'écran (ADR 0039) -->
+  <dialog id="reconnexion" class="revoir liberer" aria-labelledby="reconnexion-titre">
+    <form id="reconnexion-formulaire">
+      <h2 id="reconnexion-titre">Session terminée</h2>
+      <p>Reconnectez-vous, puis refaites votre action. L'alarme continue pendant ce temps.</p>
+      <label>Identifiant <input name="identifiant" autocomplete="username" required></label>
+      <label>Mot de passe <input name="motdepasse" type="password" autocomplete="current-password" required></label>
+      <p id="reconnexion-erreur" role="alert" hidden></p>
+      <div class="reglage-actions">
+        <button type="button" class="bouton secondaire" id="reconnexion-annuler">Annuler</button>
+        <button type="submit" class="bouton" id="reconnexion-valider">Se reconnecter</button>
       </div>
     </form>
   </dialog>

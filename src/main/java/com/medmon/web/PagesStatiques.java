@@ -46,7 +46,7 @@ final class PagesStatiques {
     private void statique(HttpExchange ex) throws IOException {
         if (!methodeLecture(ex)) return;
         String chemin = ex.getRequestURI().getPath();   // déjà décodé : "%2e%2e" devient ".." et est refusé
-        boolean admin = acces.compte(ex).filter(c -> c.role().peut(Droit.ADMINISTRER)).isPresent();
+        boolean admin = acces.compte(ex).filter(c -> c.peut(Droit.ADMINISTRER)).isPresent();
         if (chemin.equals("/admin.html") && !admin) {
             rediriger(ex, "/");
             return;

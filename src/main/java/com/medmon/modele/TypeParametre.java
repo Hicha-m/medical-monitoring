@@ -12,8 +12,11 @@ package com.medmon.modele;
 public enum TypeParametre {
     /** 0 (arrêt) à 350 bpm. */
     FREQUENCE_CARDIAQUE("Fréquence cardiaque", "bpm", 0, 350),
-    /** Saturation pulsée en oxygène : 50 à 100 % (en dessous de 50 %, l'oxymètre ne mesure plus de façon fiable). */
-    SATURATION_OXYGENE("Saturation en oxygène", "%", 50, 100),
+    /**
+     * Saturation pulsée en oxygène : 1 à 100 %. Très basse, la valeur est imprécise, mais la refuser cacherait une
+     * détresse et laisserait croire à un capteur débranché. 0 reste refusé : l'oxymètre ne trouve pas de pouls.
+     */
+    SATURATION_OXYGENE("Saturation en oxygène", "%", 1, 100),
     /** Pression artérielle systolique : 30 à 300 mmHg. */
     PRESSION_SYSTOLIQUE("Pression artérielle systolique", "mmHg", 30, 300),
     /** Pression artérielle diastolique : 10 à 200 mmHg. */
