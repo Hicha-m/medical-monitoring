@@ -96,6 +96,8 @@ class ServeurRegieTest {
         assertEquals(401, get("/api/etat", null).statusCode());
         assertEquals(401, post("/api/executer", "script=FC+0&cibles=tous", null, true).statusCode());
         assertEquals(200, get("/connexion.html", null).statusCode());
+        assertEquals("application/manifest+json", get("/appli.webmanifest", null).headers().firstValue("Content-Type").orElseThrow());
+        assertEquals("image/png", get("/icone-512.png", null).headers().firstValue("Content-Type").orElseThrow());
     }
 
     @Test
