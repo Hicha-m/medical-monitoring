@@ -61,10 +61,12 @@ public final class ServeurRegie implements AutoCloseable {
     static final String COOKIE = "__Host-medmon_regie";
     private static final String RACINE = "/regie/";
     private static final int TAILLE_MAX_FORMULAIRE = 64 * 1024;
-    private static final java.util.Set<String> PUBLICS = java.util.Set.of("/connexion.html", "/regie.css", "/connexion.js", "/favicon.svg");
+    private static final java.util.Set<String> PUBLICS = java.util.Set.of("/connexion.html", "/regie.css", "/connexion.js", "/favicon.svg",
+            "/appli.webmanifest", "/icone-192.png", "/icone-512.png");
     private static final Map<String, String> TYPES = Map.of(
             "html", "text/html; charset=utf-8", "css", "text/css; charset=utf-8",
-            "js", "text/javascript; charset=utf-8", "svg", "image/svg+xml");
+            "js", "text/javascript; charset=utf-8", "svg", "image/svg+xml",
+            "png", "image/png", "webmanifest", "application/manifest+json");
 
     private final HttpsServer serveur;
     static { com.medmon.web.ExecuteurWeb.preparerServeurHttp(); }
