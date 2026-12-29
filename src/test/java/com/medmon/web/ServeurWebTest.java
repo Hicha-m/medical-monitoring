@@ -183,6 +183,9 @@ class ServeurWebTest {
         assertEquals(401, get("/api/historique?patient=PAT-001").statusCode());
         assertEquals(401, get("/events").statusCode());
         assertEquals(200, get("/connexion.html").statusCode(), "la page de connexion reste accessible");
+        // Le navigateur lit la fiche d'installation et ses icônes sans envoyer le cookie.
+        assertEquals("application/manifest+json", get("/appli.webmanifest").headers().firstValue("Content-Type").orElseThrow());
+        assertEquals("image/png", get("/icone-512.png").headers().firstValue("Content-Type").orElseThrow());
         assertEquals(200, get("/api/sante").statusCode(), "les compteurs ne contiennent aucune donnée patient");
     }
 

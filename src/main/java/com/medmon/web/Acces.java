@@ -35,6 +35,7 @@ final class Acces {
     /** Fichiers servis sans connexion : la page de connexion et ce dont elle a besoin. */
     private static final Set<String> FICHIERS_PUBLICS = Set.of(
             "/connexion.html", "/connexion.css", "/connexion.js", "/favicon.svg",
+            "/appli.webmanifest", "/icone-192.png", "/icone-512.png",   // lus sans cookie par le navigateur
             "/polices/ibm-plex-sans-latin-400-normal.woff2", "/polices/ibm-plex-sans-latin-600-normal.woff2");
 
     private volatile Authentification authentification;
